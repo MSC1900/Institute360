@@ -410,6 +410,217 @@ export default {
   }
 };
 
+
+async function seedRichDemoData(db) {
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+  const demoHash = await hashPassword('demo123');
+
+  const demoSpecs = [
+    {
+      code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল',
+      type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com',
+      address: 'Agrabad C/A, Chattogram', division: 'Chattogram', principal_name: 'Md. Kamrul Hasan',
+      principal_title: 'Headmaster', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.',
+      plan_id: 2, billing_cycle: 'yearly', api_key: 'i360_live_sch101demo998877', custom_domain: 'portal.ctgmodelschool.edu.bd',
+      fee_payment_info: 'bKash Merchant: 01811-223344 | Nagad: 01811-223344'
+    },
+    {
+      code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা',
+      type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com',
+      address: 'Hathazari, Chattogram', division: 'Chattogram', principal_name: 'Mufti Abdur Rahman',
+      principal_title: 'Muhtamim (মুহতামিম)', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।',
+      plan_id: 3, billing_cycle: 'yearly', api_key: 'i360_live_qwm303demo332211', custom_domain: 'jamia.darulquran.org',
+      fee_payment_info: 'bKash: 01911-223344 | Islami Bank A/C: 2050-303001'
+    },
+    {
+      code: 'ALI202', name_en: 'Baitul Hikmah Alia Madrasha', name_bn: 'বায়তুল হিকমাহ আলিয়া মাদরাসা',
+      type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com',
+      address: 'Muradpur, Chattogram', division: 'Chattogram', principal_name: 'Maulana Abdul Karim',
+      principal_title: 'Principal (অধ্যক্ষ)', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।',
+      plan_id: 2, billing_cycle: 'monthly', api_key: 'i360_live_ali202demo665544', custom_domain: '',
+      fee_payment_info: 'Nagad Merchant: 01711-223344'
+    }
+  ];
+
+  const childTables = [
+    'students', 'teachers', 'attendance', 'fees', 'donations', 'exams', 'marks',
+    'hifz_progress', 'payroll', 'expenses', 'notices', 'routines', 'homework',
+    'online_admissions', 'boarding_rooms', 'library_books', 'transport_routes'
+  ];
+
+  const summary = {};
+  for (const spec of demoSpecs) {
+    let existing = await db.prepare('SELECT id FROM institutes WHERE code = ?').bind(spec.code).first();
+    let instId;
+    if (existing) {
+      instId = existing.id;
+      await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, email=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, plan_id=?, billing_cycle=?, status='active', subscription_start=?, subscription_end=?, fee_payment_info=? WHERE id=?`)
+        .bind(spec.name_en, spec.name_bn, spec.type, spec.eiin, spec.phone, spec.email, spec.address, spec.division, spec.principal_name, spec.principal_title, spec.principal_speech, spec.plan_id, spec.billing_cycle, today, nextYear, spec.fee_payment_info, instId).run();
+      for (const tbl of childTables) {
+        await db.prepare(`DELETE FROM ${tbl} WHERE institute_id = ?`).bind(instId).run();
+      }
+    } else {
+      const res = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, principal_speech, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled, custom_domain, fee_payment_info) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, '*', 1, ?, ?)`)
+        .bind(spec.code, spec.name_en, spec.name_bn, spec.type, spec.eiin, spec.phone, spec.email, spec.address, spec.division, spec.principal_name, spec.principal_title, spec.principal_speech, spec.plan_id, spec.billing_cycle, today, nextYear, spec.api_key, spec.custom_domain, spec.fee_payment_info).run();
+      instId = res.meta.last_row_id;
+    }
+
+    const existingUser = await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(spec.email).first();
+    if (existingUser) {
+      await db.prepare(`UPDATE users SET institute_id=?, role='admin', name=?, phone=?, password_hash=?, status='active' WHERE id=?`)
+        .bind(instId, spec.principal_name, spec.phone, demoHash, existingUser.id).run();
+    } else {
+      await db.prepare(`INSERT INTO users (institute_id, role, name, email, phone, password_hash, status) VALUES (?, 'admin', ?, ?, ?, ?, 'active')`)
+        .bind(instId, spec.principal_name, spec.email, spec.phone, demoHash).run();
+    }
+
+    if (spec.type === 'school') {
+      const stuData = [
+        ['SCH-2026-001', 'Tanvir Ahmed', 'Rafiqul Islam', '01712000111', 'Class 10', 'Science', '01', 'Male', 'B+', 1500],
+        ['SCH-2026-002', 'Nusrat Jahan', 'Mahmudul Haque', '01812000222', 'Class 10', 'Science', '02', 'Female', 'O+', 1500],
+        ['SCH-2026-003', 'Rafi Hossain', 'Delwar Hossain', '01715000333', 'Class 10', 'Science', '03', 'Male', 'A+', 1500],
+        ['SCH-2026-004', 'Sumaiya Akter', 'Nazrul Islam', '01916000444', 'Class 8', 'A', '01', 'Female', 'AB+', 1200],
+        ['SCH-2026-005', 'Mahbub Alam', 'Shamsul Alam', '01817000555', 'Class 8', 'A', '02', 'Male', 'O+', 1200],
+        ['SCH-2026-006', 'Nafisa Rahman', 'Mizanur Rahman', '01718000666', 'Class 6', 'A', '01', 'Female', 'B+', 1000]
+      ];
+      const sIds = [];
+      for (const s of stuData) {
+        const r = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(instId, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], today, s[9]).run();
+        sIds.push(r.meta.last_row_id);
+      }
+
+      const t1 = await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-001', 'Farhana Yasmin', 'Senior Teacher', 'Mathematics', '01755001122', 24000, ?)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-002', 'Kamrul Islam', 'Assistant Teacher', 'English', '01855002233', 20000, ?)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-003', 'Sabina Yeasmin', 'Assistant Teacher', 'Physics', '01955003344', 21000, ?)`).bind(instId, today).run();
+
+      // Attendance for today & yesterday
+      const attToday = ['present', 'present', 'late', 'present', 'absent', 'present'];
+      const attYest = ['present', 'present', 'present', 'present', 'present', 'absent'];
+      for (let i = 0; i < sIds.length; i++) {
+        await db.prepare(`INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, 'student', ?, ?, ?, ?, ?)`).bind(instId, sIds[i], stuData[i][4], today, attToday[i], attToday[i] === 'late' ? 'Arrived 10m late' : '').run();
+        await db.prepare(`INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, 'student', ?, ?, ?, ?, '')`).bind(instId, sIds[i], stuData[i][4], yesterday, attYest[i]).run();
+      }
+
+      // Fees: paid + multi-month overdue defaulters (1, 2, 3 months due)
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1001', ?, 'tuition', 'November 2026', 1500, 1500, 0, 'bKash', 'paid', ?)`).bind(instId, sIds[0], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1002', ?, 'tuition', 'November 2026', 1500, 1000, 500, 'Cash', 'partial', ?)`).bind(instId, sIds[1], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1003', ?, 'tuition', 'October 2026', 1500, 0, 1500, 'Cash', 'unpaid', ?)`).bind(instId, sIds[2], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1004', ?, 'tuition', 'November 2026', 1500, 0, 1500, 'Cash', 'unpaid', ?)`).bind(instId, sIds[2], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1005', ?, 'tuition', 'September 2026', 1200, 0, 1200, 'Cash', 'unpaid', ?)`).bind(instId, sIds[4], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1006', ?, 'tuition', 'October 2026', 1200, 0, 1200, 'Cash', 'unpaid', ?)`).bind(instId, sIds[4], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1007', ?, 'tuition', 'November 2026', 1200, 0, 1200, 'Cash', 'unpaid', ?)`).bind(instId, sIds[4], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1008', ?, 'tuition', 'November 2026', 1200, 1200, 0, 'Nagad', 'paid', ?)`).bind(instId, sIds[3], today).run();
+
+      // Exam & Marks for Class 10
+      const ex = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, term, academic_year, class_name, start_date) VALUES (?, 'Annual Examination 2026', 'বার্ষিক পরীক্ষা ২০২৬', 'Annual', '2026', 'Class 10', ?)`).bind(instId, today).run();
+      const exId = ex.meta.last_row_id;
+      const marksRows = [
+        [sIds[0], 'Mathematics', 88, 'A+', 5.0], [sIds[0], 'English', 82, 'A+', 5.0], [sIds[0], 'Physics', 85, 'A+', 5.0], [sIds[0], 'Bangla', 78, 'A', 4.0],
+        [sIds[1], 'Mathematics', 92, 'A+', 5.0], [sIds[1], 'English', 86, 'A+', 5.0], [sIds[1], 'Physics', 81, 'A+', 5.0], [sIds[1], 'Bangla', 84, 'A+', 5.0],
+        [sIds[2], 'Mathematics', 74, 'A', 4.0], [sIds[2], 'English', 68, 'A-', 3.5], [sIds[2], 'Physics', 71, 'A', 4.0], [sIds[2], 'Bangla', 75, 'A', 4.0]
+      ];
+      for (const m of marksRows) {
+        await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, ?, 100, ?, ?, ?)`).bind(instId, exId, m[0], m[1], m[2], m[3], m[4]).run();
+      }
+
+      await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date) VALUES (?, ?, 'November 2026', 24000, 1000, 0, 25000, 'paid', ?)`).bind(instId, t1.meta.last_row_id, today).run();
+      await db.prepare(`INSERT INTO expenses (institute_id, category, title, amount, expense_date, method, note) VALUES (?, 'Utility', 'Electricity & Internet Bill', 4800, ?, 'Bank', 'November office bill')`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'বার্ষিক পরীক্ষার সময়সূচি প্রকাশ', '৬ষ্ঠ থেকে ১০ম শ্রেণির বার্ষিক পরীক্ষা আগামী ১ ডিসেম্বর ২০২৬ থেকে শুরু হবে। অফিস কক্ষ থেকে প্রবেশপত্র সংগ্রহ করুন।', 'all', ?, 1)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO routines (institute_id, class_name, day_name, period_no, time_slot, subject, teacher_name, room_no) VALUES (?, 'Class 10', 'Sunday', 1, '09:00 - 09:45', 'Mathematics', 'Farhana Yasmin', 'Room 201')`).bind(instId).run();
+      await db.prepare(`INSERT INTO homework (institute_id, class_name, subject, title, details, due_date, teacher_name) VALUES (?, 'Class 10', 'Mathematics', 'Trigonometry Chapter 9.1', 'Solve exercises 1 to 10 in your homework copy.', ?, 'Farhana Yasmin')`).bind(instId, nextYear.slice(0, 4) + '-12-01').run();
+      await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status) VALUES (?, 'Sadia Afrin', 'Md. Jahangir Alam', '01799887766', 'Class 6', 'day', 'Agrabad Primary School', 'Halishahar, Chattogram', 'ctgmodelschool.edu.bd', 'pending')`).bind(instId).run();
+      await db.prepare(`INSERT INTO library_books (institute_id, book_code, title, author, category, status) VALUES (?, 'LIB-101', 'Higher Mathematics Guide', 'NCTB', 'Science', 'available')`).bind(instId).run();
+      await db.prepare(`INSERT INTO transport_routes (institute_id, route_name, vehicle_no, driver_name, driver_phone, monthly_fare, pickup_points) VALUES (?, 'Agrabad - GEC Route', 'Chatto-Metro-Sha-1122', 'Md. Hanif', '01822334455', 800, 'Agrabad, Dewanhat, Tigerpass, GEC')`).bind(instId).run();
+      summary.school = { code: 'SCH101', students: sIds.length, teachers: 3 };
+    } else if (spec.type === 'qawmi') {
+      const stuData = [
+        ['QWM-2026-001', 'Abdullah Al Mamun', 'Md. Solaiman', '01914000444', 'Hifz Department', 'Group A', '01', 'Male', 'O+', 2500, 'residential', 'Room 101'],
+        ['QWM-2026-002', 'Omar Faruk', 'Hafez Abdul Latif', '01814000555', 'Hifz Department', 'Group A', '02', 'Male', 'A+', 2500, 'residential', 'Room 101'],
+        ['QWM-2026-003', 'Muhammad Anas', 'Md. Belal Uddin', '01714000666', 'Hifz Department', 'Group B', '03', 'Male', 'B+', 2500, 'residential', 'Room 101'],
+        ['QWM-2026-004', 'Yusuf Mia', 'Md. Harunur Rashid', '01915000777', 'Nazera', 'Group A', '01', 'Male', 'O+', 1800, 'residential', 'Room 102'],
+        ['QWM-2026-005', 'Ibrahim Khalil', 'Md. Nurul Islam', '01716000888', 'Noorani', 'Group A', '01', 'Male', 'AB+', 1200, 'day', ''],
+        ['QWM-2026-006', 'Bilal Hossain', 'Md. Shahidul Islam', '01817000999', 'Kitab (Mizan)', 'Group A', '01', 'Male', 'A+', 2200, 'residential', 'Room 102']
+      ];
+      const sIds = [];
+      for (const s of stuData) {
+        const r = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee, boarding_type, room_no) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(instId, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], today, s[9], s[10], s[11]).run();
+        sIds.push(r.meta.last_row_id);
+      }
+
+      const t1 = await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'U-001', 'Hafez Maulana Ibrahim', 'Senior Hifz Ustad', 'Hifzul Quran', '01955004455', 18000, ?)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'U-002', 'Maulana Abdul Halim', 'Kitab Ustad', 'Fiqh & Hadith', '01855005566', 17000, ?)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'U-003', 'Qari Mahmudul Hasan', 'Nazera & Tajweed Ustad', 'Nazera', '01755006677', 15000, ?)`).bind(instId, today).run();
+
+      // Attendance
+      const attToday = ['present', 'present', 'present', 'late', 'present', 'absent'];
+      const attYest = ['present', 'present', 'present', 'present', 'absent', 'present'];
+      for (let i = 0; i < sIds.length; i++) {
+        await db.prepare(`INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, 'student', ?, ?, ?, ?, '')`).bind(instId, sIds[i], stuData[i][4], today, attToday[i]).run();
+        await db.prepare(`INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, 'student', ?, ?, ?, ?, '')`).bind(instId, sIds[i], stuData[i][4], yesterday, attYest[i]).run();
+      }
+
+      // Rich Hifz Progress
+      await db.prepare(`INSERT INTO hifz_progress (institute_id, student_id, record_date, current_para, sabak, sabki, amokhta, quality, teacher_note) VALUES (?, ?, ?, 18, 'Surah Al-Kahf (1-15)', 'Last 7 pages', 'Para 16 & 17', 'excellent', 'মাশাআল্লাহ তাজবিদ ও মুখস্থ খুবই সুন্দর')`).bind(instId, sIds[0], today).run();
+      await db.prepare(`INSERT INTO hifz_progress (institute_id, student_id, record_date, current_para, sabak, sabki, amokhta, quality, teacher_note) VALUES (?, ?, ?, 25, 'Surah Ash-Shura (1-20)', 'Last 5 pages', 'Para 23 & 24', 'excellent', 'আগামী ৩ মাসে খতম হিফজ সম্পন্ন হবে ইনশাআল্লাহ')`).bind(instId, sIds[1], today).run();
+      await db.prepare(`INSERT INTO hifz_progress (institute_id, student_id, record_date, current_para, sabak, sabki, amokhta, quality, teacher_note) VALUES (?, ?, ?, 7, 'Surah Al-Maidah (82-95)', 'Last 4 pages', 'Para 5 & 6', 'good', 'আমুখতা আরেকটু বেশি পড়তে হবে')`).bind(instId, sIds[2], today).run();
+
+      // Fees + Multi-Month Defaulters
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3001', ?, 'boarding', 'November 2026', 2500, 2500, 0, 'Cash', 'paid', ?)`).bind(instId, sIds[0], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3002', ?, 'boarding', 'November 2026', 2500, 2500, 0, 'bKash', 'paid', ?)`).bind(instId, sIds[1], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3003', ?, 'boarding', 'October 2026', 2500, 0, 2500, 'Cash', 'unpaid', ?)`).bind(instId, sIds[2], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3004', ?, 'boarding', 'November 2026', 2500, 0, 2500, 'Cash', 'unpaid', ?)`).bind(instId, sIds[2], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3005', ?, 'tuition', 'September 2026', 1800, 0, 1800, 'Cash', 'unpaid', ?)`).bind(instId, sIds[3], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3006', ?, 'tuition', 'October 2026', 1800, 0, 1800, 'Cash', 'unpaid', ?)`).bind(instId, sIds[3], today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3007', ?, 'tuition', 'November 2026', 1800, 0, 1800, 'Cash', 'unpaid', ?)`).bind(instId, sIds[3], today).run();
+
+      // Donations (Lillah, Zakat, Sadaqah)
+      await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-301', 'Haji Muhammad Musa', '01811445566', 'lillah', 25000, 'Bank', ?, 'এতিম ও লিল্লাহ বোর্ডিং খানা অনুদান')`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-302', 'Dr. Ashraful Alam', '01711667788', 'zakat', 18000, 'bKash', ?, 'মাসিক যাকাত ফান্ড')`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-303', 'Alhaj Shamsul Huda', '01911778899', 'sadaqah', 10000, 'Cash', ?, 'মাদরাসা উন্নয়ন ফান্ড')`).bind(instId, today).run();
+
+      // Boarding Rooms
+      await db.prepare(`INSERT INTO boarding_rooms (institute_id, room_no, building_name, capacity, warden_name, monthly_seat_fee) VALUES (?, 'Room 101', 'দারুল হিফজ ভবন', 20, 'Hafez Maulana Ibrahim', 2500)`).bind(instId).run();
+      await db.prepare(`INSERT INTO boarding_rooms (institute_id, room_no, building_name, capacity, warden_name, monthly_seat_fee) VALUES (?, 'Room 102', 'দারুল নাযেরা ভবন', 16, 'Qari Mahmudul Hasan', 1800)`).bind(instId).run();
+
+      // Exam & Marks
+      const ex = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, term, academic_year, class_name, start_date) VALUES (?, 'Hifz Annual Evaluation 2026', 'বার্ষিক হিফজ ও তাজবিদ মূল্যায়ন ২০২৬', 'Annual', '2026', 'Hifz Department', ?)`).bind(instId, today).run();
+      const exId = ex.meta.last_row_id;
+      const marksRows = [
+        [sIds[0], 'Hifzul Quran', 94, 'A+', 5.0], [sIds[0], 'Tajweed', 89, 'A+', 5.0], [sIds[0], 'Masail & Dua', 90, 'A+', 5.0],
+        [sIds[1], 'Hifzul Quran', 96, 'A+', 5.0], [sIds[1], 'Tajweed', 92, 'A+', 5.0], [sIds[1], 'Masail & Dua', 88, 'A+', 5.0],
+        [sIds[2], 'Hifzul Quran', 81, 'A+', 5.0], [sIds[2], 'Tajweed', 78, 'A', 4.0], [sIds[2], 'Masail & Dua', 84, 'A+', 5.0]
+      ];
+      for (const m of marksRows) {
+        await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, ?, 100, ?, ?, ?)`).bind(instId, exId, m[0], m[1], m[2], m[3], m[4]).run();
+      }
+
+      await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date) VALUES (?, ?, 'November 2026', 18000, 0, 0, 18000, 'paid', ?)`).bind(instId, t1.meta.last_row_id, today).run();
+      await db.prepare(`INSERT INTO expenses (institute_id, category, title, amount, expense_date, method, note) VALUES (?, 'Boarding Mess', 'মাসিক বোর্ডিং বাজার ও গ্যাস বিল', 22500, ?, 'Cash', 'চাল, ডাল ও সবজি ক্রয়')`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'বার্ষিক হিফজ খতম ও দোয়া মাহফিল', 'আগামী ১৫ ডিসেম্বর ২০২৬ বাদ আসর মাদরাসা প্রাঙ্গণে বার্ষিক পাগড়ি প্রদান ও দোয়া মাহফিল অনুষ্ঠিত হবে। সকল অভিভাবকবৃন্দকে উপস্থিত থাকার অনুরোধ করা হলো।', 'all', ?, 1)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO routines (institute_id, class_name, day_name, period_no, time_slot, subject, teacher_name, room_no) VALUES (?, 'Hifz Department', 'Sunday', 1, '05:30 - 07:30', 'ফজরের পর সবক শোনা', 'Hafez Maulana Ibrahim', 'Room 101')`).bind(instId).run();
+      summary.qawmi = { code: 'QWM303', students: sIds.length, teachers: 3 };
+    } else {
+      const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'ALI-2026-001', 'Mahfuzur Rahman', 'Hafez Nurul Amin', '01713000333', 'Dakhil 10', 'General', '01', 'Male', 'A+', ?, 1000)`).bind(instId, today).run();
+      const s2 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'ALI-2026-002', 'Ayesha Siddika', 'Maulana Rafiq', '01813000444', 'Dakhil 10', 'General', '02', 'Female', 'O+', ?, 1000)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-101', 'Maulana Shariful Islam', 'Muhaddith / Lecturer', 'Quran & Hadith', '01855003344', 20000, ?)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status) VALUES (?, 'student', ?, 'Dakhil 10', ?, 'present'), (?, 'student', ?, 'Dakhil 10', ?, 'present')`).bind(instId, s1.meta.last_row_id, today, instId, s2.meta.last_row_id, today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-2001', ?, 'tuition', 'November 2026', 1000, 1000, 0, 'Nagad', 'paid', ?)`).bind(instId, s1.meta.last_row_id, today).run();
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-2002', ?, 'tuition', 'November 2026', 1000, 0, 1000, 'Cash', 'unpaid', ?)`).bind(instId, s2.meta.last_row_id, today).run();
+      await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-201', 'Alhaj Abdul Malek', '01711998877', 'lillah', 15000, 'Bank', ?, 'Monthly Lillah Support')`).bind(instId, today).run();
+      const ex = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, term, academic_year, class_name, start_date) VALUES (?, 'Dakhil Test Exam 2026', 'দাখিল নির্বাচনী পরীক্ষা ২০২৬', 'Test', '2026', 'Dakhil 10', ?)`).bind(instId, today).run();
+      await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, 'Quran Majid', 100, 91, 'A+', 5.0), (?, ?, ?, 'Arabic 1st Paper', 100, 84, 'A+', 5.0)`).bind(instId, ex.meta.last_row_id, s1.meta.last_row_id, instId, ex.meta.last_row_id, s1.meta.last_row_id).run();
+      await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'দাখিল ফরম পূরণ নোটিশ', 'সকল দাখিল পরীক্ষার্থীদের আগামী সপ্তাহের মধ্যে অফিস কক্ষে যোগাযোগ করার জন্য অনুরোধ করা হলো।', 'all', ?, 1)`).bind(instId, today).run();
+      summary.alia = { code: 'ALI202', students: 2, teachers: 1 };
+    }
+  }
+  return summary;
+}
+
+
 async function handleApi(request, env, url, path) {
   const db = env.DB;
   const method = request.method;
@@ -483,6 +694,31 @@ async function handleApi(request, env, url, path) {
   }
 
   // --- PUBLIC ROUTES ---
+  if (path === '/api/public/demo-login' && method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const rawType = String(body.type || 'school').toLowerCase();
+    const map = { school: 'school@demo.com', general: 'school@demo.com', qawmi: 'qawmi@demo.com', hifz: 'qawmi@demo.com', alia: 'alia@demo.com' };
+    const demoEmail = map[rawType] || 'school@demo.com';
+    let user = await db.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(demoEmail).first();
+    let inst = user && user.institute_id ? await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(user.institute_id).first() : null;
+    if (!user || !inst) {
+      await seedRichDemoData(db);
+      user = await db.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(demoEmail).first();
+      inst = user && user.institute_id ? await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(user.institute_id).first() : null;
+    } else {
+      const stuCnt = await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id = ?').bind(inst.id).first();
+      if (!stuCnt || stuCnt.c < 3) {
+        await seedRichDemoData(db);
+        user = await db.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(demoEmail).first();
+        inst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(user.institute_id).first();
+      }
+    }
+    if (!user || !inst) return jsonRes({ error: 'Demo account unavailable' }, 500);
+    const token = await signToken({ uid: user.id, role: user.role, institute_id: user.institute_id }, env.JWT_SECRET);
+    const safeUser = { id: user.id, institute_id: user.institute_id, role: user.role, name: user.name, email: user.email, phone: user.phone, assigned_class: user.assigned_class || 'ALL' };
+    return jsonRes({ token, user: safeUser, institute: inst });
+  }
+
   if (path === '/api/public/bootstrap' && method === 'GET') {
     const plans = (await db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY sort_order ASC').all()).results;
     const settingsRows = (await db.prepare('SELECT key, value FROM settings').all()).results;
@@ -667,6 +903,12 @@ async function handleApi(request, env, url, path) {
   // --- SUPER ADMIN ROUTES (FULL MASTER CONTROL) ---
   if (path.startsWith('/api/superadmin/')) {
     if (user.role !== 'superadmin') return jsonRes({ error: 'Super Admin access required' }, 403);
+
+    if (path === '/api/superadmin/seed-demo' && method === 'POST') {
+      const summary = await seedRichDemoData(db);
+      await logAudit(db, auth.email, auth.role, 'RESET_LIVE_DEMO_DATA', JSON.stringify(summary), request);
+      return jsonRes({ ok: true, summary });
+    }
 
     if (path === '/api/superadmin/dashboard' && method === 'GET') {
       const institutes = (await db.prepare(`SELECT i.*, p.name_en as plan_name_en, p.name_bn as plan_name_bn,
