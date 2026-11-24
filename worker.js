@@ -620,7 +620,14 @@ async function handleApi(request, env, url, path) {
       } else if (b.action === 'extend') {
         const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(id).first();
         const base = inst?.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
-        await db.prepare('UPDATE institutes SET status = "active", subscription_end = ? WHERE id = ?').bind(addDaysISO(base, Number(b.days) || 30), id).run();
+        const nextEnd = addDaysISO(base, Number(b.days) || 30);
+        await db.prepare('UPDATE institutes SET status = "active", subscription_end = ? WHERE id = ?').bind(nextEnd, id).run();
+        return jsonRes({ ok: true, subscription_end: nextEnd });
+      } else if (b.action === 'set_expiry') {
+        const dt = String(b.subscription_end || '').trim();
+        if (!dt) return jsonRes({ error: 'Valid expiry date required.' }, 400);
+        await db.prepare('UPDATE institutes SET subscription_end = ? WHERE id = ?').bind(dt, id).run();
+        return jsonRes({ ok: true, subscription_end: dt });
       } else if (b.action === 'toggle_integration') {
         await db.prepare('UPDATE institutes SET integration_enabled = CASE WHEN integration_enabled = 1 THEN 0 ELSE 1 END WHERE id = ?').bind(id).run();
       } else if (b.action === 'rotate_key') {
