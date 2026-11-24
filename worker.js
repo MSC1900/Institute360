@@ -860,6 +860,44 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ matched: false });
   }
 
+  if (path === '/api/public/verify-certificate' && method === 'GET') {
+    const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+    const uid = String(url.searchParams.get('uid') || '').trim();
+    if (!code || !uid) return jsonRes({ valid: false, error: 'Missing institute code or student ID.' }, 400);
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn, address, phone, eiin, principal_name, principal_title FROM institutes WHERE upper(code) = ?').bind(code).first();
+    if (!inst) return jsonRes({ valid: false, error: 'Institution not found.' }, 404);
+    const st = await db.prepare('SELECT id, student_uid, name, father_name, class_name, section, roll_no, admission_date, status FROM students WHERE institute_id = ? AND upper(student_uid) = upper(?)').bind(inst.id, uid).first();
+    if (!st) return jsonRes({ valid: false, error: 'Official student certificate record not found.' }, 404);
+    return jsonRes({ valid: true, institute: inst, student: st });
+  }
+
+  if (path === '/api/public/verify-marksheet' && method === 'GET') {
+    const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+    const uid = String(url.searchParams.get('uid') || '').trim();
+    if (!code || !uid) return jsonRes({ valid: false, error: 'Missing institute code or student ID.' }, 400);
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn, address, phone FROM institutes WHERE upper(code) = ?').bind(code).first();
+    if (!inst) return jsonRes({ valid: false, error: 'Institution not found.' }, 404);
+    const st = await db.prepare('SELECT id, student_uid, name, class_name, section, roll_no FROM students WHERE institute_id = ? AND upper(student_uid) = upper(?)').bind(inst.id, uid).first();
+    if (!st) return jsonRes({ valid: false, error: 'Student marksheet record not found.' }, 404);
+    const marks = (await db.prepare('SELECT m.subject, m.full_marks, m.obtained_marks, m.grade, m.gpa, e.title_en, e.title_bn, e.academic_year FROM marks m LEFT JOIN exams e ON m.exam_id = e.id WHERE m.institute_id = ? AND m.student_id = ? ORDER BY m.id ASC').bind(inst.id, st.id).all()).results;
+    if (!marks.length) return jsonRes({ valid: false, error: 'No published exam marks found for this student.' }, 404);
+    const totalObt = marks.reduce((a, m) => a + Number(m.obtained_marks || 0), 0);
+    const totalFull = marks.reduce((a, m) => a + Number(m.full_marks || 100), 0);
+    const failed = marks.some(m => String(m.grade || '').toUpperCase() === 'F');
+    const gpa = failed ? '0.00' : (marks.reduce((a, m) => a + Number(m.gpa || 0), 0) / marks.length).toFixed(2);
+    return jsonRes({
+      valid: true,
+      institute: inst,
+      student: st,
+      exam_title: marks[0].title_en || marks[0].title_bn || 'Academic Transcript',
+      marks,
+      total_obtained: totalObt,
+      total_full: totalFull,
+      gpa,
+      status: failed ? 'FAILED' : 'PASSED'
+    });
+  }
+
   if (path === '/api/public/verify-receipt' && method === 'GET') {
     const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
     const rcp = String(url.searchParams.get('rcp') || '').trim().toUpperCase();
