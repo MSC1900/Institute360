@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT UNIQUE NOT NULL,
   phone TEXT DEFAULT '',
   password_hash TEXT NOT NULL,
+  staff_uid TEXT DEFAULT '',
+  designation TEXT DEFAULT '',
+  assigned_class TEXT DEFAULT 'ALL',
+  last_login_at TEXT DEFAULT '',
+  login_count INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT DEFAULT (datetime('now'))
 );
@@ -334,3 +339,67 @@ CREATE TABLE IF NOT EXISTS boarding_rooms (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_boarding_inst ON boarding_rooms(institute_id);
+
+CREATE TABLE IF NOT EXISTS staff_activity_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  institute_id INTEGER NOT NULL,
+  staff_uid TEXT DEFAULT '',
+  actor_name TEXT DEFAULT '',
+  actor_email TEXT NOT NULL,
+  actor_role TEXT DEFAULT '',
+  action TEXT NOT NULL,
+  details TEXT DEFAULT '',
+  ip_address TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_staff_act_inst ON staff_activity_logs(institute_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS staff_leaves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  institute_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  staff_uid TEXT DEFAULT '',
+  staff_name TEXT NOT NULL,
+  staff_role TEXT DEFAULT 'teacher',
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'rejected'
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_leaves_inst ON staff_leaves(institute_id);
+
+CREATE TABLE IF NOT EXISTS library_books (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  institute_id INTEGER NOT NULL,
+  book_code TEXT NOT NULL,
+  title TEXT NOT NULL,
+  author TEXT DEFAULT '',
+  category TEXT DEFAULT 'General',
+  issued_to TEXT DEFAULT '',
+  issue_date TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'available', -- 'available' | 'issued'
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS transport_routes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  institute_id INTEGER NOT NULL,
+  route_name TEXT NOT NULL,
+  vehicle_no TEXT DEFAULT '',
+  driver_name TEXT DEFAULT '',
+  driver_phone TEXT DEFAULT '',
+  monthly_fare INTEGER DEFAULT 0,
+  pickup_points TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_lib_inst ON library_books(institute_id);
+CREATE INDEX IF NOT EXISTS idx_trans_inst ON transport_routes(institute_id);
+
+CREATE TABLE IF NOT EXISTS auto_backups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  backup_date TEXT NOT NULL,
+  summary_text TEXT DEFAULT '',
+  payload_json TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
