@@ -1,10 +1,10 @@
 {
-  "name": "Institute360 — School & Madrasha Management",
+  "name": "Institute360 \u2014 School & Madrasha Management",
   "short_name": "Institute360",
   "description": "Bilingual School, Alia & Qawmi/Hifz Madrasha Management Cloud Platform",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F3F6FA",
+  "background_color": "#0A2647",
   "theme_color": "#0A2647",
   "orientation": "portrait-primary",
   "icons": [
