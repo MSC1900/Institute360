@@ -35,12 +35,28 @@ const SCHEMA_STATEMENTS = [
 ];
 
 function securityHeaders(isPublicWidget = false) {
+  const frameAncestors = isPublicWidget ? '*' : "'self'";
+  const csp = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'",
+    "frame-src 'self' https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    `frame-ancestors ${frameAncestors}`,
+    "upgrade-insecure-requests"
+  ].join('; ');
   const h = {
+    'Content-Security-Policy': csp,
     'X-Content-Type-Options': 'nosniff',
     'X-XSS-Protection': '1; mode=block',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+    'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=()'
   };
   if (!isPublicWidget) h['X-Frame-Options'] = 'SAMEORIGIN';
   return h;
@@ -415,15 +431,18 @@ export default {
         return new Response(manRes.body, { status: manRes.status, headers });
       }
       const assetRes = await env.ASSETS.fetch(request);
+      const isEmbed = Boolean(url.searchParams.get('embed'));
       if (assetRes.status === 404 && !path.includes('.')) {
         const idxRes = await env.ASSETS.fetch(new Request(new URL('/index.html', url), request));
         const headers = new Headers(idxRes.headers);
         headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        for (const [k, v] of Object.entries(securityHeaders(isEmbed))) headers.set(k, v);
         return new Response(idxRes.body, { status: idxRes.status, headers });
       }
       if (path === '/' || path.endsWith('.html')) {
         const headers = new Headers(assetRes.headers);
         headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        for (const [k, v] of Object.entries(securityHeaders(isEmbed))) headers.set(k, v);
         return new Response(assetRes.body, { status: assetRes.status, headers });
       }
       return assetRes;
