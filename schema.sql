@@ -109,7 +109,9 @@ CREATE TABLE IF NOT EXISTS students (
   guardian_phone TEXT DEFAULT '',
   class_name TEXT NOT NULL,
   section TEXT DEFAULT 'A',
-  roll_no TEXT DEFAULT '1',
+  study_group TEXT DEFAULT 'General',
+  shift_name TEXT DEFAULT 'Morning',
+  roll_no TEXT DEFAULT '01',
   gender TEXT DEFAULT 'Male',
   dob TEXT DEFAULT '',
   blood_group TEXT DEFAULT '',
@@ -270,6 +272,8 @@ CREATE TABLE IF NOT EXISTS routines (
   subject TEXT NOT NULL,
   teacher_name TEXT DEFAULT '',
   room_no TEXT DEFAULT '',
+  shift_name TEXT DEFAULT 'Morning',
+  section TEXT DEFAULT 'A',
   created_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -296,6 +300,8 @@ CREATE TABLE IF NOT EXISTS homework (
   details TEXT DEFAULT '',
   due_date TEXT DEFAULT '',
   teacher_name TEXT DEFAULT '',
+  shift_name TEXT DEFAULT 'Morning',
+  section TEXT DEFAULT 'A',
   created_at TEXT DEFAULT (datetime('now'))
 );
 

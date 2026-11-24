@@ -62,6 +62,7 @@ function jsonRes(data, status = 200, extraHeaders = {}, isPublicWidget = false) 
   });
 }
 
+function padRoll(r) { const s = String(r ?? '').trim(); if (!s) return '01'; return /^\d+$/.test(s) ? s.padStart(2, '0') : s; }
 function todayISO() { return new Date().toISOString().slice(0, 10); }
 function addDaysISO(baseDateStr, days) {
   const base = baseDateStr ? new Date(baseDateStr) : new Date();
@@ -225,6 +226,12 @@ async function ensureDbInitialized(db) {
     `ALTER TABLE institutes ADD COLUMN campus_lng REAL DEFAULT 0`,
     `ALTER TABLE institutes ADD COLUMN campus_radius_m INTEGER DEFAULT 50`,
     `ALTER TABLE students ADD COLUMN room_no TEXT DEFAULT ''`,
+    `ALTER TABLE students ADD COLUMN study_group TEXT DEFAULT 'General'`,
+    `ALTER TABLE students ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
+    `ALTER TABLE routines ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
+    `ALTER TABLE routines ADD COLUMN section TEXT DEFAULT 'A'`,
+    `ALTER TABLE homework ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
+    `ALTER TABLE homework ADD COLUMN section TEXT DEFAULT 'A'`,
     `ALTER TABLE users ADD COLUMN staff_uid TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN designation TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT ''`,
@@ -834,6 +841,16 @@ async function handleApi(request, env, url, path) {
     const amount = Number(b.amount || 0);
     if (amount <= 0 || !b.trx_id) return jsonRes({ error: 'Valid amount and Transaction ID are required.' }, 400);
     const note = `Portal TrxID: ${String(b.trx_id).trim()} | Sender: ${String(b.sender_phone || '').trim()}`;
+    if (b.pay_all_due === '1' || b.pay_all_due === true) {
+      const dues = (await db.prepare('SELECT id, receipt_no FROM fees WHERE institute_id = ? AND student_id = ? AND status IN ("due","unpaid","partial") AND due_amount > 0').bind(inst.id, st.id).all()).results;
+      if (dues.length) {
+        for (const df of dues) {
+          await db.prepare('UPDATE fees SET method = ?, status = "pending_verify", note = ? WHERE id = ? AND institute_id = ?')
+            .bind(b.method || 'bKash', `Combined Pay All Due (৳${amount}) | ${note}`, df.id, inst.id).run();
+        }
+        return jsonRes({ ok: true, count: dues.length, receipt_no: dues[0].receipt_no }, 200);
+      }
+    }
     if (b.fee_id) {
       const existing = await db.prepare('SELECT id, receipt_no FROM fees WHERE id = ? AND institute_id = ? AND student_id = ?').bind(Number(b.fee_id), inst.id, st.id).first();
       if (existing) {
@@ -1210,13 +1227,13 @@ async function handleApi(request, env, url, path) {
   if (path === '/api/tenant/students' && method === 'POST') {
     const b = await request.json();
     if (b.id) {
-      await db.prepare(`UPDATE students SET name=?, father_name=?, mother_name=?, phone=?, guardian_phone=?, class_name=?, section=?, roll_no=?, gender=?, dob=?, blood_group=?, address=?, monthly_fee=?, boarding_type=?, status=?, photo_data=? WHERE id=? AND institute_id=?`)
-        .bind(b.name, b.father_name || '', b.mother_name || '', b.phone || '', b.guardian_phone || '', b.class_name, b.section || 'A', b.roll_no || '1', b.gender || 'Male', b.dob || '', b.blood_group || '', b.address || '', Number(b.monthly_fee || 0), b.boarding_type || 'day', b.status || 'active', b.photo_data || '', Number(b.id), instId).run();
+      await db.prepare(`UPDATE students SET name=?, father_name=?, mother_name=?, phone=?, guardian_phone=?, class_name=?, section=?, study_group=?, shift_name=?, roll_no=?, gender=?, dob=?, blood_group=?, address=?, monthly_fee=?, boarding_type=?, status=?, photo_data=? WHERE id=? AND institute_id=?`)
+        .bind(b.name, b.father_name || '', b.mother_name || '', b.phone || '', b.guardian_phone || '', b.class_name, b.section || 'A', b.study_group || 'General', b.shift_name || 'Morning', padRoll(b.roll_no), b.gender || 'Male', b.dob || '', b.blood_group || '', b.address || '', Number(b.monthly_fee || 0), b.boarding_type || 'day', b.status || 'active', b.photo_data || '', Number(b.id), instId).run();
       return jsonRes({ ok: true });
     }
     const uid = b.student_uid || `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, phone, guardian_phone, class_name, section, roll_no, gender, dob, blood_group, address, admission_date, monthly_fee, boarding_type, status, photo_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`)
-      .bind(instId, uid, b.name, b.father_name || '', b.mother_name || '', b.phone || '', b.guardian_phone || '', b.class_name, b.section || 'A', b.roll_no || '1', b.gender || 'Male', b.dob || '', b.blood_group || '', b.address || '', b.admission_date || todayISO(), Number(b.monthly_fee || 0), b.boarding_type || 'day', b.photo_data || '').run();
+    await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, phone, guardian_phone, class_name, section, study_group, shift_name, roll_no, gender, dob, blood_group, address, admission_date, monthly_fee, boarding_type, status, photo_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`)
+      .bind(instId, uid, b.name, b.father_name || '', b.mother_name || '', b.phone || '', b.guardian_phone || '', b.class_name, b.section || 'A', b.study_group || 'General', b.shift_name || 'Morning', padRoll(b.roll_no), b.gender || 'Male', b.dob || '', b.blood_group || '', b.address || '', b.admission_date || todayISO(), Number(b.monthly_fee || 0), b.boarding_type || 'day', b.photo_data || '').run();
     return jsonRes({ ok: true, student_uid: uid });
   }
   if (path.startsWith('/api/tenant/students/') && method === 'DELETE') {
@@ -1391,8 +1408,8 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/routines' && method === 'POST') {
     const b = await request.json();
-    await db.prepare(`INSERT INTO routines (institute_id, class_name, day_name, period_no, time_slot, subject, teacher_name, room_no) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(instId, b.class_name, b.day_name, Number(b.period_no || 1), b.time_slot, b.subject, b.teacher_name || '', b.room_no || '').run();
+    await db.prepare(`INSERT INTO routines (institute_id, class_name, day_name, period_no, time_slot, subject, teacher_name, room_no, shift_name, section) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(instId, b.class_name, b.day_name, Number(b.period_no || 1), b.time_slot, b.subject, b.teacher_name || '', b.room_no || '', b.shift_name || 'Morning', b.section || 'A').run();
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/routines/') && method === 'DELETE') {
@@ -1465,7 +1482,7 @@ async function handleApi(request, env, url, path) {
       if (!r.name || !r.class_name) continue;
       const uid = r.student_uid || `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
       await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, monthly_fee, boarding_type, admission_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`)
-        .bind(instId, uid, String(r.name).trim(), String(r.father_name || ''), String(r.guardian_phone || ''), String(r.class_name).trim(), String(r.section || 'A'), String(r.roll_no || '1'), Number(r.monthly_fee || 0), r.boarding_type === 'residential' ? 'residential' : 'day', todayISO()).run();
+        .bind(instId, uid, String(r.name).trim(), String(r.father_name || ''), String(r.guardian_phone || ''), String(r.class_name).trim(), String(r.section || 'A'), padRoll(r.roll_no), Number(r.monthly_fee || 0), r.boarding_type === 'residential' ? 'residential' : 'day', todayISO()).run();
       imported++;
     }
     return jsonRes({ ok: true, imported });
@@ -1551,8 +1568,8 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/homework' && method === 'POST') {
     const b = await request.json();
-    await db.prepare(`INSERT INTO homework (institute_id, class_name, subject, title, details, due_date, teacher_name) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(instId, b.class_name, b.subject, b.title, b.details || '', b.due_date || todayISO(), b.teacher_name || '').run();
+    await db.prepare(`INSERT INTO homework (institute_id, class_name, subject, title, details, due_date, teacher_name, shift_name, section) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(instId, b.class_name, b.subject, b.title, b.details || '', b.due_date || todayISO(), b.teacher_name || '', b.shift_name || 'Morning', b.section || 'A').run();
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/homework/') && method === 'DELETE') {
