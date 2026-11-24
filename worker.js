@@ -391,6 +391,19 @@ export default {
     }
 
     if (env.ASSETS) {
+      if (path === '/favicon.ico' || path.startsWith('/apple-touch-icon')) {
+        const iconRes = await env.ASSETS.fetch(new Request(new URL('/favicon.png', url), request));
+        const headers = new Headers(iconRes.headers);
+        headers.set('Cache-Control', 'public, max-age=86400');
+        return new Response(iconRes.body, { status: iconRes.status, headers });
+      }
+      if (path === '/site.webmanifest' || path === '/manifest.webmanifest') {
+        const manRes = await env.ASSETS.fetch(new Request(new URL('/manifest.json', url), request));
+        const headers = new Headers(manRes.headers);
+        headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
+        headers.set('Cache-Control', 'public, max-age=3600');
+        return new Response(manRes.body, { status: manRes.status, headers });
+      }
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status === 404 && !path.includes('.')) {
         const idxRes = await env.ASSETS.fetch(new Request(new URL('/index.html', url), request));
@@ -906,7 +919,7 @@ async function handleApi(request, env, url, path) {
 
     if (path === '/api/superadmin/seed-demo' && method === 'POST') {
       const summary = await seedRichDemoData(db);
-      await logAudit(db, auth.email, auth.role, 'RESET_LIVE_DEMO_DATA', JSON.stringify(summary), request);
+      await logAudit(db, user.email, user.role, 'RESET_LIVE_DEMO_DATA', JSON.stringify(summary), request);
       return jsonRes({ ok: true, summary });
     }
 
