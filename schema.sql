@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS institutes (
   allowed_domains TEXT DEFAULT '*',
   integration_enabled INTEGER NOT NULL DEFAULT 1,
   custom_domain TEXT DEFAULT '',
+  fee_payment_info TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 

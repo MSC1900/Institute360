@@ -527,8 +527,16 @@ async function handleApi(request, env, url, path) {
     if (!st) return jsonRes({ error: 'Student not found' }, 404);
     const amount = Number(b.amount || 0);
     if (amount <= 0 || !b.trx_id) return jsonRes({ error: 'Valid amount and Transaction ID are required.' }, 400);
-    const rcp = `RCP-${Date.now().toString().slice(-6)}`;
     const note = `Portal TrxID: ${String(b.trx_id).trim()} | Sender: ${String(b.sender_phone || '').trim()}`;
+    if (b.fee_id) {
+      const existing = await db.prepare('SELECT id, receipt_no FROM fees WHERE id = ? AND institute_id = ? AND student_id = ?').bind(Number(b.fee_id), inst.id, st.id).first();
+      if (existing) {
+        await db.prepare('UPDATE fees SET method = ?, status = "pending_verify", note = ? WHERE id = ? AND institute_id = ?')
+          .bind(b.method || 'bKash', note, existing.id, inst.id).run();
+        return jsonRes({ ok: true, receipt_no: existing.receipt_no }, 200);
+      }
+    }
+    const rcp = `RCP-${Date.now().toString().slice(-6)}`;
     await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date, note) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending_verify', ?, ?)`)
       .bind(inst.id, rcp, st.id, b.fee_type || 'tuition', b.month_label || 'Monthly Fee', amount, amount, b.method || 'bKash', todayISO(), note).run();
     return jsonRes({ ok: true, receipt_no: rcp }, 201);
@@ -687,6 +695,33 @@ async function handleApi(request, env, url, path) {
     const homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
     const payments = (await db.prepare('SELECT * FROM subscription_payments WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
     return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, payments });
+  }
+
+  if (path === '/api/tenant/fees/bulk-bill' && method === 'POST') {
+    const b = await request.json();
+    const cls = String(b.class_name || '').trim();
+    const feeType = String(b.fee_type || 'exam').trim();
+    const monthLabel = String(b.month_label || 'Exam / Monthly Bill').trim();
+    const useStudentFee = Boolean(b.use_student_monthly_fee);
+    const fixedAmount = Number(b.amount || 0);
+
+    const students = cls && cls !== 'ALL'
+      ? (await db.prepare('SELECT id, monthly_fee FROM students WHERE institute_id = ? AND status = "active" AND class_name = ?').bind(instId, cls).all()).results
+      : (await db.prepare('SELECT id, monthly_fee FROM students WHERE institute_id = ? AND status = "active"').bind(instId).all()).results;
+
+    let createdCount = 0;
+    for (const s of students) {
+      const amt = useStudentFee ? Number(s.monthly_fee || fixedAmount || 0) : fixedAmount;
+      if (amt <= 0) continue;
+      const dup = await db.prepare('SELECT id FROM fees WHERE institute_id = ? AND student_id = ? AND fee_type = ? AND month_label = ?')
+        .bind(instId, s.id, feeType, monthLabel).first();
+      if (dup) continue;
+      const rcp = `BIL-${Date.now().toString().slice(-5)}-${s.id}`;
+      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date, note) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'Unpaid', 'due', ?, 'Auto-generated class bill')`)
+        .bind(instId, rcp, s.id, feeType, monthLabel, amt, amt, todayISO()).run();
+      createdCount++;
+    }
+    return jsonRes({ ok: true, created: createdCount });
   }
 
   if (path === '/api/tenant/fees/verify' && method === 'POST') {
