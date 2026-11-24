@@ -201,7 +201,8 @@ async function ensureDbInitialized(db) {
     `ALTER TABLE institutes ADD COLUMN api_key TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN allowed_domains TEXT DEFAULT '*'`,
     `ALTER TABLE institutes ADD COLUMN integration_enabled INTEGER NOT NULL DEFAULT 1`,
-    `ALTER TABLE institutes ADD COLUMN custom_domain TEXT DEFAULT ''`
+    `ALTER TABLE institutes ADD COLUMN custom_domain TEXT DEFAULT ''`,
+    `ALTER TABLE institutes ADD COLUMN fee_payment_info TEXT DEFAULT ''`
   ];
   for (const sql of alters) { try { await db.prepare(sql).run(); } catch {} }
 
@@ -418,8 +419,9 @@ async function handleApi(request, env, url, path) {
       const b = await request.json();
       const studentKey = String(b.student_uid || '').trim();
       const phone = String(b.phone || '').trim();
-      const student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR roll_no = ?) AND (guardian_phone = ? OR phone = ? OR ? = "")')
-        .bind(inst.id, studentKey, studentKey, phone, phone, phone).first();
+      if (!phone) return jsonRes({ error: 'Guardian phone number is required.' }, 400);
+      const student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR roll_no = ?) AND (guardian_phone = ? OR phone = ?)')
+        .bind(inst.id, studentKey, studentKey, phone, phone).first();
       if (!student) return jsonRes({ error: 'Student not found.' }, 404);
       const attendance = (await db.prepare('SELECT * FROM attendance WHERE institute_id = ? AND target_type = "student" AND target_id = ? ORDER BY att_date DESC LIMIT 30').bind(inst.id, student.id).all()).results;
       const fees = (await db.prepare('SELECT * FROM fees WHERE institute_id = ? AND student_id = ? ORDER BY id DESC LIMIT 20').bind(inst.id, student.id).all()).results;
@@ -517,16 +519,32 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true }, 201);
   }
 
+  if (path === '/api/public/student-fee-pay' && method === 'POST') {
+    const b = await request.json();
+    const inst = await db.prepare('SELECT id, status FROM institutes WHERE upper(code) = ?').bind(String(b.institute_code || '').trim().toUpperCase()).first();
+    if (!inst || inst.status === 'suspended' || inst.status === 'expired') return jsonRes({ error: 'Institute inactive' }, 403);
+    const st = await db.prepare('SELECT id FROM students WHERE id = ? AND institute_id = ?').bind(Number(b.student_id), inst.id).first();
+    if (!st) return jsonRes({ error: 'Student not found' }, 404);
+    const amount = Number(b.amount || 0);
+    if (amount <= 0 || !b.trx_id) return jsonRes({ error: 'Valid amount and Transaction ID are required.' }, 400);
+    const rcp = `RCP-${Date.now().toString().slice(-6)}`;
+    const note = `Portal TrxID: ${String(b.trx_id).trim()} | Sender: ${String(b.sender_phone || '').trim()}`;
+    await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date, note) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'pending_verify', ?, ?)`)
+      .bind(inst.id, rcp, st.id, b.fee_type || 'tuition', b.month_label || 'Monthly Fee', amount, amount, b.method || 'bKash', todayISO(), note).run();
+    return jsonRes({ ok: true, receipt_no: rcp }, 201);
+  }
+
   if (path === '/api/public/portal-lookup' && method === 'POST') {
     const b = await request.json();
     const instCode = String(b.institute_code || '').trim().toUpperCase();
     const studentKey = String(b.student_uid || '').trim();
     const phone = String(b.phone || '').trim();
+    if (!phone) return jsonRes({ error: 'Guardian phone number is required.' }, 400);
     const inst = await db.prepare('SELECT * FROM institutes WHERE upper(code) = ?').bind(instCode).first();
     if (!inst) return jsonRes({ error: 'Institute code not found' }, 404);
     if (inst.status === 'suspended' || inst.status === 'expired') return jsonRes({ error: 'This institution portal is currently inactive.' }, 403);
-    const student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR roll_no = ?) AND (guardian_phone = ? OR phone = ? OR ? = "")')
-      .bind(inst.id, studentKey, studentKey, phone, phone, phone).first();
+    const student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR roll_no = ?) AND (guardian_phone = ? OR phone = ?)')
+      .bind(inst.id, studentKey, studentKey, phone, phone).first();
     if (!student) return jsonRes({ error: 'Student record not found.' }, 404);
     const attendance = (await db.prepare('SELECT * FROM attendance WHERE institute_id = ? AND target_type = "student" AND target_id = ? ORDER BY att_date DESC LIMIT 30').bind(inst.id, student.id).all()).results;
     const fees = (await db.prepare('SELECT * FROM fees WHERE institute_id = ? AND student_id = ? ORDER BY id DESC LIMIT 20').bind(inst.id, student.id).all()).results;
@@ -535,7 +553,7 @@ async function handleApi(request, env, url, path) {
     const notices = (await db.prepare('SELECT * FROM notices WHERE institute_id = ? AND audience IN ("all","parents","students") ORDER BY is_pinned DESC, id DESC LIMIT 10').bind(inst.id).all()).results;
     const routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? AND class_name = ? ORDER BY day_name, period_no').bind(inst.id, student.class_name).all()).results;
     const homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? AND class_name = ? ORDER BY id DESC LIMIT 15').bind(inst.id, student.class_name).all()).results;
-    return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address }, student, attendance, fees, marks, hifz, notices, routines, homework });
+    return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address, fee_payment_info: inst.fee_payment_info || ('bKash / Nagad: ' + (inst.phone || 'Contact Office')) }, student, attendance, fees, marks, hifz, notices, routines, homework });
   }
 
   // --- AUTHENTICATED ROUTES ---
@@ -671,10 +689,23 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, payments });
   }
 
+  if (path === '/api/tenant/fees/verify' && method === 'POST') {
+    const b = await request.json();
+    const fee = await db.prepare('SELECT * FROM fees WHERE id = ? AND institute_id = ?').bind(Number(b.id), instId).first();
+    if (!fee) return jsonRes({ error: 'Fee record not found' }, 404);
+    if (b.action === 'approve') {
+      await db.prepare('UPDATE fees SET paid_amount = amount, due_amount = 0, status = "paid", paid_date = ? WHERE id = ? AND institute_id = ?')
+        .bind(todayISO(), fee.id, instId).run();
+    } else {
+      await db.prepare('UPDATE fees SET status = "rejected" WHERE id = ? AND institute_id = ?').bind(fee.id, instId).run();
+    }
+    return jsonRes({ ok: true });
+  }
+
   if (path === '/api/tenant/institute-profile' && method === 'POST') {
     const b = await request.json();
-    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, logo_data=?, signature_data=? WHERE id=?`)
-      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.logo_data || '', b.signature_data || '', instId).run();
+    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, logo_data=?, signature_data=? WHERE id=?`)
+      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', b.logo_data || '', b.signature_data || '', instId).run();
     return jsonRes({ ok: true });
   }
 
