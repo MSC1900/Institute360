@@ -330,6 +330,29 @@
       .modal { padding: 16px; border-radius: 14px; }
     }
 
+
+    /* ===== STRICT ZERO-CLIPPING LAYOUT GUARDS (EN & BN) ===== */
+    .hero-split > *, .grid-2 > *, .grid-3 > *, .grid-4 > *, .form-grid > *, .demo-grid > *, .app-shell > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .table-wrap { width: 100%; max-width: 100%; }
+    .card, .kpi-card, .sub-banner, .panel-header { max-width: 100%; overflow-wrap: break-word; word-wrap: break-word; }
+    code, pre { word-break: break-all; }
+    @media (max-width: 600px) {
+      .topbar-inner { gap: 6px; padding: 8px 10px; }
+      .brand { gap: 6px; min-width: 0; }
+      .brand-logo-pill { padding: 3px 6px; }
+      .brand-logo-pill img { height: 22px; }
+      .top-actions { gap: 5px; }
+      .top-actions .btn-sm { padding: 5px 8px; font-size: 0.76rem; min-height: 32px; }
+      .btn { white-space: normal; text-align: center; line-height: 1.25; }
+      .demo-grid { grid-template-columns: 1fr 1fr; gap: 6px; }
+      .demo-grid .btn { justify-content: center; font-size: 0.76rem; padding: 8px 6px; min-height: 38px; }
+      .panel-header h2 { font-size: 1.15rem; }
+      .hero-demo-card { padding: 14px; }
+    }
+    /* Print sheet modal */
     /* ===== PRINT ENGINE (Clean A4, A5 Admit Card & CR80 ID Card) ===== */
     @page { size: A4 portrait; margin: 10mm; }
     @media print {
