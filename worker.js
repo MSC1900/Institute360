@@ -25,7 +25,8 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS homework (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, class_name TEXT NOT NULL, subject TEXT NOT NULL, title TEXT NOT NULL, details TEXT DEFAULT '', due_date TEXT DEFAULT '', teacher_name TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS lead_inquiries (id INTEGER PRIMARY KEY AUTOINCREMENT, inquiry_type TEXT NOT NULL DEFAULT 'demo', name TEXT NOT NULL, institute_name TEXT DEFAULT '', phone TEXT NOT NULL, division TEXT DEFAULT 'Chattogram', message TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'new', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor_email TEXT NOT NULL, actor_role TEXT DEFAULT '', action TEXT NOT NULL, target TEXT DEFAULT '', ip_address TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
-  `CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, fail_count INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0)`
+  `CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, fail_count INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS boarding_rooms (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, room_no TEXT NOT NULL, building_name TEXT DEFAULT 'Main Boarding', capacity INTEGER DEFAULT 10, warden_name TEXT DEFAULT '', monthly_seat_fee INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')))`
 ];
 
 function securityHeaders(isPublicWidget = false) {
@@ -202,7 +203,11 @@ async function ensureDbInitialized(db) {
     `ALTER TABLE institutes ADD COLUMN allowed_domains TEXT DEFAULT '*'`,
     `ALTER TABLE institutes ADD COLUMN integration_enabled INTEGER NOT NULL DEFAULT 1`,
     `ALTER TABLE institutes ADD COLUMN custom_domain TEXT DEFAULT ''`,
-    `ALTER TABLE institutes ADD COLUMN fee_payment_info TEXT DEFAULT ''`
+    `ALTER TABLE institutes ADD COLUMN fee_payment_info TEXT DEFAULT ''`,
+    `ALTER TABLE institutes ADD COLUMN sms_provider TEXT DEFAULT 'bulksmsbd'`,
+    `ALTER TABLE institutes ADD COLUMN sms_api_key TEXT DEFAULT ''`,
+    `ALTER TABLE institutes ADD COLUMN sms_sender_id TEXT DEFAULT ''`,
+    `ALTER TABLE students ADD COLUMN room_no TEXT DEFAULT ''`
   ];
   for (const sql of alters) { try { await db.prepare(sql).run(); } catch {} }
 
@@ -232,6 +237,8 @@ async function seedInitialData(db) {
     ['bank_info', 'Islami Bank Bangladesh PLC — A/C: 2050-000000000'],
     ['support_whatsapp', '+8801700000000'],
     ['support_email', 'support@institute360.com'],
+    ['demo_video_url', ''],
+    ['client_testimonial', ''],
     ['trial_days', '14']
   ];
   for (const [k, v] of defaultSettings) {
@@ -327,7 +334,11 @@ export default {
     const path = url.pathname;
 
     if (request.method === 'OPTIONS') return jsonRes({ ok: true });
-    if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\n', { headers: { 'Content-Type': 'text/plain' } });
+    if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nSitemap: ' + url.origin + '/sitemap.xml\n', { headers: { 'Content-Type': 'text/plain' } });
+    if (path === '/sitemap.xml') {
+      const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${url.origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url></urlset>`;
+      return new Response(xml, { headers: { 'Content-Type': 'application/xml; charset=utf-8' } });
+    }
 
     if (path.startsWith('/api/')) {
       if (!env.DB) return jsonRes({ error: 'Cloudflare D1 database binding (DB) is not configured yet.' }, 500);
@@ -693,8 +704,10 @@ async function handleApi(request, env, url, path) {
     const routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? ORDER BY class_name, day_name, period_no').bind(instId).all()).results;
     const admissions = (await db.prepare('SELECT * FROM online_admissions WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
     const homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
+    const boardingRooms = (await db.prepare('SELECT * FROM boarding_rooms WHERE institute_id = ? ORDER BY room_no ASC').bind(instId).all()).results;
+    const staffUsers = user.role === 'admin' ? (await db.prepare('SELECT id, name, email, phone, role, status, created_at FROM users WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results : [];
     const payments = (await db.prepare('SELECT * FROM subscription_payments WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
-    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, payments });
+    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, staffUsers, payments });
   }
 
   if (path === '/api/tenant/fees/bulk-bill' && method === 'POST') {
@@ -739,8 +752,8 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/institute-profile' && method === 'POST') {
     const b = await request.json();
-    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, logo_data=?, signature_data=? WHERE id=?`)
-      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', b.logo_data || '', b.signature_data || '', instId).run();
+    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, logo_data=?, signature_data=? WHERE id=?`)
+      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', b.logo_data || '', b.signature_data || '', instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -930,6 +943,93 @@ async function handleApi(request, env, url, path) {
   if (path.startsWith('/api/tenant/routines/') && method === 'DELETE') {
     await db.prepare('DELETE FROM routines WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
     return jsonRes({ ok: true });
+  }
+
+  // --- v18: STAFF LOGIN ACCOUNTS (Teacher / Accountant) ---
+  if (path === '/api/tenant/staff-users' && method === 'POST') {
+    if (user.role !== 'admin') return jsonRes({ error: 'Only Institute Admin can manage staff accounts.' }, 403);
+    const b = await request.json();
+    const email = String(b.email || '').trim().toLowerCase();
+    if (!email || !b.password || !b.name) return jsonRes({ error: 'Name, email & password required.' }, 400);
+    const exists = await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
+    if (exists) return jsonRes({ error: 'Email already in use.' }, 409);
+    const role = ['teacher', 'accountant'].includes(b.role) ? b.role : 'teacher';
+    const hash = await hashPassword(b.password);
+    await db.prepare('INSERT INTO users (institute_id, role, name, email, phone, password_hash, status) VALUES (?, ?, ?, ?, ?, ?, "active")')
+      .bind(instId, role, String(b.name).trim(), email, String(b.phone || '').trim(), hash).run();
+    await logAudit(db, user.email, user.role, 'STAFF_USER_CREATED', `${email} (${role})`, request);
+    return jsonRes({ ok: true }, 201);
+  }
+  if (path.startsWith('/api/tenant/staff-users/') && method === 'DELETE') {
+    if (user.role !== 'admin') return jsonRes({ error: 'Admin only' }, 403);
+    const id = Number(path.split('/').pop());
+    if (id === user.id) return jsonRes({ error: 'Cannot delete your own admin account.' }, 400);
+    await db.prepare('DELETE FROM users WHERE id = ? AND institute_id = ?').bind(id, instId).run();
+    return jsonRes({ ok: true });
+  }
+
+  // --- v18: BULK CSV STUDENT IMPORT & YEARLY CLASS PROMOTION ---
+  if (path === '/api/tenant/students/bulk-import' && method === 'POST') {
+    const b = await request.json();
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    let imported = 0;
+    for (const r of rows) {
+      if (!r.name || !r.class_name) continue;
+      const uid = r.student_uid || `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, monthly_fee, boarding_type, admission_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`)
+        .bind(instId, uid, String(r.name).trim(), String(r.father_name || ''), String(r.guardian_phone || ''), String(r.class_name).trim(), String(r.section || 'A'), String(r.roll_no || '1'), Number(r.monthly_fee || 0), r.boarding_type === 'residential' ? 'residential' : 'day', todayISO()).run();
+      imported++;
+    }
+    return jsonRes({ ok: true, imported });
+  }
+  if (path === '/api/tenant/students/promote' && method === 'POST') {
+    const b = await request.json();
+    const fromCls = String(b.from_class || '').trim();
+    const toCls = String(b.to_class || '').trim();
+    if (!fromCls || !toCls) return jsonRes({ error: 'Select both From Class and To Class.' }, 400);
+    if (toCls === 'ALUMNI') {
+      await db.prepare('UPDATE students SET status = "alumni" WHERE institute_id = ? AND class_name = ? AND status = "active"').bind(instId, fromCls).run();
+    } else {
+      await db.prepare('UPDATE students SET class_name = ? WHERE institute_id = ? AND class_name = ? AND status = "active"').bind(toCls, instId, fromCls).run();
+    }
+    return jsonRes({ ok: true });
+  }
+  if (path === '/api/tenant/students/assign-room' && method === 'POST') {
+    const b = await request.json();
+    await db.prepare('UPDATE students SET boarding_type = "residential", room_no = ? WHERE id = ? AND institute_id = ?')
+      .bind(String(b.room_no || ''), Number(b.student_id), instId).run();
+    return jsonRes({ ok: true });
+  }
+
+  // --- v18: BOARDING ROOMS ---
+  if (path === '/api/tenant/boarding-rooms' && method === 'POST') {
+    const b = await request.json();
+    await db.prepare('INSERT INTO boarding_rooms (institute_id, room_no, building_name, capacity, warden_name, monthly_seat_fee) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(instId, String(b.room_no).trim(), String(b.building_name || 'Main Boarding'), Number(b.capacity || 10), String(b.warden_name || ''), Number(b.monthly_seat_fee || 0)).run();
+    return jsonRes({ ok: true });
+  }
+  if (path.startsWith('/api/tenant/boarding-rooms/') && method === 'DELETE') {
+    await db.prepare('DELETE FROM boarding_rooms WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    return jsonRes({ ok: true });
+  }
+
+  // --- v18: BULK SMS GATEWAY (BulkSMSBD / GreenWeb) ---
+  if (path === '/api/tenant/sms/send' && method === 'POST') {
+    const b = await request.json();
+    const inst = await db.prepare('SELECT sms_provider, sms_api_key, sms_sender_id, name_en FROM institutes WHERE id = ?').bind(instId).first();
+    if (!inst?.sms_api_key) return jsonRes({ error: 'Configure SMS API Key in Branding & Subscription settings first.' }, 400);
+    const phone = String(b.phone || '').replace(/[^0-9]/g, '');
+    const msg = String(b.message || '').trim();
+    if (!phone || !msg) return jsonRes({ error: 'Phone and message required.' }, 400);
+    let smsUrl = '';
+    if (inst.sms_provider === 'greenweb') {
+      smsUrl = `http://api.greenweb.com.bd/api.php?token=${encodeURIComponent(inst.sms_api_key)}&to=${encodeURIComponent(phone)}&message=${encodeURIComponent(msg)}`;
+    } else {
+      smsUrl = `http://bulksmsbd.net/api/smsapi?api_key=${encodeURIComponent(inst.sms_api_key)}&type=text&number=${encodeURIComponent(phone)}&senderid=${encodeURIComponent(inst.sms_sender_id || '8809617611000')}&message=${encodeURIComponent(msg)}`;
+    }
+    const resp = await fetch(smsUrl);
+    const txt = await resp.text();
+    return jsonRes({ ok: resp.ok, gateway_response: txt.slice(0, 160) });
   }
 
   if (path === '/api/tenant/homework' && method === 'POST') {

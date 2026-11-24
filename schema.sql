@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS institutes (
   integration_enabled INTEGER NOT NULL DEFAULT 1,
   custom_domain TEXT DEFAULT '',
   fee_payment_info TEXT DEFAULT '',
+  sms_provider TEXT DEFAULT 'bulksmsbd',
+  sms_api_key TEXT DEFAULT '',
+  sms_sender_id TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -106,6 +109,7 @@ CREATE TABLE IF NOT EXISTS students (
   admission_date TEXT DEFAULT '',
   monthly_fee INTEGER DEFAULT 0,
   boarding_type TEXT DEFAULT 'day', -- 'day' | 'residential'
+  room_no TEXT DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
   photo_data TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
@@ -318,3 +322,15 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS boarding_rooms (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  institute_id INTEGER NOT NULL,
+  room_no TEXT NOT NULL,
+  building_name TEXT DEFAULT 'Main Boarding',
+  capacity INTEGER DEFAULT 10,
+  warden_name TEXT DEFAULT '',
+  monthly_seat_fee INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_boarding_inst ON boarding_rooms(institute_id);
