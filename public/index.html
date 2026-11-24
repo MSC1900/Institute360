@@ -711,6 +711,7 @@
     const SVG_ICONS = {
       dashboard: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>',
       students: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>',
+      users: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
       teachers: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
       check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
       cash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>',
@@ -1754,7 +1755,7 @@
                     <td><span class="badge ${i.type === 'qawmi' ? 'badge-amber' : i.type === 'alia' ? 'badge-green' : 'badge-blue'}">${i.type.toUpperCase()}</span></td>
                     <td>${esc(state.lang === 'bn' ? i.plan_name_bn : i.plan_name_en)}<br><small>${esc(i.billing_cycle)}</small></td>
                     <td>${i.student_count || 0}</td>
-                    <td>${esc(i.subscription_end || '-')}</td>
+                    <td><button class="btn btn-outline btn-sm" style="padding:3px 7px;min-height:26px;font-size:0.78rem;" title="Click to set exact date" onclick="editInstExpiry(${i.id},'${esc(i.subscription_end || '')}')">${esc(i.subscription_end || '-')}</button></td>
                     <td><span class="badge ${i.status === 'active' ? 'badge-green' : i.status === 'trial' ? 'badge-blue' : i.status === 'pending' ? 'badge-amber' : 'badge-rose'}">${esc(i.status)}</span></td>
                     <td style="min-width:190px;">
                       <button class="btn btn-success btn-sm" onclick="saInstAction(${i.id},'extend',30)">+30d</button>
@@ -1922,7 +1923,7 @@
             <span class="badge ${inst.status === 'active' && !expiringSoon ? 'badge-green' : 'badge-amber'}" style="margin-left:6px;">${esc(inst.status.toUpperCase())}</span>
             <span style="font-size:0.85rem;color:var(--muted);margin-left:8px;">Code: <strong>${esc(inst.code)}</strong> • Expiry: <strong>${esc(inst.subscription_end || '-')}</strong>${expiringSoon ? ` <strong style="color:var(--rose);">(${daysLeft <= 0 ? 'Expired!' : daysLeft + ' days left — Renew Soon'})</strong>` : ''}</span>
           </div>
-          <button class="btn btn-primary btn-sm" onclick="openRenewModal()">${t('renewUpgrade')}</button>
+          ${(inst.status !== 'active' || expiringSoon || state.tab === 'settings') ? `<button class="btn btn-primary btn-sm" onclick="openRenewModal()">${t('renewUpgrade')}</button>` : `<span class="badge badge-green">Active Plan (${daysLeft}d left)</span>`}
         </div>
       `;
 
@@ -3054,11 +3055,27 @@
     // Super Admin Actions
     async function saInstAction(id, action, val) {
       if (action === 'delete' && !confirm(t('confirmDelete'))) return;
-      const body = { institute_id: id, action };
-      if (action === 'status') body.status = val;
-      if (action === 'extend') body.days = val;
-      await api('/api/superadmin/institute-action', { method: 'POST', body: JSON.stringify(body) });
-      await loadSuperAdmin(); toast('Updated!');
+      try {
+        const body = { institute_id: id, action };
+        if (action === 'status') body.status = val;
+        if (action === 'extend') body.days = Number(val);
+        if (action === 'set_expiry') body.subscription_end = val;
+        const res = await api('/api/superadmin/institute-action', { method: 'POST', body: JSON.stringify(body) });
+        await loadSuperAdmin();
+        if (action === 'extend' && res?.subscription_end) {
+          toast(state.lang==='bn' ? `মেয়াদ বেড়েছে! নতুন মেয়াদ: ${res.subscription_end}` : `Extended! New Expiry: ${res.subscription_end}`);
+        } else if (action === 'set_expiry') {
+          toast(`Expiry updated: ${val}`);
+        } else {
+          toast(state.lang==='bn' ? 'সফলভাবে আপডেট হয়েছে!' : 'Updated!');
+        }
+      } catch (err) {
+        toast(err.message || 'Action failed');
+      }
+    }
+    function editInstExpiry(id, current) {
+      const next = prompt('Enter new Expiry Date (YYYY-MM-DD):', current || todayISO());
+      if (next && /^\d{4}-\d{2}-\d{2}$/.test(next.trim())) saInstAction(id, 'set_expiry', next.trim());
     }
     async function saPayAction(id, action) {
       await api('/api/superadmin/payment-action', { method: 'POST', body: JSON.stringify({ payment_id: id, action }) });
