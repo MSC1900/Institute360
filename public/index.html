@@ -598,6 +598,7 @@
       qawmi: ['Noorani', 'Nazera', 'Hifz Department', 'Mizan', 'Nahbemir', 'Hidayatunnahu', 'Kafiya', 'Sharhe Jami', 'Jalalain', 'Mishkat', 'Dawra-e-Hadith']
     };
 
+    const SECRET_ADMIN_GATE = 'i360.master';
     const DIVISIONS = ['Chattogram', 'Dhaka', 'Rajshahi', 'Khulna', 'Sylhet', 'Barishal', 'Rangpur', 'Mymensingh'];
 
     // =========================================================================
@@ -794,7 +795,7 @@
       }
       if (path === '/api/auth/login') {
         const u = db.users.find(x => x.email.toLowerCase() === String(body.email || '').trim().toLowerCase() && x.password === body.password);
-        if (!u) throw new Error('Invalid email or password');
+        if (!u || (u.role === 'superadmin' && body.admin_gate !== SECRET_ADMIN_GATE)) throw new Error('Invalid email or password');
         const inst = u.institute_id ? db.institutes.find(i => i.id === u.institute_id) : null;
         return { token: 'local_' + u.id, user: { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, institute_id: u.institute_id }, institute: inst };
       }
@@ -1113,6 +1114,7 @@
       state.lang = state.lang === 'bn' ? 'en' : 'bn';
       localStorage.setItem('i360_lang', state.lang);
       document.documentElement.lang = state.lang;
+      if (window.location.search.includes('admin=')) window.history.replaceState({}, '', window.location.pathname);
       render();
     }
 
@@ -1145,9 +1147,9 @@
       render();
     }
 
-    async function quickDemoLogin(email, password) {
+    async function quickDemoLogin(email, password, adminGate = '') {
       try {
-        const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+        const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, admin_gate: adminGate }) });
         state.token = res.token;
         state.user = res.user;
         localStorage.setItem('i360_token', res.token);
@@ -1247,6 +1249,7 @@
       renderTopbar();
       const root = document.getElementById('app');
       if (state.view === 'superadmin') root.innerHTML = renderSuperAdminView();
+      else if (state.view === 'secret_admin_login') root.innerHTML = renderSecretAdminLoginView();
       else if (state.view === 'tenant') root.innerHTML = renderTenantView();
       else if (state.view === 'portal') root.innerHTML = renderPortalView();
       else if (state.view === 'microsite') root.innerHTML = renderMicroSiteView();
@@ -1277,12 +1280,12 @@
               </div>
               <div class="demo-bar-title">${t('demoTry')}</div>
               <div class="demo-grid">
-                <button class="btn btn-sm btn-amber" onclick="quickDemoLogin('superadmin@institute360.com','Admin@360')">👑 ${t('demoSuper')}</button>
                 <button class="btn btn-sm btn-primary" onclick="quickDemoLogin('school@demo.com','demo123')">🏫 ${t('demoSchool')}</button>
                 <button class="btn btn-sm btn-success" onclick="quickDemoLogin('alia@demo.com','demo123')">🕌 ${t('demoAlia')}</button>
                 <button class="btn btn-sm btn-ghost" onclick="quickDemoLogin('qawmi@demo.com','demo123')">📖 ${t('demoQawmi')}</button>
                 <button class="btn btn-sm btn-ghost" onclick="demoParentPortal()">👨‍👩‍👦 ${t('demoParent')}</button>
                 <button class="btn btn-sm btn-ghost" onclick="openMicroSite('SCH101')">🌐 ${state.lang === 'bn' ? 'স্কুল ওয়েবসাইট' : 'School Website'}</button>
+                <button class="btn btn-sm btn-amber" onclick="openInquiryModal('demo')">📞 ${state.lang === 'bn' ? 'ডেমো বুক করুন' : 'Book Free Demo'}</button>
               </div>
             </div>
           </div>
@@ -3190,6 +3193,31 @@ $inst = $data['institute'];
       `);
     }
 
+
+    function renderSecretAdminLoginView() {
+      return `
+        <div style="min-height:calc(100vh - 64px);display:flex;align-items:center;justify-content:center;padding:20px;background:linear-gradient(135deg,#071930,#0A2647);">
+          <div class="card" style="max-width:420px;width:100%;padding:28px;border:1px solid rgba(255,255,255,0.12);">
+            <div style="text-align:center;margin-bottom:18px;">
+              <div style="font-size:2rem;margin-bottom:6px;">🛡️</div>
+              <h2 style="color:var(--navy);font-size:1.3rem;">Master Control Access</h2>
+              <p style="font-size:0.85rem;color:var(--muted);">Restricted System Portal — Authorized Owner Only</p>
+            </div>
+            <form onsubmit="submitSecretAdminLogin(event)" style="display:flex;flex-direction:column;gap:12px;">
+              <div class="field"><label>${t('email')}</label><input class="input" type="email" name="email" required placeholder="Owner Email" /></div>
+              <div class="field"><label>${t('password')}</label><input class="input" type="password" name="password" required placeholder="••••••••" /></div>
+              <button class="btn btn-navy" style="width:100%;">🔐 Authenticate</button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+    async function submitSecretAdminLogin(e) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      await quickDemoLogin(fd.email, fd.password, state.adminGate || '');
+    }
+
     // =========================================================================
     // 11. BOOTSTRAP ON LOAD
     // =========================================================================
@@ -3197,6 +3225,23 @@ $inst = $data['institute'];
       document.documentElement.lang = state.lang;
       await loadPublic();
       const qp = new URLSearchParams(window.location.search);
+      const adminParam = qp.get('admin');
+      if (adminParam) {
+        state.adminGate = adminParam;
+        if (adminParam === SECRET_ADMIN_GATE) {
+          if (state.user && state.user.role === 'superadmin' && state.token) {
+            try {
+              state.view = 'superadmin';
+              state.tab = 'saInstitutes';
+              await loadSuperAdmin();
+              return;
+            } catch { logout(); }
+          }
+          state.view = 'secret_admin_login';
+          render();
+          return;
+        }
+      }
       const embedType = qp.get('embed');
       const siteCode = qp.get('site') || qp.get('code');
       const keyParam = qp.get('key') || '';
