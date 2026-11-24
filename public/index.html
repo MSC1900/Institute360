@@ -3228,19 +3228,17 @@ $inst = $data['institute'];
       const adminParam = qp.get('admin');
       if (adminParam) {
         state.adminGate = adminParam;
-        if (adminParam === SECRET_ADMIN_GATE) {
-          if (state.user && state.user.role === 'superadmin' && state.token) {
-            try {
-              state.view = 'superadmin';
-              state.tab = 'saInstitutes';
-              await loadSuperAdmin();
-              return;
-            } catch { logout(); }
-          }
-          state.view = 'secret_admin_login';
-          render();
-          return;
+        if (state.user && state.user.role === 'superadmin' && state.token) {
+          try {
+            state.view = 'superadmin';
+            state.tab = 'saInstitutes';
+            await loadSuperAdmin();
+            return;
+          } catch { logout(); }
         }
+        state.view = 'secret_admin_login';
+        render();
+        return;
       }
       const embedType = qp.get('embed');
       const siteCode = qp.get('site') || qp.get('code');
