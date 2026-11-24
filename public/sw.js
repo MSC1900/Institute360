@@ -1,9 +1,9 @@
-// Institute360 PWA Service Worker — Network-First (Always live D1 data for /api/*)
-const CACHE_NAME = 'institute360-v29';
-const SHELL_ASSETS = ['/', '/manifest.json', '/favicon.png', '/logo.png'];
+// Institute360 PWA Service Worker v34 — Always Live HTML & Live D1 API
+const CACHE_NAME = 'institute360-v36';
+const STATIC_ASSETS = ['/manifest.json', '/favicon.png', '/logo.png'];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(SHELL_ASSETS)).catch(() => {}));
+  event.waitUntil(caches.open(CACHE_NAME).then(c => c.addAll(STATIC_ASSETS)).catch(() => {}));
   self.skipWaiting();
 });
 
@@ -16,7 +16,9 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) return;
+  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/' || url.pathname.endsWith('.html')) {
+    return; // Always fetch fresh HTML and live D1 API directly from network
+  }
   event.respondWith(
     fetch(event.request).then(res => {
       const clone = res.clone();

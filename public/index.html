@@ -1389,6 +1389,47 @@
       } catch (e) { toast(e.message); }
     }
 
+    async function startLiveDemo(type = 'school') {
+      try {
+        toast(state.lang === 'bn' ? 'লাইভ ডেমো লোড হচ্ছে...' : 'Loading live demo...');
+        const res = await api('/api/public/demo-login', { method: 'POST', body: JSON.stringify({ type }) });
+        state.token = res.token;
+        state.user = res.user;
+        localStorage.setItem('i360_token', res.token);
+        localStorage.setItem('i360_user', JSON.stringify(res.user));
+        state.view = 'tenant';
+        state.tab = 'overview';
+        await loadTenant();
+        toast(state.lang === 'bn' ? (type === 'qawmi' ? 'হিফজ ও কওমি মাদরাসা ডেমো চালু হয়েছে!' : 'জেনারেল স্কুল ডেমো চালু হয়েছে!') : 'Live Demo Ready!');
+      } catch (e) { toast(e.message); }
+    }
+
+    async function resetSaDemoData() {
+      if (!confirm(state.lang === 'bn' ? 'স্যাম্পল স্কুল (SCH101) ও হিফজ মাদরাসার (QWM303) পূর্ণাঙ্গ ডেমো ডেটা (ছাত্র, হাজিরা, বকেয়া, হিফজ ও রেজাল্ট) সেটআপ/রিসেট করবেন? আপনার আসল ক্লায়েন্টদের ডেটায় কোনো পরিবর্তন হবে না।' : 'Setup/Reset rich sample demo data for Demo School & Hifz Madrasha? Real client data will remain untouched.')) return;
+      try {
+        await api('/api/superadmin/seed-demo', { method: 'POST' });
+        await loadSuperAdmin();
+        toast(state.lang === 'bn' ? 'লাইভ ডেমো ডেটা সফলভাবে সেটআপ হয়েছে!' : 'Live demo data seeded successfully!');
+      } catch (e) { toast(e.message); }
+    }
+
+    function copyDirectDemoLink(type = 'school') {
+      const slug = type === 'qawmi' ? 'hifz' : type;
+      const url = `${location.origin}/?demo=${slug}`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          toast(state.lang === 'bn' ? `ডাইরেক্ট ডেমো লিংক কপি হয়েছে: ${url}` : `Copied direct demo link: ${url}`);
+        }).catch(() => prompt('Copy Direct Demo Link:', url));
+      } else {
+        prompt('Copy Direct Demo Link:', url);
+      }
+    }
+
+    async function exitDemoToSignup() {
+      logout();
+      openSignupModal();
+    }
+
     async function loadPublic() {
       state.pub = await api('/api/public/bootstrap');
     }
@@ -1517,9 +1558,9 @@
               </div>
               <div class="demo-bar-title">${t('demoTry')}</div>
               <div class="demo-grid">
-                <button class="btn btn-sm btn-primary" onclick="quickDemoLogin('school@demo.com','demo123')">${ico('building')} ${t('demoSchool')}</button>
-                <button class="btn btn-sm btn-success" onclick="quickDemoLogin('alia@demo.com','demo123')">${ico('book')} ${t('demoAlia')}</button>
-                <button class="btn btn-sm btn-ghost" onclick="quickDemoLogin('qawmi@demo.com','demo123')">${ico('students')} ${t('demoQawmi')}</button>
+                <button class="btn btn-sm btn-primary" onclick="startLiveDemo('school')">${ico('building')} ${t('demoSchool')}</button>
+                <button class="btn btn-sm btn-success" onclick="startLiveDemo('alia')">${ico('book')} ${t('demoAlia')}</button>
+                <button class="btn btn-sm btn-ghost" onclick="startLiveDemo('qawmi')">${ico('students')} ${t('demoQawmi')}</button>
                 <button class="btn btn-sm btn-ghost" onclick="demoParentPortal()">${ico('users')} ${t('demoParent')}</button>
                 <button class="btn btn-sm btn-ghost" onclick="openMicroSite('SCH101')">${ico('globe')} ${state.lang === 'bn' ? 'স্কুল ওয়েবসাইট' : 'School Website'}</button>
                 <button class="btn btn-sm btn-amber" onclick="openInquiryModal('demo')">${ico('phone')} ${state.lang === 'bn' ? 'ডেমো বুক করুন' : 'Book Free Demo'}</button>
@@ -1841,7 +1882,7 @@
             <h3 style="margin-bottom:8px;">Automatic Daily Cloud Backups (Cron: Daily 2:00 AM BD Time • Last 14 Days)</h3>
             <div class="table-wrap" style="box-shadow:none;">
               <table><thead><tr><th>Date</th><th>Summary</th><th>Download</th></tr></thead><tbody>
-                ${(state.sa.autoBackups || []).map(bk => `<tr><td><strong>${esc(bk.backup_date)}</strong><br><small>${esc(bk.created_at)}</small></td><td><small>${esc(bk.summary_text)}</small></td><td><button class="btn btn-outline btn-sm" onclick="downloadSaBackup(${bk.id})">${ico('download')} JSON</button></td></tr>`).join('') || '<tr><td colspan="3">No snapshots yet — click "Run Backup Snapshot Now" or wait for tonight's automatic Cron run.</td></tr>'}
+                ${(state.sa.autoBackups || []).map(bk => `<tr><td><strong>${esc(bk.backup_date)}</strong><br><small>${esc(bk.created_at)}</small></td><td><small>${esc(bk.summary_text)}</small></td><td><button class="btn btn-outline btn-sm" onclick="downloadSaBackup(${bk.id})">${ico('download')} JSON</button></td></tr>`).join('') || '<tr><td colspan="3">No snapshots yet — click "Run Backup Snapshot Now" or wait for the scheduled automatic Cron run.</td></tr>'}
               </tbody></table>
             </div>
           </div>
@@ -1943,7 +1984,22 @@
       const subExpired = inst.status === 'suspended' || inst.status === 'expired';
       const daysLeft = inst.subscription_end ? Math.ceil((new Date(inst.subscription_end) - new Date(todayISO())) / 86400000) : 30;
       const expiringSoon = daysLeft <= 5;
-      const subBanner = `
+      const isDemoInst = ['SCH101', 'QWM303', 'ALI202'].includes(inst.code);
+      const demoModeBar = isDemoInst ? `
+        <div style="background:linear-gradient(90deg,#0A2647,#1B8A2F);color:#fff;padding:10px 14px;border-radius:12px;margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;box-shadow:0 4px 14px rgba(10,38,71,0.18);">
+          <div style="font-size:0.84rem;font-weight:600;">
+            <span style="background:rgba(255,255,255,0.18);padding:2px 8px;border-radius:999px;margin-right:6px;font-size:0.74rem;">LIVE DEMO</span>
+            ${state.lang === 'bn' ? 'আপনি স্যাম্পল ডেমো অ্যাকাউন্ট দেখছেন — ১ ক্লিকে অন্য ডেমো দেখুন বা ফ্রি ট্রায়াল নিন:' : 'Viewing Live Demo — Switch demo or start your own free trial:'}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${inst.code !== 'SCH101' ? `<button class="btn btn-sm" style="background:#fff;color:#0A2647;font-weight:700;" onclick="startLiveDemo('school')">${state.lang === 'bn' ? 'স্কুল ডেমো' : 'School Demo'}</button>` : ''}
+            ${inst.code !== 'QWM303' ? `<button class="btn btn-sm" style="background:#fff;color:#1B8A2F;font-weight:700;" onclick="startLiveDemo('qawmi')">${state.lang === 'bn' ? 'হিফজ মাদরাসা ডেমো' : 'Hifz Demo'}</button>` : ''}
+            <button class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.35);" onclick="copyDirectDemoLink(inst.code==='QWM303'?'hifz':(inst.code==='ALI202'?'alia':'school'))">${state.lang === 'bn' ? 'ডেমো লিংক কপি' : 'Copy Demo Link'}</button>
+            <button class="btn btn-sm btn-amber" onclick="exitDemoToSignup()">${state.lang === 'bn' ? 'ফ্রি ট্রায়াল খুলুন' : 'Start Free Trial'}</button>
+          </div>
+        </div>
+      ` : '';
+      const subBanner = demoModeBar + `
         <div class="sub-banner ${subExpired || inst.status === 'pending' || expiringSoon ? 'warn' : ''}">
           <div>
             <strong>${esc(state.lang === 'bn' ? (inst.name_bn || inst.name_en) : inst.name_en)}</strong>
@@ -2775,6 +2831,13 @@
           <div class="field"><label>${t('password')}</label><input class="input" type="password" name="password" required placeholder="••••••••" /></div>
           <button class="btn btn-primary">${t('login')}</button>
         </form>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--border);">
+          <div style="font-size:0.8rem;color:var(--muted);margin-bottom:8px;text-align:center;font-weight:600;">${state.lang === 'bn' ? 'পাসওয়ার্ড ছাড়াই ১ ক্লিকে লাইভ ডেমো দেখুন:' : 'Or launch 1-Click Live Demo:'}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button class="btn btn-outline btn-sm" onclick="closeModal();startLiveDemo('school')">${ico('building')} ${state.lang === 'bn' ? 'স্কুল ডেমো' : 'School Demo'}</button>
+            <button class="btn btn-outline btn-sm" onclick="closeModal();startLiveDemo('qawmi')">${ico('students')} ${state.lang === 'bn' ? 'হিফজ মাদরাসা' : 'Hifz Demo'}</button>
+          </div>
+        </div>
       `);
     }
     async function submitLogin(e) {
@@ -4747,8 +4810,24 @@ $inst = $data['institute'];
     // =========================================================================
     (async function init() {
       document.documentElement.lang = state.lang;
-      await loadPublic();
+      try {
+        await loadPublic();
+      } catch (e) {
+        console.error('Bootstrap error:', e);
+        state.pub = {
+          plans: getLocalDb().plans,
+          settings: getLocalDb().settings,
+          stats: { institutes: 3, students: 4 }
+        };
+      }
       const qp = new URLSearchParams(window.location.search);
+      const demoParam = (qp.get('demo') || '').toLowerCase();
+      if (['school', 'general', 'hifz', 'qawmi', 'alia'].includes(demoParam)) {
+        const mapped = (demoParam === 'hifz' || demoParam === 'qawmi') ? 'qawmi' : (demoParam === 'alia' ? 'alia' : 'school');
+        try { history.replaceState({}, '', window.location.pathname); } catch (_) {}
+        await startLiveDemo(mapped);
+        return;
+      }
       const adminParam = qp.get('admin');
       if (adminParam) {
         state.adminGate = adminParam;
