@@ -49,6 +49,7 @@ function jsonRes(data, status = 200, extraHeaders = {}, isPublicWidget = false) 
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Institute-Key',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'X-Robots-Tag': 'noindex, nofollow',
       ...securityHeaders(isPublicWidget),
       ...extraHeaders
     }
@@ -451,6 +452,11 @@ async function handleApi(request, env, url, path) {
     }
     const user = await db.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(email).first();
     const valid = user ? await verifyPassword(password, user.password_hash) : false;
+    const expectedGate = env.ADMIN_GATE || 'i360.master';
+    if (user && user.role === 'superadmin' && body.admin_gate !== expectedGate) {
+      await logAudit(db, email || 'unknown', 'guest', 'UNAUTHORIZED_ADMIN_LOGIN_ATTEMPT', 'Missing or invalid secret gate', request);
+      return jsonRes({ error: 'Invalid email or password' }, 401);
+    }
     if (!user || !valid) {
       const nextCount = (rl?.fail_count || 0) + 1;
       const lockUntil = nextCount >= 5 ? nowSec + 900 : 0;

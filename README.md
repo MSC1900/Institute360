@@ -5,7 +5,7 @@
 ---
 
 ## ১. ডিফল্ট ডেমো লগইন (Default Accounts)
-- **Super Admin (মালিক):** `superadmin@institute360.com` / `Admin@360`
+- **Super Admin (গোপন লিংক — পাবলিকের জন্য সম্পূর্ণ অদৃশ্য):** `https://app.inst360.workers.dev/?admin=i360.master` (`superadmin@institute360.com` / `Admin@360`) — চাইলে Cloudflare Worker Secrets-এ `ADMIN_GATE` যোগ করে গোপন কোড পরিবর্তন করতে পারবেন।
 - **General School Admin:** `school@demo.com` / `demo123` (Code: `SCH101`)
 - **Alia Madrasha Admin:** `alia@demo.com` / `demo123` (Code: `ALI202`)
 - **Qawmi / Hifz Madrasha Admin:** `qawmi@demo.com` / `demo123` (Code: `QWM303`)
