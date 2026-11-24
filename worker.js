@@ -221,6 +221,9 @@ async function ensureDbInitialized(db) {
     `ALTER TABLE institutes ADD COLUMN sms_provider TEXT DEFAULT 'bulksmsbd'`,
     `ALTER TABLE institutes ADD COLUMN sms_api_key TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN sms_sender_id TEXT DEFAULT ''`,
+    `ALTER TABLE institutes ADD COLUMN campus_lat REAL DEFAULT 0`,
+    `ALTER TABLE institutes ADD COLUMN campus_lng REAL DEFAULT 0`,
+    `ALTER TABLE institutes ADD COLUMN campus_radius_m INTEGER DEFAULT 50`,
     `ALTER TABLE students ADD COLUMN room_no TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN staff_uid TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN designation TEXT DEFAULT ''`,
@@ -1164,8 +1167,8 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/institute-profile' && method === 'POST') {
     const b = await request.json();
-    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, logo_data=?, signature_data=? WHERE id=?`)
-      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', b.logo_data || '', b.signature_data || '', instId).run();
+    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
+      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -1236,6 +1239,46 @@ async function handleApi(request, env, url, path) {
   if (path.startsWith('/api/tenant/teachers/') && method === 'DELETE') {
     await db.prepare('DELETE FROM teachers WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
     return jsonRes({ ok: true });
+  }
+
+  if (path === '/api/tenant/staff-self-checkin' && method === 'POST') {
+    const b = await request.json();
+    const lat = Number(b.lat);
+    const lng = Number(b.lng);
+    const selfie = String(b.selfie_data || '').trim();
+    if (!selfie.startsWith('data:image/')) {
+      return jsonRes({ error: 'Live camera selfie photo is required for anti-fake check-in.' }, 400);
+    }
+    const inst = await db.prepare('SELECT campus_lat, campus_lng, campus_radius_m FROM institutes WHERE id = ?').bind(instId).first();
+    let distText = 'GPS Recorded';
+    if (inst && Number(inst.campus_lat) && Number(inst.campus_lng)) {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+        return jsonRes({ error: 'GPS location permission is required to verify you are inside campus.' }, 400);
+      }
+      const toRad = d => (d * Math.PI) / 180;
+      const R = 6371000;
+      const dLat = toRad(lat - Number(inst.campus_lat));
+      const dLng = toRad(lng - Number(inst.campus_lng));
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(Number(inst.campus_lat))) * Math.cos(toRad(lat)) * Math.sin(dLng / 2) ** 2;
+      const distM = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+      const maxR = Math.max(15, Number(inst.campus_radius_m || 50));
+      if (distM > maxR) {
+        return jsonRes({ error: `Campus GPS check failed: You are ${distM}m away from campus (allowed limit: ${maxR}m).` }, 403);
+      }
+      distText = `GPS Verified (${distM}m)`;
+    }
+    const attDate = todayISO();
+    const matchedTeacher = await db.prepare('SELECT id FROM teachers WHERE institute_id = ? AND (lower(email) = lower(?) OR phone = ?)').bind(instId, user.email || '', user.phone || '').first();
+    const targetId = matchedTeacher ? matchedTeacher.id : user.id;
+    const already = await db.prepare('SELECT id FROM attendance WHERE institute_id = ? AND target_type = "teacher" AND target_id = ? AND att_date = ?').bind(instId, targetId, attDate).first();
+    if (already) {
+      return jsonRes({ error: 'Attendance already checked in today (Duplicate Lock active).' }, 409);
+    }
+    const bdTime = new Date(Date.now() + 6 * 3600000).toISOString().slice(11, 16);
+    const note = `${user.name} (${user.role}) | ${distText} | ${bdTime} BD | SELFIE:${selfie.slice(0, 45000)}`;
+    await db.prepare('INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, "teacher", ?, ?, ?, "present", ?)')
+      .bind(instId, targetId, user.role || 'staff', attDate, note).run();
+    return jsonRes({ ok: true, message: `Check-in verified! ${distText} at ${bdTime}`, distance: distText });
   }
 
   if (path === '/api/tenant/attendance/bulk' && method === 'POST') {

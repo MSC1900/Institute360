@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS institutes (
   sms_provider TEXT DEFAULT 'bulksmsbd',
   sms_api_key TEXT DEFAULT '',
   sms_sender_id TEXT DEFAULT '',
+  campus_lat REAL DEFAULT 0,
+  campus_lng REAL DEFAULT 0,
+  campus_radius_m INTEGER DEFAULT 50,
   created_at TEXT DEFAULT (datetime('now'))
 );
 
