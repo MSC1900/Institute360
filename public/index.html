@@ -1427,10 +1427,11 @@
         } else if (state.view === 'superadmin') {
           bottomNav.className = 'mobile-bottom-nav active-bar';
           bottomNav.innerHTML = `
-            <button class="${state.tab==='saInstitutes'?'active':''}" onclick="state.tab='saInstitutes';render()">${ico('building')} <span class="ico">${ico('building')}</span><span>Institutes</span></button>
-            <button class="${state.tab==='saPayments'?'active':''}" onclick="state.tab='saPayments';render()">${ico('cash')} <span class="ico">${ico('cash')}</span><span>Payments</span></button>
-            <button class="${state.tab==='saLeads'?'active':''}" onclick="state.tab='saLeads';render()">${ico('inbox')} <span class="ico">${ico('inbox')}</span><span>Leads</span></button>
-            <button class="${state.tab==='saSettings'?'active':''}" onclick="state.tab='saSettings';render()">${ico('settings')} <span class="ico">${ico('settings')}</span><span>Settings</span></button>
+            <button class="${state.tab==='saInstitutes'?'active':''}" onclick="state.tab='saInstitutes';render()"><span class="ico">${ico('building')}</span><span>Institutes</span></button>
+            <button class="${state.tab==='saPayments'?'active':''}" onclick="state.tab='saPayments';render()"><span class="ico">${ico('cash')}</span><span>Payments</span></button>
+            <button class="${state.tab==='saLeads'?'active':''}" onclick="state.tab='saLeads';render()"><span class="ico">${ico('inbox')}</span><span>Leads</span></button>
+            <button class="${state.tab==='saSettings'?'active':''}" onclick="state.tab='saSettings';render()"><span class="ico">${ico('settings')}</span><span>Settings</span></button>
+            <button onclick="toggleSidebar()"><span class="ico">${ico('menu')}</span><span>Menu</span></button>
           `;
         } else {
           bottomNav.className = 'mobile-bottom-nav';
@@ -1755,12 +1756,12 @@
                     <td>${i.student_count || 0}</td>
                     <td>${esc(i.subscription_end || '-')}</td>
                     <td><span class="badge ${i.status === 'active' ? 'badge-green' : i.status === 'trial' ? 'badge-blue' : i.status === 'pending' ? 'badge-amber' : 'badge-rose'}">${esc(i.status)}</span></td>
-                    <td style="white-space:nowrap;">
+                    <td style="min-width:190px;">
                       <button class="btn btn-success btn-sm" onclick="saInstAction(${i.id},'extend',30)">+30d</button>
                       <button class="btn btn-outline btn-sm" onclick="saInstAction(${i.id},'extend',365)">+1yr</button>
                       <button class="btn btn-amber btn-sm" onclick="saInstAction(${i.id},'status','${i.status === 'suspended' ? 'active' : 'suspended'}')">${i.status === 'suspended' ? 'Activate' : 'Suspend'}</button>
-                      <button class="btn ${Number(i.integration_enabled) === 0 ? 'btn-danger' : 'btn-outline'} btn-sm" title="Toggle Own-Server Integration" onclick="saInstAction(${i.id},'toggle_integration')">${Number(i.integration_enabled) === 0 ? 'OFF' : 'ON'}</button>
-                      <button class="btn btn-outline btn-sm" title="Rotate API Key" onclick="saInstAction(${i.id},'rotate_key')">Key</button>
+                      <button class="btn ${Number(i.integration_enabled) === 0 ? 'btn-danger' : 'btn-outline'} btn-sm" title="Toggle Own-Server Integration" onclick="saInstAction(${i.id},'toggle_integration')">${ico('plug')} ${Number(i.integration_enabled) === 0 ? 'OFF' : 'ON'}</button>
+                      <button class="btn btn-outline btn-sm" title="Rotate API Key" onclick="saInstAction(${i.id},'rotate_key')">${ico('key')}</button>
                       <button class="btn btn-danger btn-sm" onclick="saInstAction(${i.id},'delete')" title="Delete">${ico('trash')}</button>
                     </td>
                   </tr>
@@ -1804,7 +1805,7 @@
                 <h3>${esc(p.name_en)} / ${esc(p.name_bn)}</h3>
                 <p style="margin:8px 0;">Monthly: <strong>${t('bdt')}${p.price_monthly}</strong> • Yearly: <strong>${t('bdt')}${p.price_yearly}</strong></p>
                 <p>Max Students: ${p.max_students} • Max Teachers: ${p.max_teachers}</p>
-                <button class="btn btn-outline btn-sm" style="margin-top:12px;" onclick='openPlanEditModal(${JSON.stringify(p)})'>${t('edit')}</button>
+                <button class="btn btn-outline btn-sm" style="margin-top:12px;" onclick="openPlanEditModalById(${p.id})">${t('edit')}</button>
               </div>
             `).join('')}
           </div>
@@ -1845,7 +1846,7 @@
                     <td>${esc(l.phone)}<br><small>${esc(l.division)}</small></td>
                     <td>${esc(l.message)}</td>
                     <td><span class="badge ${l.status === 'new' ? 'badge-amber' : 'badge-green'}">${esc(l.status)}</span></td>
-                    <td style="white-space:nowrap;">
+                    <td style="min-width:140px;">
                       <button class="btn btn-success btn-sm" onclick="saLeadAction(${l.id},'status','contacted')">✓ Contacted</button>
                       <button class="btn btn-danger btn-sm" onclick="saLeadAction(${l.id},'delete')" title="Delete">${ico('trash')}</button>
                     </td>
@@ -1994,7 +1995,7 @@
                       <button class="btn btn-outline btn-sm" onclick="printIdCard(${s.id})">${ico('idcard')} ${t('idCard')}</button>
                       <button class="btn btn-outline btn-sm" onclick="printAdmitCard(${s.id})">${ico('exam')} ${t('admitCard')}</button>
                       <button class="btn btn-outline btn-sm" onclick="printCertificateModal(${s.id})">${ico('printer')} TC / Cert</button>
-                      <button class="btn btn-outline btn-sm" onclick='openStudentModal(${JSON.stringify(s)})'>${ico('edit')}</button>
+                      <button class="btn btn-outline btn-sm" onclick="openStudentModalById(${s.id})">${ico('edit')}</button>
                       <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('students',${s.id})" title="Delete">${ico('trash')}</button>
                     </td>
                   </tr>
@@ -2021,7 +2022,7 @@
                     <td>${esc(tc.phone)}</td>
                     <td>${t('bdt')}${Number(tc.basic_salary || 0).toLocaleString()}</td>
                     <td>
-                      <button class="btn btn-outline btn-sm" onclick='openTeacherModal(${JSON.stringify(tc)})'>${ico('edit')}</button>
+                      <button class="btn btn-outline btn-sm" onclick="openTeacherModalById(${tc.id})">${ico('edit')}</button>
                       <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('teachers',${tc.id})" title="Delete">${ico('trash')}</button>
                     </td>
                   </tr>
@@ -2084,7 +2085,7 @@
                           <option value="leave" ${st === 'leave' ? 'selected' : ''}>Leave</option>
                         </select>
                       </td>
-                      <td style="white-space:nowrap;">${waPh ? `<a class="btn btn-success btn-sm" target="_blank" href="https://wa.me/${waPh}?text=${msg}">${ico('phone')} WhatsApp</a> <button class="btn btn-outline btn-sm" onclick="sendGatewaySms('${waPh}', decodeURIComponent('${msg}'))">SMS</button>` : '-'}</td>
+                      <td style="min-width:140px;">${waPh ? `<a class="btn btn-success btn-sm" target="_blank" href="https://wa.me/${waPh}?text=${msg}">${ico('phone')} WhatsApp</a> <button class="btn btn-outline btn-sm" onclick="sendGatewaySms('${waPh}', decodeURIComponent('${msg}'))">SMS</button>` : '-'}</td>
                     </tr>
                   `;
                 }).join('') || `<tr><td colspan="4">${t('noData')}</td></tr>`}
@@ -2116,7 +2117,7 @@
                       <td>${t('bdt')}${f.amount} / <strong style="color:var(--emerald)">${t('bdt')}${f.paid_amount}</strong> / <span style="color:var(--rose)">${t('bdt')}${f.due_amount}</span></td>
                       <td>${esc(f.method)}</td>
                       <td><span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'partial' ? 'badge-amber' : 'badge-rose'}">${esc(f.status)}</span></td>
-                      <td style="white-space:nowrap;">
+                      <td style="min-width:140px;">
                         ${f.status === 'pending_verify' ? `
                           <button class="btn btn-success btn-sm" onclick="verifyStudentFee(${f.id},'approve')">Verify</button>
                           <button class="btn btn-amber btn-sm" onclick="verifyStudentFee(${f.id},'reject')">Reject</button>
@@ -2147,7 +2148,7 @@
                     <td><span class="badge badge-green">${esc(dn.fund_type.toUpperCase())}</span></td>
                     <td><strong>${t('bdt')}${Number(dn.amount).toLocaleString()}</strong> (${esc(dn.method)})</td>
                     <td>${esc(dn.donation_date)}</td>
-                    <td style="white-space:nowrap;">
+                    <td style="min-width:140px;">
                       <button class="btn btn-outline btn-sm" onclick="printDonationReceipt(${dn.id})">${ico('printer')} ${t('receipt')}</button>
                       <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('donations',${dn.id})" title="Delete">${ico('trash')}</button>
                     </td>
@@ -2409,7 +2410,7 @@
                     <td>${esc(a.guardian_phone)}</td>
                     <td><small>${esc(a.source_domain || 'Institute360')}</small></td>
                     <td><span class="badge ${a.status === 'approved' ? 'badge-green' : a.status === 'pending' ? 'badge-amber' : 'badge-rose'}">${esc(a.status)}</span></td>
-                    <td style="white-space:nowrap;">
+                    <td style="min-width:140px;">
                       ${a.status === 'pending' ? `
                         <button class="btn btn-success btn-sm" onclick="admissionAction(${a.id},'approve')">✓ Enroll</button>
                         <button class="btn btn-amber btn-sm" onclick="admissionAction(${a.id},'reject')">✕</button>
@@ -2587,7 +2588,7 @@
                 <h3 style="margin:0;">${t('fees')} &amp; ${t('notices')}</h3>
                 <button class="btn btn-primary btn-sm" onclick="openStudentPayModal()">${ico('cash')} ${state.lang==='bn'?'অনলাইনে ফি দিন':'Pay Fee Online'}</button>
               </div>
-              ${p.fees.map(f => `<div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><span><strong>${esc(f.month_label)}</strong> (${esc(f.fee_type)})</span>${f.note ? `<br><small style="color:var(--muted)">${esc(f.note)}</small>` : ''}</div><div style="text-align:right;"><strong>${t('bdt')}${f.status==='paid'?f.paid_amount:f.amount}</strong> <span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'rejected' || f.status === 'due' ? 'badge-rose' : 'badge-amber'}">${esc(f.status)}</span>${(f.status==='due'||f.status==='partial') ? `<br><button class="btn btn-primary btn-sm" style="margin-top:4px;padding:3px 10px;min-height:26px;font-size:0.76rem;" onclick='openStudentPayModal(${JSON.stringify(f)})'>Pay ৳${f.due_amount || f.amount}</button>` : ''}</div></div>`).join('') || `<p>${t('noData')}</p>`}
+              ${p.fees.map(f => `<div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><span><strong>${esc(f.month_label)}</strong> (${esc(f.fee_type)})</span>${f.note ? `<br><small style="color:var(--muted)">${esc(f.note)}</small>` : ''}</div><div style="text-align:right;"><strong>${t('bdt')}${f.status==='paid'?f.paid_amount:f.amount}</strong> <span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'rejected' || f.status === 'due' ? 'badge-rose' : 'badge-amber'}">${esc(f.status)}</span>${(f.status==='due'||f.status==='partial') ? `<br><button class="btn btn-primary btn-sm" style="margin-top:4px;padding:3px 10px;min-height:26px;font-size:0.76rem;" onclick="openStudentPayModalById(${f.id})">Pay ৳${f.due_amount || f.amount}</button>` : ''}</div></div>`).join('') || `<p>${t('noData')}</p>`}
               <h4 style="margin-top:14px;margin-bottom:6px;color:var(--navy);">${t('homework')}</h4>
               ${(p.homework || []).map(h => `<div style="padding:8px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;margin-bottom:6px;"><strong>${esc(h.subject)}: ${esc(h.title)}</strong><div style="font-size:0.83rem;color:var(--muted)">${esc(h.details)} (Due: ${esc(h.due_date)})</div></div>`).join('') || `<small style="color:var(--muted)">${t('noData')}</small>`}
               <h4 style="margin-top:14px;margin-bottom:6px;color:var(--navy);">${t('notices')}</h4>
@@ -2720,6 +2721,24 @@
     }
 
     // --- Tenant Action Modals ---
+
+    function openPlanEditModalById(id) {
+      const p = (state.sa.plans || []).find(x => x.id === Number(id));
+      if (p) openPlanEditModal(p);
+    }
+    function openStudentModalById(id) {
+      const s = (state.tenant?.students || []).find(x => x.id === Number(id));
+      if (s) openStudentModal(s);
+    }
+    function openTeacherModalById(id) {
+      const tc = (state.tenant?.teachers || []).find(x => x.id === Number(id));
+      if (tc) openTeacherModal(tc);
+    }
+    function openStudentPayModalById(id) {
+      const f = (state.portalData?.fees || []).find(x => x.id === Number(id));
+      openStudentPayModal(f || null);
+    }
+
     function openStudentModal(st = null) {
       const inst = state.tenant.institute;
       const classes = CLASS_PRESETS[inst.type] || CLASS_PRESETS.school;
