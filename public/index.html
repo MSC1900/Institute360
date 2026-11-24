@@ -271,7 +271,9 @@
     }
     table { width: 100%; border-collapse: collapse; font-size: 0.89rem; min-width: 640px; }
     th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid #F1F5F9; vertical-align: middle; }
+    thead { background: #F8FAFC; }
     th { background: #F8FAFC; color: var(--navy); font-weight: 700; white-space: nowrap; }
+    td .btn-sm { margin: 2px 2px 2px 0; }
     tr:last-child td { border-bottom: none; }
 
     /* ===== FORMS, MODALS, TOAST, BANNER ===== */
@@ -1988,11 +1990,11 @@
                     <td>${esc(s.class_name)} (${esc(s.section)})<br><span class="badge ${s.boarding_type === 'residential' ? 'badge-purple' : 'badge-slate'}">${s.boarding_type === 'residential' ? t('residential') : t('dayScholar')}</span></td>
                     <td>${esc(s.guardian_phone || s.phone)}</td>
                     <td>${t('bdt')}${Number(s.monthly_fee || 0).toLocaleString()}${(() => { const sd = d.fees.filter(f => f.student_id === s.id && f.status !== 'rejected').reduce((a,b)=>a+Number(b.due_amount||0),0); return sd > 0 ? `<br><span class="badge badge-rose">Due: ৳${sd.toLocaleString()}</span>` : `<br><span class="badge badge-green">No Due</span>`; })()}</td>
-                    <td style="white-space:nowrap;">
+                    <td style="min-width:210px;">
                       <button class="btn btn-outline btn-sm" onclick="printIdCard(${s.id})">${ico('idcard')} ${t('idCard')}</button>
                       <button class="btn btn-outline btn-sm" onclick="printAdmitCard(${s.id})">${ico('exam')} ${t('admitCard')}</button>
                       <button class="btn btn-outline btn-sm" onclick="printCertificateModal(${s.id})">${ico('printer')} TC / Cert</button>
-                      <button class="btn btn-outline btn-sm" onclick='openStudentModal(${JSON.stringify(s)})'></button>
+                      <button class="btn btn-outline btn-sm" onclick='openStudentModal(${JSON.stringify(s)})'>${ico('edit')}</button>
                       <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('students',${s.id})" title="Delete">${ico('trash')}</button>
                     </td>
                   </tr>
