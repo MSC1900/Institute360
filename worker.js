@@ -685,6 +685,19 @@ async function handleApi(request, env, url, path) {
     }
   }
 
+  // --- SERVER-SIDE RBAC ENFORCEMENT (Teacher & Accountant Restrictions) ---
+  if (method !== 'GET') {
+    const isFinancePath = path.startsWith('/api/tenant/fees') || path.startsWith('/api/tenant/donations') || path.startsWith('/api/tenant/payroll') || path.startsWith('/api/tenant/expenses') || path === '/api/tenant/subscription-pay';
+    const isAdminOnlyPath = path === '/api/tenant/institute-profile' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users') || path.startsWith('/api/tenant/admissions') || path.startsWith('/api/tenant/teachers');
+    const isAcademicPath = path.startsWith('/api/tenant/students') || path.startsWith('/api/tenant/attendance') || path.startsWith('/api/tenant/exams') || path.startsWith('/api/tenant/marks') || path.startsWith('/api/tenant/hifz') || path.startsWith('/api/tenant/homework') || path.startsWith('/api/tenant/boarding-rooms');
+    if (user.role === 'teacher' && (isFinancePath || isAdminOnlyPath)) {
+      return jsonRes({ error: 'Teachers do not have permission for financial or admin settings.' }, 403);
+    }
+    if (user.role === 'accountant' && (isAcademicPath || isAdminOnlyPath)) {
+      return jsonRes({ error: 'Accountants do not have permission for academic or admin settings.' }, 403);
+    }
+  }
+
   if (path === '/api/tenant/bootstrap' && method === 'GET') {
     const institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
     const plans = (await db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY sort_order ASC').all()).results;
