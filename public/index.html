@@ -911,12 +911,37 @@
         saveLocalDb(db);
         return { ok: true };
       }
+      if (path === '/api/public/student-fee-pay') {
+        const inst = db.institutes.find(i => i.code.toUpperCase() === String(body.institute_code || '').trim().toUpperCase());
+        if (!inst) throw new Error('Institute not found');
+        const rcp = `RCP-${Date.now().toString().slice(-6)}`;
+        const amount = Number(body.amount || 0);
+        db.fees.unshift({
+          id: ++db.nextId, institute_id: inst.id, receipt_no: rcp, student_id: Number(body.student_id),
+          fee_type: body.fee_type || 'tuition', month_label: body.month_label || 'Monthly Fee',
+          amount, paid_amount: 0, due_amount: amount, method: body.method || 'bKash',
+          status: 'pending_verify', paid_date: todayISO(),
+          note: `Portal TrxID: ${body.trx_id} | Sender: ${body.sender_phone || ''}`
+        });
+        saveLocalDb(db);
+        return { ok: true, receipt_no: rcp };
+      }
+      if (path === '/api/tenant/fees/verify') {
+        const f = db.fees.find(x => x.id === Number(body.id) && x.institute_id === instId);
+        if (f) {
+          if (body.action === 'approve') { f.paid_amount = f.amount; f.due_amount = 0; f.status = 'paid'; f.paid_date = todayISO(); }
+          else f.status = 'rejected';
+        }
+        saveLocalDb(db);
+        return { ok: true };
+      }
       if (path === '/api/public/portal-lookup') {
         const inst = db.institutes.find(i => i.code.toUpperCase() === String(body.institute_code || '').trim().toUpperCase());
         if (!inst) throw new Error('Institute code not found');
         const key = String(body.student_uid || '').trim().toUpperCase();
         const ph = String(body.phone || '').trim();
-        const student = db.students.find(s => s.institute_id === inst.id && (s.student_uid.toUpperCase() === key || s.roll_no === key) && (!ph || s.guardian_phone === ph || s.phone === ph));
+        if (!ph) throw new Error('Guardian phone number is required.');
+        const student = db.students.find(s => s.institute_id === inst.id && (s.student_uid.toUpperCase() === key || s.roll_no === key) && (s.guardian_phone === ph || s.phone === ph));
         if (!student) throw new Error('Student not found');
         return {
           institute: inst, student,
@@ -1921,12 +1946,15 @@
                     <tr>
                       <td><strong>${esc(f.receipt_no)}</strong><br><small>${esc(f.paid_date)}</small></td>
                       <td>${esc(st?.name || 'Student #' + f.student_id)}<br><small>${esc(st?.class_name || '')}</small></td>
-                      <td>${esc(f.fee_type)}<br><small>${esc(f.month_label)}</small></td>
+                      <td>${esc(f.fee_type)}<br><small>${esc(f.month_label)}</small>${f.note ? `<br><small style='color:var(--teal)'>${esc(f.note)}</small>` : ''}</td>
                       <td>${t('bdt')}${f.amount} / <strong style="color:var(--emerald)">${t('bdt')}${f.paid_amount}</strong> / <span style="color:var(--rose)">${t('bdt')}${f.due_amount}</span></td>
                       <td>${esc(f.method)}</td>
                       <td><span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'partial' ? 'badge-amber' : 'badge-rose'}">${esc(f.status)}</span></td>
                       <td style="white-space:nowrap;">
-                        <button class="btn btn-outline btn-sm" onclick="printFeeReceipt(${f.id})">${t('receipt')}</button>
+                        ${f.status === 'pending_verify' ? `
+                          <button class="btn btn-success btn-sm" onclick="verifyStudentFee(${f.id},'approve')">Verify</button>
+                          <button class="btn btn-amber btn-sm" onclick="verifyStudentFee(${f.id},'reject')">Reject</button>
+                        ` : `<button class="btn btn-outline btn-sm" onclick="printFeeReceipt(${f.id})">${t('receipt')}</button>`}
                         <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('fees',${f.id})">Del</button>
                       </td>
                     </tr>
@@ -2271,6 +2299,7 @@
               <div class="field"><label>${t('address')}</label><input class="input" name="address" value="${esc(inst.address)}" /></div>
               <div class="field"><label>${t('principalName')}</label><input class="input" name="principal_name" value="${esc(inst.principal_name)}" /></div>
               <div class="field"><label>Principal / Muhtamim Title</label><input class="input" name="principal_title" value="${esc(inst.principal_title)}" /></div>
+              <div class="field"><label>Student Fee Payment Numbers (bKash / Nagad / Bank)</label><input class="input" name="fee_payment_info" value="${esc(inst.fee_payment_info || '')}" placeholder="bKash: 017XXXXXXXX, Nagad: 018XXXXXXXX" /></div>
               <div class="field"><label>Upload Logo (Auto-Compressed)</label><input type="file" accept="image/*" class="input" onchange="handleLogoUpload(this)" /></div>
             </div>
             <button class="btn btn-primary" style="margin-top:16px;">💾 ${t('save')}</button>
@@ -2347,8 +2376,11 @@
               ${p.marks.length ? `<table style="margin-top:10px;"><thead><tr><th>Subject</th><th>Marks</th><th>Grade</th></tr></thead><tbody>${p.marks.map(m => `<tr><td>${esc(m.subject)}</td><td>${m.obtained_marks}/${m.full_marks}</td><td><span class="badge badge-green">${esc(m.grade)}</span></td></tr>`).join('')}</tbody></table>` : (!p.hifz.length ? `<p style="margin-top:8px;">${t('noData')}</p>` : '')}
             </div>
             <div class="card">
-              <h3>${t('fees')} &amp; ${t('notices')}</h3>
-              ${p.fees.map(f => `<div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;"><span>${esc(f.month_label)} (${esc(f.fee_type)})</span><strong>${t('bdt')}${f.paid_amount} <span class="badge ${f.status === 'paid' ? 'badge-green' : 'badge-amber'}">${esc(f.status)}</span></strong></div>`).join('') || `<p>${t('noData')}</p>`}
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <h3 style="margin:0;">${t('fees')} &amp; ${t('notices')}</h3>
+                <button class="btn btn-primary btn-sm" onclick="openStudentPayModal()">${ico('cash')} ${state.lang==='bn'?'অনলাইনে ফি দিন':'Pay Fee Online'}</button>
+              </div>
+              ${p.fees.map(f => `<div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;"><div><span>${esc(f.month_label)} (${esc(f.fee_type)})</span>${f.note ? `<br><small style="color:var(--muted)">${esc(f.note)}</small>` : ''}</div><strong>${t('bdt')}${f.status==='pending_verify'?f.amount:f.paid_amount} <span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'rejected' ? 'badge-rose' : 'badge-amber'}">${esc(f.status)}</span></strong></div>`).join('') || `<p>${t('noData')}</p>`}
               <h4 style="margin-top:14px;margin-bottom:6px;color:var(--navy);">${t('homework')}</h4>
               ${(p.homework || []).map(h => `<div style="padding:8px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;margin-bottom:6px;"><strong>${esc(h.subject)}: ${esc(h.title)}</strong><div style="font-size:0.83rem;color:var(--muted)">${esc(h.details)} (Due: ${esc(h.due_date)})</div></div>`).join('') || `<small style="color:var(--muted)">${t('noData')}</small>`}
               <h4 style="margin-top:14px;margin-bottom:6px;color:var(--navy);">${t('notices')}</h4>
@@ -2457,7 +2489,7 @@
         <form onsubmit="submitPortalLookup(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div class="field"><label>Institute Code *</label><input class="input" name="institute_code" required placeholder="e.g. SCH101 / ALI202 / QWM303" /></div>
           <div class="field"><label>Student ID or Roll No *</label><input class="input" name="student_uid" required placeholder="e.g. SCH-2026-001 or 01" /></div>
-          <div class="field"><label>Guardian Phone (Optional)</label><input class="input" name="phone" placeholder="01712000111" /></div>
+          <div class="field"><label>Guardian Phone *</label><input class="input" name="phone" required placeholder="01712000111" /></div>
           <button class="btn btn-primary">View Student Report</button>
         </form>
       `);
@@ -2475,7 +2507,7 @@
     }
 
     async function demoParentPortal() {
-      state.portalData = await api('/api/public/portal-lookup', { method: 'POST', body: JSON.stringify({ institute_code: 'SCH101', student_uid: 'SCH-2026-001', phone: '' }) });
+      state.portalData = await api('/api/public/portal-lookup', { method: 'POST', body: JSON.stringify({ institute_code: 'SCH101', student_uid: 'SCH-2026-001', phone: '01712000111' }) });
       state.view = 'portal';
       render();
     }
@@ -3402,6 +3434,55 @@ $inst = $data['institute'];
       `);
     }
 
+
+    function openStudentPayModal() {
+      const p = state.portalData;
+      if (!p) return;
+      const payInfo = p.institute.fee_payment_info || ('bKash / Nagad: ' + (p.institute.phone || 'Contact Office'));
+      showModal(state.lang==='bn' ? 'অনলাইনে ফি পেমেন্ট করুন' : 'Pay Student Fee Online', `
+        <form onsubmit="submitStudentFeePay(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="background:#F0FDF4;border:1px solid #BBF7D0;padding:12px;border-radius:10px;font-size:0.86rem;">
+            <strong>${esc(p.institute.name_en)} — Payment Account:</strong><br>
+            ${esc(payInfo)}
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>Fee Type</label><select class="select" name="fee_type"><option value="tuition">Tuition Fee</option><option value="exam">Exam Fee</option><option value="boarding">Boarding / Mess</option><option value="admission">Admission Fee</option><option value="other">Other</option></select></div>
+            <div class="field"><label>Month / Purpose</label><input class="input" name="month_label" value="November 2026" required /></div>
+            <div class="field"><label>Amount (BDT) *</label><input class="input" type="number" name="amount" required value="${p.student.monthly_fee || 1000}" /></div>
+            <div class="field"><label>Payment Method</label><select class="select" name="method"><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
+            <div class="field"><label>Transaction ID (TrxID) *</label><input class="input" name="trx_id" required placeholder="e.g. 9HG76K2L" /></div>
+            <div class="field"><label>Sender Phone *</label><input class="input" name="sender_phone" required value="${esc(p.student.guardian_phone || '')}" /></div>
+          </div>
+          <button class="btn btn-primary">Submit Payment for Verification</button>
+        </form>
+      `);
+    }
+
+    async function submitStudentFeePay(e) {
+      e.preventDefault();
+      const p = state.portalData;
+      const fd = Object.fromEntries(new FormData(e.target));
+      fd.institute_code = p.institute.code;
+      fd.student_id = p.student.id;
+      try {
+        await api('/api/public/student-fee-pay', { method: 'POST', body: JSON.stringify(fd) });
+        closeModal();
+        // Refresh portal data
+        state.portalData = await api('/api/public/portal-lookup', {
+          method: 'POST',
+          body: JSON.stringify({ institute_code: p.institute.code, student_uid: p.student.student_uid, phone: p.student.guardian_phone || '' })
+        });
+        render();
+        toast(state.lang==='bn' ? 'পেমেন্ট জমা হয়েছে! স্কুল যাচাই করে রসিদ অনুমোদন করবে।' : 'Payment submitted! Pending school verification.');
+      } catch (err) { toast(err.message); }
+    }
+
+    async function verifyStudentFee(id, action) {
+      await api('/api/tenant/fees/verify', { method: 'POST', body: JSON.stringify({ id, action }) });
+      await loadTenant();
+      toast(action === 'approve' ? 'Payment verified & receipt issued!' : 'Payment rejected.');
+    }
+
     function openInquiryModal(type = 'demo') {
       showModal(type === 'partner' ? 'Partner / Reseller Application' : 'Request Live Demo / Software Setup', `
         <form onsubmit="submitInquiry(event)" style="display:flex;flex-direction:column;gap:12px;">
@@ -3557,7 +3638,7 @@ $inst = $data['institute'];
             const classes = CLASS_PRESETS[data.institute.type] || CLASS_PRESETS.school;
             document.getElementById('app').innerHTML = `<div style="padding:14px;"><div class="card"><h3>${esc(data.institute.name_en)} — Online Admission</h3><form onsubmit="submitOnlineAdmission(event,'${esc(data.institute.code)}','${esc(keyParam)}')" style="margin-top:12px;display:flex;flex-direction:column;gap:10px;"><div class="form-grid"><div class="field"><label>Student Name *</label><input class="input" name="applicant_name" required /></div><div class="field"><label>Father Name</label><input class="input" name="father_name" /></div><div class="field"><label>Guardian Phone *</label><input class="input" name="guardian_phone" required /></div><div class="field"><label>Class *</label><select class="select" name="class_name">${classes.map(c=>`<option>${esc(c)}</option>`).join('')}</select></div></div><button class="btn btn-primary">Submit Application</button></form><div style="text-align:right;font-size:0.75rem;color:var(--muted);margin-top:8px;">Powered by Institute360</div></div></div>`;
           } else {
-            document.getElementById('app').innerHTML = `<div style="padding:14px;"><div class="card"><h3>${esc(data.institute.name_en)} — Parent Portal</h3><form onsubmit="submitPortalLookup(event)" style="margin-top:12px;display:flex;flex-direction:column;gap:10px;"><input type="hidden" name="institute_code" value="${esc(data.institute.code)}" /><div class="field"><label>Student ID or Roll *</label><input class="input" name="student_uid" required /></div><div class="field"><label>Guardian Phone</label><input class="input" name="phone" /></div><button class="btn btn-primary">View Report</button></form></div></div>`;
+            document.getElementById('app').innerHTML = `<div style="padding:14px;"><div class="card"><h3>${esc(data.institute.name_en)} — Parent Portal</h3><form onsubmit="submitPortalLookup(event)" style="margin-top:12px;display:flex;flex-direction:column;gap:10px;"><input type="hidden" name="institute_code" value="${esc(data.institute.code)}" /><div class="field"><label>Student ID or Roll *</label><input class="input" name="student_uid" required /></div><div class="field"><label>Guardian Phone *</label><input class="input" name="phone" required placeholder="017XXXXXXXX" /></div><button class="btn btn-primary">View Report</button></form></div></div>`;
           }
         } catch (err) {
           document.getElementById('app').innerHTML = `<div style="padding:24px;text-align:center;"><div class="card" style="border-color:var(--rose);"><h3 style="color:var(--rose);">Access Locked by Institute360</h3><p>${esc(err.message)}</p></div></div>`;
