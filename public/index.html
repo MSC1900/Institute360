@@ -1287,14 +1287,37 @@
       reader.readAsDataURL(file);
     }
 
-    function printHtml(htmlContent) {
-      const area = document.getElementById('printArea');
-      area.innerHTML = htmlContent;
-      area.classList.remove('hidden');
+    function printHtml(htmlContent, pageCss = '@page { size: A4 portrait; margin: 10mm; }') {
+      let frame = document.getElementById('i360PrintFrame');
+      if (frame) frame.remove();
+      frame = document.createElement('iframe');
+      frame.id = 'i360PrintFrame';
+      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+      document.body.appendChild(frame);
+      const doc = frame.contentDocument || frame.contentWindow.document;
+      doc.open();
+      doc.write(`<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <title>Institute360 Print</title>
+  <style>
+    ${pageCss}
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
+    html, body { background: #fff; color: #0F172A; font-family: 'Inter', 'Hind Siliguri', Arial, sans-serif; width: 100%; height: auto !important; min-height: 0 !important; }
+    table { width: 100%; border-collapse: collapse; min-width: 0 !important; }
+    .print-block, .id-card-box, .admit-card-a5, .seat-card { page-break-inside: avoid; break-inside: avoid; }
+    .admit-card-a5 { width: 100%; max-width: 190mm; min-height: 124mm; margin: 0 auto 6mm auto; }
+    .page-break { page-break-after: always; break-after: page; height: 0; }
+  </style>
+</head>
+<body>${htmlContent}</body>
+</html>`);
+      doc.close();
       setTimeout(() => {
-        window.print();
-        setTimeout(() => area.classList.add('hidden'), 400);
-      }, 150);
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      }, 250);
     }
 
     function toggleLang() {
@@ -3056,23 +3079,23 @@
       return `
         <div class="id-card-box" style="width:54mm;height:85.6mm;border:1.5px solid #0A2647;border-radius:8px;overflow:hidden;background:#fff;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
           <div style="background:#0A2647;color:#fff;padding:7px 6px;text-align:center;">
-            ${inst.logo_data ? `<img src="${inst.logo_data}" style="height:22px;margin:0 auto 2px;display:block;" />` : ''}
-            <div style="font-weight:800;font-size:9.5px;line-height:1.15;">${esc(inst.name_en)}</div>
-            <div style="font-size:7.5px;opacity:0.9;margin-top:1px;">${esc(inst.address)}</div>
-            <div style="font-size:7.5px;margin-top:3px;background:#1B8A2F;display:inline-block;padding:1px 7px;border-radius:99px;font-weight:700;">STUDENT ID CARD</div>
+            ${inst.logo_data ? `<img src="${inst.logo_data}" style="height:20px;margin:0 auto 2px;display:block;object-fit:contain;" />` : ''}
+            <div style="font-weight:800;font-size:9px;line-height:1.15;">${esc(inst.name_en)}</div>
+            <div style="font-size:7px;color:#E2E8F0;margin-top:1px;">${esc(inst.address)}</div>
+            <div style="font-size:7px;margin-top:3px;background:#1B8A2F;color:#fff;display:inline-block;padding:1.5px 8px;border-radius:99px;font-weight:700;letter-spacing:0.03em;">STUDENT ID CARD</div>
           </div>
           <div style="padding:6px 8px;text-align:center;flex:1;display:flex;flex-direction:column;justify-content:center;">
-            ${st.photo_data ? `<img src="${st.photo_data}" style="width:20mm;height:23mm;border-radius:4px;object-fit:cover;border:1.5px solid #1B8A2F;margin:0 auto 4px;" />` : `<div style="width:20mm;height:23mm;border-radius:4px;background:#F1F5F9;border:1px solid #CBD5E1;margin:0 auto 4px;display:grid;place-items:center;font-size:8px;color:#64748B;">PHOTO</div>`}
-            <div style="font-weight:800;font-size:10.5px;color:#0A2647;line-height:1.15;">${esc(st.name)}</div>
-            <div style="font-size:8.5px;color:#1B8A2F;font-weight:700;margin:2px 0 4px;">ID: ${esc(st.student_uid)}</div>
-            <table style="width:100%;font-size:7.8px;text-align:left;border-collapse:collapse;">
-              <tr><td style="padding:1px 0;"><strong>Class:</strong></td><td>${esc(st.class_name)} (${esc(st.section)})</td></tr>
-              <tr><td style="padding:1px 0;"><strong>Roll:</strong></td><td>${esc(st.roll_no)} | <strong>Blood:</strong> ${esc(st.blood_group || '-')}</td></tr>
-              <tr><td style="padding:1px 0;"><strong>Father:</strong></td><td>${esc(st.father_name)}</td></tr>
-              <tr><td style="padding:1px 0;"><strong>Phone:</strong></td><td>${esc(st.guardian_phone)}</td></tr>
-            </table>
+            ${st.photo_data ? `<img src="${st.photo_data}" style="width:19mm;height:22mm;border-radius:4px;object-fit:cover;border:1.5px solid #1B8A2F;margin:0 auto 4px;" />` : `<div style="width:19mm;height:22mm;border-radius:4px;background:#F1F5F9;border:1px solid #CBD5E1;margin:0 auto 4px;display:flex;align-items:center;justify-content:center;font-size:7.5px;color:#64748B;">PHOTO</div>`}
+            <div style="font-weight:800;font-size:10px;color:#0A2647;line-height:1.15;word-break:break-word;">${esc(st.name)}</div>
+            <div style="font-size:8px;color:#1B8A2F;font-weight:700;margin:2px 0 5px;">ID: ${esc(st.student_uid)}</div>
+            <div style="text-align:left;font-size:7.5px;line-height:1.45;color:#1E293B;width:100%;">
+              <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Class:</strong><span>${esc(st.class_name)} (${esc(st.section)})</span></div>
+              <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Roll / Blood:</strong><span>${esc(st.roll_no)} / ${esc(st.blood_group || '-')}</span></div>
+              <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Father:</strong><span style="text-align:right;max-width:34mm;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(st.father_name)}</span></div>
+              <div style="display:flex;justify-content:space-between;padding:1.5px 0;"><strong>Phone:</strong><span>${esc(st.guardian_phone)}</span></div>
+            </div>
           </div>
-          <div style="background:#F8FAFC;padding:4px 7px;font-size:7px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid #E2E8F0;">
+          <div style="background:#F1F5F9;padding:4px 7px;font-size:6.8px;color:#0A2647;display:flex;justify-content:space-between;align-items:center;border-top:1px solid #CBD5E1;">
             <span>${esc(inst.phone)}</span>
             <strong>${esc(inst.principal_title || 'Principal')}</strong>
           </div>
@@ -3092,7 +3115,7 @@
       const students = state.tenant.students || [];
       if (!students.length) return toast(t('noData'));
       printHtml(`
-        <div style="display:grid;grid-template-columns:repeat(3,54mm);gap:6mm;justify-content:center;">
+        <div style="display:flex;flex-wrap:wrap;gap:6mm;justify-content:flex-start;align-items:flex-start;">
           ${students.map(st => buildIdCardHtml(inst, st)).join('')}
         </div>
       `);
