@@ -837,11 +837,16 @@
       attDate: new Date().toISOString().slice(0, 10),
       attClass: '',
       attType: 'student',
-      searchQuery: ''
+      searchQuery: '',
+      stuShift: '',
+      stuGroup: '',
+      stuSection: '',
+      attShift: ''
     };
 
     function t(key) { return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key; }
     function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
+    function formatRoll(r) { const s = String(r ?? '').trim(); if (!s) return '01'; return /^\d+$/.test(s) ? s.padStart(2, '0') : s; }
     function formatBdWaPhone(raw) {
       let d = String(raw || '').replace(/[^0-9]/g, '');
       if (!d) return '';
@@ -1462,7 +1467,7 @@
           </div>
           <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px;">
             <tr><td style="padding:4px 0;"><strong>Student Name:</strong> ${esc(st?.name || '')}</td><td style="padding:4px 0;text-align:right;"><strong>Student ID:</strong> ${esc(st?.student_uid || '')}</td></tr>
-            <tr><td style="padding:4px 0;"><strong>Department / Class:</strong> ${esc(st?.class_name || 'Hifz')} (Roll ${esc(st?.roll_no || '-')})</td><td style="padding:4px 0;text-align:right;"><strong>Current Progress:</strong> Para ${latestPara} / 30 (${pct}%)</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Department / Class:</strong> ${esc(st?.class_name || 'Hifz')} (Roll ${esc(formatRoll(st?.roll_no))})</td><td style="padding:4px 0;text-align:right;"><strong>Current Progress:</strong> Para ${latestPara} / 30 (${pct}%)</td></tr>
           </table>
           <div style="background:#E2E8F0;height:14px;border-radius:999px;overflow:hidden;margin-bottom:16px;">
             <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#0A2647,#1B8A2F);"></div>
@@ -1593,7 +1598,7 @@
         const pct = total ? Math.round(((pres + late) / total) * 100) : 0;
         return `
           <tr>
-            <td style="text-align:center;">${esc(st.roll_no || (i + 1))}</td>
+            <td style="text-align:center;">${esc(formatRoll(st.roll_no || (i + 1)))}</td>
             <td><strong>${esc(st.name)}</strong><br><small style="color:#64748B;">${esc(st.student_uid || '')}</small></td>
             <td style="text-align:center;">${esc(st.class_name || '')}</td>
             <td style="text-align:center;color:#15803D;font-weight:700;">${pres}</td>
@@ -2692,7 +2697,7 @@
         `;
       } else if (state.tab === 'students') {
         const q = state.searchQuery.toLowerCase();
-        const list = d.students.filter(s => !q || s.name.toLowerCase().includes(q) || s.student_uid.toLowerCase().includes(q) || s.class_name.toLowerCase().includes(q));
+        const list = d.students.filter(s => (!q || s.name.toLowerCase().includes(q) || s.student_uid.toLowerCase().includes(q) || s.class_name.toLowerCase().includes(q) || String(s.section||'').toLowerCase().includes(q) || String(s.study_group||'').toLowerCase().includes(q) || String(s.shift_name||'').toLowerCase().includes(q)) && (!state.stuShift || (s.shift_name || 'Morning') === state.stuShift) && (!state.stuGroup || (s.study_group || 'General') === state.stuGroup) && (!state.stuSection || String(s.section || 'A') === state.stuSection));
         content = `
           <div class="panel-header">
             <h2>${ico('students')} ${t('students')} (${list.length})</h2>
@@ -2705,8 +2710,20 @@
               <button class="btn btn-primary btn-sm" onclick="openStudentModal()">+ ${t('add')}</button>
             </div>
           </div>
-          <div class="toolbar">
-            <input class="input" placeholder="${t('search')}" value="${esc(state.searchQuery)}" oninput="state.searchQuery=this.value;render()" />
+          <div class="toolbar" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input class="input" style="flex:1;min-width:180px;" placeholder="${t('search')}" value="${esc(state.searchQuery)}" oninput="state.searchQuery=this.value;render()" />
+            <select class="select" style="width:auto;min-width:125px;" onchange="state.stuShift=this.value;render()">
+              <option value="">${state.lang==='bn'?'সব শিফট':'All Shifts'}</option>
+              ${['Morning','Day','Evening','Residential'].map(sh => `<option value="${sh}" ${state.stuShift===sh?'selected':''}>${sh}</option>`).join('')}
+            </select>
+            <select class="select" style="width:auto;min-width:130px;" onchange="state.stuGroup=this.value;render()">
+              <option value="">${state.lang==='bn'?'সব বিভাগ':'All Groups'}</option>
+              ${['General','Science','Business Studies','Humanities','Hifz','Nazera','Noorani','Kitab','Dakhil General','Dakhil Science'].map(g => `<option value="${g}" ${state.stuGroup===g?'selected':''}>${g}</option>`).join('')}
+            </select>
+            <select class="select" style="width:auto;min-width:115px;" onchange="state.stuSection=this.value;render()">
+              <option value="">${state.lang==='bn'?'সব শাখা':'All Sections'}</option>
+              ${[...new Set((d.students||[]).map(x=>x.section||'A'))].map(sec => `<option value="${esc(sec)}" ${state.stuSection===sec?'selected':''}>Sec: ${esc(sec)}</option>`).join('')}
+            </select>
           </div>
           <div class="table-wrap">
             <table>
@@ -2714,9 +2731,9 @@
               <tbody>
                 ${list.map(s => `
                   <tr>
-                    <td><strong>${esc(s.student_uid)}</strong><br><small>Roll: ${esc(s.roll_no)}</small></td>
+                    <td><strong>${esc(s.student_uid)}</strong><br><small>Roll: ${esc(formatRoll(s.roll_no))}</small></td>
                     <td><strong>${esc(s.name)}</strong><br><small style="color:var(--muted)">${esc(s.father_name)}</small></td>
-                    <td>${esc(s.class_name)} (${esc(s.section)})<br><span class="badge ${s.boarding_type === 'residential' ? 'badge-purple' : 'badge-slate'}">${s.boarding_type === 'residential' ? t('residential') : t('dayScholar')}</span></td>
+                    <td>${esc(s.class_name)} (${esc(s.section || 'A')})<br><span class="badge badge-blue">${esc(s.study_group || 'General')}</span> <span class="badge badge-amber">${esc(s.shift_name || 'Morning')}</span> <span class="badge ${s.boarding_type === 'residential' ? 'badge-purple' : 'badge-slate'}">${s.boarding_type === 'residential' ? t('residential') : t('dayScholar')}</span></td>
                     <td>${esc(s.guardian_phone || s.phone)}</td>
                     <td>${t('bdt')}${Number(s.monthly_fee || 0).toLocaleString()}${(() => { const sd = d.fees.filter(f => f.student_id === s.id && f.status !== 'rejected').reduce((a,b)=>a+Number(b.due_amount||0),0); return sd > 0 ? `<br><span class="badge badge-rose">Due: ৳${sd.toLocaleString()}</span>` : `<br><span class="badge badge-green">No Due</span>`; })()}</td>
                     <td style="min-width:210px;">
@@ -2846,7 +2863,7 @@
         const classes = [...new Set([...(CLASS_PRESETS[inst.type] || CLASS_PRESETS.school), ...d.students.map(s => s.class_name)])];
         const lockedCls = (state.user?.role === 'teacher' && state.user?.assigned_class && state.user.assigned_class !== 'ALL') ? state.user.assigned_class : '';
         if (lockedCls) state.attClass = lockedCls;
-        const targets = state.attType === 'student' ? d.students.filter(s => !state.attClass || s.class_name === state.attClass) : d.teachers;
+        const targets = state.attType === 'student' ? d.students.filter(s => (!state.attClass || s.class_name === state.attClass) && (!state.attShift || (s.shift_name || 'Morning') === state.attShift)) : d.teachers;
         content = `
           <div class="panel-header">
             <h2>${ico('check')} ${t('attendance')}</h2>
@@ -2882,7 +2899,7 @@
               <select class="select" onchange="state.attClass=this.value;render()">
                 <option value="">All Classes</option>
                 ${classes.map(c => `<option value="${esc(c)}" ${state.attClass === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-              </select>
+              </select> ${state.attType === 'student' ? `<select class="select" style="width:auto;" onchange="state.attShift=this.value;render()"><option value="">${state.lang==='bn'?'সব শিফট':'All Shifts'}</option>${['Morning','Day','Evening','Residential'].map(sh => `<option value="${sh}" ${state.attShift===sh?'selected':''}>${sh}</option>`).join('')}</select>` : ''}
             ` : ''}
             <input type="date" class="input" value="${esc(state.attDate)}" onchange="state.attDate=this.value;render()" />
           </div>
@@ -3014,7 +3031,7 @@
                   return `
                     <tr>
                       <td>${esc(ex?.title_en || 'Exam')}</td>
-                      <td><strong>${esc(st?.name || '')}</strong> (${esc(st?.roll_no || '')})</td>
+                      <td><strong>${esc(st?.name || '')}</strong> (${esc(formatRoll(st?.roll_no))})</td>
                       <td>${esc(m.subject)}</td>
                       <td>${m.obtained_marks} / ${m.full_marks}</td>
                       <td><span class="badge ${m.grade === 'F' ? 'badge-rose' : 'badge-green'}">${esc(m.grade)} (${Number(m.gpa).toFixed(2)})</span></td>
@@ -3208,6 +3225,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-primary btn-sm" onclick="openNoticeModal()">+ ${state.lang === 'bn' ? 'নতুন নোটিশ' : 'New Notice'}</button>
               <button class="btn btn-navy btn-sm" onclick="openRoutineModal()">+ ${state.lang === 'bn' ? 'ক্লাস রুটিন' : 'Add Routine'}</button>
+              <button class="btn btn-outline btn-sm" onclick="openRoutinePrintModal()">${ico('print')} ${state.lang === 'bn' ? 'রুটিন প্রিন্ট (A4)' : 'Print Routine (A4)'}</button>
             </div>
           </div>
           <div class="grid-2">
@@ -3234,7 +3252,7 @@
                   <tbody>
                     ${d.routines.map(r => `
                       <tr>
-                        <td><strong>${esc(r.class_name)}</strong></td>
+                        <td><strong>${esc(r.class_name)}</strong> <span class="badge badge-amber">${esc(r.shift_name || 'Morning')}</span> <span class="badge badge-slate">Sec ${esc(r.section || 'A')}</span></td>
                         <td>${esc(r.day_name)}<br><small>${esc(r.time_slot)}</small></td>
                         <td>${esc(r.subject)}<br><small>${esc(r.teacher_name)} (${esc(r.room_no)})</small></td>
                         <td><button class="btn btn-danger btn-sm" onclick="deleteTenantItem('routines',${r.id})" title="Delete">${ico('trash')}</button></td>
@@ -3453,7 +3471,7 @@
             </tr>
             <tr>
               <td style="padding:5px 0;"><strong>Class / Jamaat:</strong> ${esc(st.class_name)}</td>
-              <td style="padding:5px 0;"><strong>Roll No:</strong> ${esc(st.roll_no)}</td>
+              <td style="padding:5px 0;"><strong>Roll No:</strong> ${esc(formatRoll(st.roll_no))}</td>
             </tr>
           </table>
           <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;" border="1" bordercolor="#CBD5E1">
@@ -3509,7 +3527,7 @@
           <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px;">
             <tr><td style="padding:4px 0;"><strong>Receipt No:</strong> ${esc(f.receipt_no || ('RCP-' + f.id))}</td><td style="padding:4px 0;text-align:right;"><strong>Date:</strong> ${esc(f.paid_date || '')}</td></tr>
             <tr><td style="padding:4px 0;"><strong>Student:</strong> ${esc(st.name)}</td><td style="padding:4px 0;text-align:right;"><strong>ID:</strong> ${esc(st.student_uid)}</td></tr>
-            <tr><td style="padding:4px 0;"><strong>Class:</strong> ${esc(st.class_name)} (Roll ${esc(st.roll_no)})</td><td style="padding:4px 0;text-align:right;"><strong>Method:</strong> ${esc(f.method || 'Cash')}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Class:</strong> ${esc(st.class_name)} (Roll ${esc(formatRoll(st.roll_no))})</td><td style="padding:4px 0;text-align:right;"><strong>Method:</strong> ${esc(f.method || 'Cash')}</td></tr>
           </table>
           <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;" border="1" bordercolor="#CBD5E1">
             <thead>
@@ -3562,7 +3580,7 @@
             <button class="btn btn-outline btn-sm" onclick="state.view='landing';render()">← Back</button>
           </div>
           <div class="grid-4" style="margin-bottom:18px;">
-            <div class="kpi-card"><div class="kpi-label">${t('className')}</div><div class="kpi-val" style="font-size:1.2rem;">${esc(p.student.class_name)}</div><small>Roll: ${esc(p.student.roll_no)}</small></div>
+            <div class="kpi-card"><div class="kpi-label">${t('className')}</div><div class="kpi-val" style="font-size:1.2rem;">${esc(p.student.class_name)}</div><small>Roll: ${esc(formatRoll(p.student.roll_no))}</small></div>
             <div class="kpi-card"><div class="kpi-label">${t('attendance')}</div><div class="kpi-val" style="color:var(--emerald);">${attPct}%</div><small>${presentCount}/${p.attendance.length} days</small></div>
             <div class="kpi-card"><div class="kpi-label">${t('fees')} (${t('due')})</div><div class="kpi-val" style="color:${totalDue > 0 ? 'var(--rose)' : 'var(--emerald)'};">${t('bdt')}${totalDue}</div></div>
             <div class="kpi-card"><div class="kpi-label">${p.hifz.length ? 'Current Para' : 'Exam Records'}</div><div class="kpi-val">${p.hifz.length ? 'Para ' + p.hifz[0].current_para : p.marks.length}</div></div>
@@ -3579,9 +3597,12 @@
             <div class="card">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
                 <h3 style="margin:0;">${state.lang === 'bn' ? 'ফি, নোটিশ ও রুটিন' : 'Fees, Notices & Routine'}</h3>
-                <button class="btn btn-primary btn-sm" onclick="openStudentPayModal()">${ico('cash')} ${state.lang==='bn'?'অনলাইনে ফি দিন':'Pay Fee Online'}</button>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${totalDue > 0 ? `<button class="btn btn-success btn-sm" onclick="openPayAllDuePortalModal()">${ico('check')} ${state.lang==='bn' ? 'সব বকেয়া একসাথে দিন (' + t('bdt') + totalDue.toLocaleString() + ')' : 'Pay All Due (' + t('bdt') + totalDue.toLocaleString() + ')'}</button>` : ''}
+                  <button class="btn btn-primary btn-sm" onclick="openStudentPayModal()">${ico('cash')} ${state.lang==='bn'?'আলাদা ফি দিন':'Pay Fee Online'}</button>
+                </div>
               </div>
-              ${p.fees.map(f => `<div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><span><strong>${esc(f.month_label)}</strong> (${esc(f.fee_type)})</span>${f.note ? `<br><small style="color:var(--muted)">${esc(f.note)}</small>` : ''}</div><div style="text-align:right;"><strong>${t('bdt')}${f.status==='paid'?f.paid_amount:f.amount}</strong> <span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'rejected' || f.status === 'due' ? 'badge-rose' : 'badge-amber'}">${esc(f.status)}</span>${(f.status==='paid'||f.status==='partial') ? `<br><button class="btn btn-outline btn-sm" style="margin-top:4px;padding:3px 10px;min-height:26px;font-size:0.76rem;" onclick="printPortalReceipt(${f.id})">${ico('print')} ${state.lang==='bn'?'রসিদ প্রিন্ট':'Receipt'}</button>` : ''}${(f.status==='due'||f.status==='partial') ? `<br><button class="btn btn-primary btn-sm" style="margin-top:4px;padding:3px 10px;min-height:26px;font-size:0.76rem;" onclick="openStudentPayModalById(${f.id})">Pay ৳${f.due_amount || f.amount}</button>` : ''}</div></div>`).join('') || `<p>${t('noData')}</p>`}
+              ${p.fees.map(f => `<div style="padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;"><div><span><strong>${esc(f.month_label)}</strong> (${esc(f.fee_type)})</span>${f.note ? `<br><small style="color:var(--muted)">${esc(f.note)}</small>` : ''}</div><div style="text-align:right;"><strong>${t('bdt')}${f.status==='paid'?f.paid_amount:f.amount}</strong> <span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'rejected' || f.status === 'due' ? 'badge-rose' : 'badge-amber'}">${esc(f.status)}</span>${(f.status==='paid'||f.status==='partial') ? `<br><button class="btn btn-outline btn-sm" style="margin-top:4px;padding:3px 10px;min-height:26px;font-size:0.76rem;" onclick="printPortalReceipt(${f.id})">${ico('print')} ${state.lang==='bn'?'রসিদ প্রিন্ট':'Receipt'}</button>` : ''}${(f.status==='due'||f.status==='unpaid'||f.status==='partial') ? `<br><button class="btn btn-primary btn-sm" style="margin-top:4px;padding:3px 10px;min-height:26px;font-size:0.76rem;" onclick="openStudentPayModalById(${f.id})">Pay ৳${f.due_amount || f.amount}</button>` : ''}</div></div>`).join('') || `<p>${t('noData')}</p>`}
               <h4 style="margin-top:14px;margin-bottom:6px;color:var(--navy);">${t('homework')}</h4>
               ${(p.homework || []).map(h => `<div style="padding:8px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;margin-bottom:6px;"><strong>${esc(h.subject)}: ${esc(h.title)}</strong><div style="font-size:0.83rem;color:var(--muted)">${esc(h.details)} (Due: ${esc(h.due_date)})</div></div>`).join('') || `<small style="color:var(--muted)">${t('noData')}</small>`}
               <h4 style="margin-top:14px;margin-bottom:6px;color:var(--navy);">${t('notices')}</h4>
@@ -3753,8 +3774,18 @@
             <div class="field"><label>${t('className')} *</label>
               <select class="select" name="class_name">${classes.map(c => `<option value="${esc(c)}" ${st?.class_name === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
             </div>
-            <div class="field"><label>${t('section')}</label><input class="input" name="section" value="${esc(st?.section || 'A')}" /></div>
-            <div class="field"><label>${t('rollNo')}</label><input class="input" name="roll_no" value="${esc(st?.roll_no || '1')}" /></div>
+            <div class="field"><label>${t('section')}</label><input class="input" name="section" list="i360SectionPresets" value="${esc(st?.section || 'A')}" placeholder="A / B / Padma / Group A" /><datalist id="i360SectionPresets"><option value="A"><option value="B"><option value="C"><option value="D"><option value="Padma"><option value="Meghna"><option value="Jamuna"><option value="Group A"><option value="Group B"></datalist></div>
+            <div class="field"><label>${state.lang==='bn'?'বিভাগ / গ্রুপ (Group)':'Group / Department'}</label>
+              <select class="select" name="study_group">
+                ${['General','Science','Business Studies','Humanities','Hifz','Nazera','Noorani','Kitab','Dakhil General','Dakhil Science'].map(g => `<option value="${g}" ${(st?.study_group || 'General') === g ? 'selected' : ''}>${g}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field"><label>${state.lang==='bn'?'শিফট (Shift)':'Shift'}</label>
+              <select class="select" name="shift_name">
+                ${['Morning','Day','Evening','Residential'].map(sh => `<option value="${sh}" ${(st?.shift_name || 'Morning') === sh ? 'selected' : ''}>${sh}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field"><label>${t('rollNo')}</label><input class="input" name="roll_no" value="${esc(st ? formatRoll(st.roll_no) : '01')}" placeholder="01" /></div>
             <div class="field"><label>Blood Group</label><input class="input" name="blood_group" value="${esc(st?.blood_group || '')}" placeholder="B+" /></div>
             <div class="field"><label>${t('monthlyFee')}</label><input class="input" type="number" name="monthly_fee" value="${st?.monthly_fee ?? 1000}" /></div>
             <div class="field"><label>${t('boardingType')}</label>
@@ -3818,7 +3849,7 @@
     }
 
     function openFeeModal() {
-      const stOpts = state.tenant.students.map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.class_name)} - ${esc(s.roll_no)})</option>`).join('');
+      const stOpts = state.tenant.students.map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.class_name)} - ${esc(formatRoll(s.roll_no))})</option>`).join('');
       showModal(`${t('fees')}`, `
         <form onsubmit="saveFee(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div class="form-grid">
@@ -3981,12 +4012,81 @@
       closeModal(); await loadTenant(); toast('Notice published!');
     }
 
+    function openRoutinePrintModal() {
+      const d = state.tenant;
+      if (!d) return;
+      const bn = state.lang === 'bn';
+      const classes = [...new Set([...(CLASS_PRESETS[d.institute.type] || CLASS_PRESETS.school), ...(d.routines || []).map(r => r.class_name)])];
+      const sections = [...new Set(['A', 'B', ...(d.routines || []).map(r => r.section || 'A')])];
+      showModal(bn ? 'শিফট ও সেকশন অনুযায়ী রুটিন প্রিন্ট (A4)' : 'Print Weekly Class Routine (A4)', `
+        <form onsubmit="printClassRoutine(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="form-grid">
+            <div class="field"><label>${t('className')}</label><select class="select" name="class_name"><option value="">${bn?'সব শ্রেণি':'All Classes'}</option>${classes.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
+            <div class="field"><label>${bn?'শিফট (Shift)':'Shift'}</label><select class="select" name="shift_name"><option value="">${bn?'সব শিফট':'All Shifts'}</option><option value="Morning">Morning</option><option value="Day">Day</option><option value="Evening">Evening</option><option value="Residential">Residential</option></select></div>
+            <div class="field"><label>${bn?'শাখা (Section)':'Section'}</label><select class="select" name="section"><option value="">${bn?'সব শাখা':'All Sections'}</option>${sections.map(s=>`<option value="${esc(s)}">Sec ${esc(s)}</option>`).join('')}</select></div>
+          </div>
+          <button class="btn btn-primary">${ico('print')} ${bn?'A4 রুটিন প্রিন্ট করুন':'Print A4 Routine'}</button>
+        </form>
+      `);
+    }
+
+    function printClassRoutine(e) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      closeModal();
+      const d = state.tenant;
+      const inst = d.institute || {};
+      const list = (d.routines || []).filter(r =>
+        (!fd.class_name || r.class_name === fd.class_name) &&
+        (!fd.shift_name || (r.shift_name || 'Morning') === fd.shift_name) &&
+        (!fd.section || (r.section || 'A') === fd.section)
+      );
+      if (!list.length) return toast(state.lang === 'bn' ? 'এই ফিল্টারে কোনো রুটিন পাওয়া যায়নি!' : 'No routine periods found for this filter.');
+      const days = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'];
+      const slots = [...new Set(list.map(r => r.time_slot))].sort();
+      const bodyRows = days.map(day => {
+        const dayItems = list.filter(r => r.day_name === day);
+        if (!dayItems.length) return '';
+        const cells = slots.map(sl => {
+          const matches = dayItems.filter(r => r.time_slot === sl);
+          if (!matches.length) return '<td style="padding:7px;text-align:center;color:#94A3B8;">—</td>';
+          return `<td style="padding:7px;vertical-align:top;">${matches.map(m => `<div style="margin-bottom:4px;"><strong style="color:#0A2647;">${esc(m.subject)}</strong><br><small style="color:#475569;">${esc(m.teacher_name || '')}${m.room_no ? ' • ' + esc(m.room_no) : ''}</small>${!fd.class_name ? `<br><small style="color:#1B8A2F;font-weight:700;">${esc(m.class_name)} (${esc(m.shift_name||'Morning')} / ${esc(m.section||'A')})</small>` : ''}</div>`).join('')}</td>`;
+        }).join('');
+        return `<tr><td style="padding:8px;font-weight:700;background:#F8FAFC;color:#0A2647;">${day}</td>${cells}</tr>`;
+      }).filter(Boolean).join('');
+      const subtitle = `${fd.class_name || 'All Classes'} • ${fd.shift_name || 'All Shifts'} • ${fd.section ? 'Section ' + fd.section : 'All Sections'}`;
+      const html = `
+        <div style="border:2px solid #0A2647;border-radius:10px;padding:18px;font-family:sans-serif;color:#0F172A;">
+          <div style="text-align:center;border-bottom:2px solid #0A2647;padding-bottom:10px;margin-bottom:14px;">
+            <h1 style="margin:0;color:#0A2647;font-size:20px;">${esc(inst.name_en || '')}</h1>
+            ${inst.name_bn ? `<div style="color:#1B8A2F;font-weight:700;font-size:14px;">${esc(inst.name_bn)}</div>` : ''}
+            <div style="display:inline-block;margin-top:6px;background:#0A2647;color:#fff;padding:4px 16px;border-radius:999px;font-size:12px;font-weight:700;">WEEKLY CLASS ROUTINE — ${esc(subtitle)}</div>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:12px;" border="1" bordercolor="#CBD5E1">
+            <thead>
+              <tr style="background:#0A2647;color:#fff;">
+                <th style="padding:8px;text-align:left;width:110px;">Day / Time</th>
+                ${slots.map(sl => `<th style="padding:8px;text-align:center;">${esc(sl)}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>${bodyRows}</tbody>
+          </table>
+          <div style="display:flex;justify-content:space-between;margin-top:36px;font-size:12px;color:#475569;">
+            <div style="border-top:1px solid #64748B;padding-top:4px;width:150px;text-align:center;">Academic Coordinator</div>
+            <div style="border-top:1px solid #64748B;padding-top:4px;width:180px;text-align:center;">${esc(inst.principal_title || 'Principal / Headmaster')}</div>
+          </div>
+        </div>`;
+      printHtml(html, '@page { size: A4 landscape; margin: 10mm; }');
+    }
+
     function openRoutineModal() {
       const classes = CLASS_PRESETS[state.tenant.institute.type] || CLASS_PRESETS.school;
       showModal(`Add Routine Period`, `
         <form onsubmit="saveRoutine(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div class="form-grid">
             <div class="field"><label>${t('className')}</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+            <div class="field"><label>${state.lang==='bn'?'শিফট (Shift)':'Shift'}</label><select class="select" name="shift_name"><option value="Morning">Morning</option><option value="Day">Day</option><option value="Evening">Evening</option><option value="Residential">Residential</option></select></div>
+            <div class="field"><label>${state.lang==='bn'?'শাখা (Section)':'Section'}</label><input class="input" name="section" value="A" placeholder="A / B / All" /></div>
             <div class="field"><label>Day</label><select class="select" name="day_name"><option>Saturday</option><option>Sunday</option><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option></select></div>
             <div class="field"><label>Time Slot</label><input class="input" name="time_slot" value="09:00 - 09:45" required /></div>
             <div class="field"><label>Subject *</label><input class="input" name="subject" required /></div>
@@ -4127,7 +4227,8 @@
             <div style="font-size:8px;color:#1B8A2F;font-weight:700;margin:2px 0 5px;">ID: ${esc(st.student_uid)}</div>
             <div style="text-align:left;font-size:7.5px;line-height:1.45;color:#1E293B;width:100%;">
               <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Class:</strong><span>${esc(st.class_name)} (${esc(st.section)})</span></div>
-              <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Roll / Blood:</strong><span>${esc(st.roll_no)} / ${esc(st.blood_group || '-')}</span></div>
+              <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Group/Shift:</strong><span>${esc(st.study_group || 'General')} • ${esc(st.shift_name || 'Morning')}</span></div>
+              <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Roll / Blood:</strong><span>${esc(formatRoll(st.roll_no))} / ${esc(st.blood_group || '-')}</span></div>
               <div style="display:flex;justify-content:space-between;border-bottom:0.5px solid #E2E8F0;padding:1.5px 0;"><strong>Father:</strong><span style="text-align:right;max-width:34mm;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(st.father_name)}</span></div>
               <div style="display:flex;justify-content:space-between;padding:1.5px 0;"><strong>Phone:</strong><span>${esc(st.guardian_phone)}</span></div>
             </div>
@@ -4176,7 +4277,8 @@
           <table style="width:100%;font-size:12px;border-collapse:collapse;">
             <tr><td style="padding:4px 0;"><strong>Student Name:</strong> ${esc(st.name)}</td><td style="padding:4px 0;"><strong>Student ID:</strong> ${esc(st.student_uid)}</td></tr>
             <tr><td style="padding:4px 0;"><strong>Father's Name:</strong> ${esc(st.father_name)}</td><td style="padding:4px 0;"><strong>Class / Section:</strong> ${esc(st.class_name)} (${esc(st.section)})</td></tr>
-            <tr><td style="padding:4px 0;"><strong>Roll Number:</strong> ${esc(st.roll_no)}</td><td style="padding:4px 0;"><strong>Issue Date:</strong> ${todayISO()}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Roll Number:</strong> ${esc(formatRoll(st.roll_no))}</td><td style="padding:4px 0;"><strong>Issue Date:</strong> ${todayISO()}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Group:</strong> ${esc(st.study_group || 'General')}</td><td style="padding:4px 0;"><strong>Shift:</strong> ${esc(st.shift_name || 'Morning')}</td></tr>
           </table>
           <div style="margin-top:26px;display:flex;justify-content:space-between;font-size:11px;">
             <div style="border-top:1px solid #333;padding-top:3px;width:140px;text-align:center;">Class Teacher</div>
@@ -4213,7 +4315,7 @@
             <div style="font-size:12px;color:#475569;">${esc(inst.address)} • ${esc(inst.phone)}</div>
             <div style="margin-top:6px;font-weight:800;color:#1B8A2F;">MONEY RECEIPT — ${esc(f.receipt_no)}</div>
           </div>
-          <p><strong>Student:</strong> ${esc(st?.name || '')} (${esc(st?.class_name || '')}, Roll: ${esc(st?.roll_no || '')})</p>
+          <p><strong>Student:</strong> ${esc(st?.name || '')} (${esc(st?.class_name || '')}, Roll: ${esc(formatRoll(st?.roll_no))})</p>
           <p><strong>Date:</strong> ${esc(f.paid_date)} • <strong>Method:</strong> ${esc(f.method)}</p>
           <table style="width:100%;margin-top:12px;border-collapse:collapse;">
             <tr><th style="border:1px solid #CBD5E1;padding:8px;">Description</th><th style="border:1px solid #CBD5E1;padding:8px;">Total</th><th style="border:1px solid #CBD5E1;padding:8px;">Paid</th><th style="border:1px solid #CBD5E1;padding:8px;">Due</th></tr>
@@ -4265,7 +4367,7 @@
             <h3 style="margin-top:8px;color:#1B8A2F;">ACADEMIC TRANSCRIPT / MARKSHEET</h3>
             <div>${esc(ex?.title_en || '')} (${esc(ex?.academic_year || '')})</div>
           </div>
-          <p><strong>Student:</strong> ${esc(st?.name)} | <strong>ID:</strong> ${esc(st?.student_uid)} | <strong>Class:</strong> ${esc(st?.class_name)} (${esc(st?.section)}) | <strong>Roll:</strong> ${esc(st?.roll_no)}</p>
+          <p><strong>Student:</strong> ${esc(st?.name)} | <strong>ID:</strong> ${esc(st?.student_uid)} | <strong>Class:</strong> ${esc(st?.class_name)} (${esc(st?.section)}) | <strong>Roll:</strong> ${esc(formatRoll(st?.roll_no))}</p>
           <table style="width:100%;margin-top:12px;border-collapse:collapse;">
             <tr><th style="border:1px solid #CBD5E1;padding:8px;">Subject</th><th style="border:1px solid #CBD5E1;padding:8px;">Full</th><th style="border:1px solid #CBD5E1;padding:8px;">Obtained</th><th style="border:1px solid #CBD5E1;padding:8px;">Grade</th><th style="border:1px solid #CBD5E1;padding:8px;">GPA</th></tr>
             ${rows.map(r => `<tr><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.subject)}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.full_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.obtained_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.grade)}</td><td style="border:1px solid #CBD5E1;padding:8px;">${Number(r.gpa).toFixed(2)}</td></tr>`).join('')}
@@ -4573,7 +4675,7 @@ $inst = $data['institute'];
     }
 
     async function openFingerprintAttendance() {
-      const stOpts = state.tenant.students.map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.student_uid)} - Roll: ${esc(s.roll_no)})</option>`).join('');
+      const stOpts = state.tenant.students.map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.student_uid)} - Roll: ${esc(formatRoll(s.roll_no))})</option>`).join('');
       showModal('Fingerprint / Biometric Attendance', `
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div class="field"><label>Select Student / Staff</label><select class="select" id="bioTargetId">${stOpts}</select></div>
@@ -4627,7 +4729,7 @@ $inst = $data['institute'];
       if (!box) return;
       box.innerHTML = sts.length ? sts.map(s => `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 4px;border-bottom:1px solid #F1F5F9;">
-          <div><strong>Roll ${esc(s.roll_no)}</strong> — ${esc(s.name)} <small style="color:var(--muted)">(${esc(s.student_uid)})</small></div>
+          <div><strong>Roll ${esc(formatRoll(s.roll_no))}</strong> — ${esc(s.name)} <small style="color:var(--muted)">(${esc(s.student_uid)})</small></div>
           <input type="number" step="0.5" min="0" class="input roll-mark-inp" data-sid="${s.id}" placeholder="Marks" style="width:100px;" />
         </div>
       `).join('') : '<p style="padding:10px;color:var(--muted);">No students in this class.</p>';
@@ -4703,7 +4805,7 @@ $inst = $data['institute'];
                 <div style="background:#0A2647;color:#fff;font-weight:800;padding:6px 10px;border-radius:6px;font-size:12px;">SEAT ${idx + 1}</div>
                 <div>
                   <div style="font-size:13px;font-weight:800;color:#0A2647;">${esc(s.name)}</div>
-                  <div style="font-size:11px;color:#334155;"><strong>${esc(s.class_name)} (${esc(s.section)})</strong> • Roll: <strong>${esc(s.roll_no)}</strong> • ID: ${esc(s.student_uid)}</div>
+                  <div style="font-size:11px;color:#334155;"><strong>${esc(s.class_name)} (${esc(s.section)})</strong> • Roll: <strong>${esc(formatRoll(s.roll_no))}</strong> • ID: ${esc(s.student_uid)}</div>
                 </div>
               </div>
             `).join('') || '<p>No students selected.</p>'}
@@ -4712,6 +4814,23 @@ $inst = $data['institute'];
       `);
     }
 
+
+    function openPayAllDuePortalModal() {
+      const p = state.portalData;
+      if (!p) return;
+      const dueRows = (p.fees || []).filter(f => ['due', 'unpaid', 'partial'].includes(f.status) && Number(f.due_amount || 0) > 0);
+      const total = dueRows.reduce((a, b) => a + Number(b.due_amount || 0), 0);
+      if (total <= 0) return toast(state.lang === 'bn' ? 'কোনো বকেয়া নেই!' : 'No due fees found!');
+      const months = dueRows.map(x => x.month_label || x.fee_type).join(' + ');
+      openStudentPayModal({
+        id: '',
+        pay_all_due: true,
+        fee_type: 'tuition',
+        month_label: months.slice(0, 90),
+        due_amount: total,
+        amount: total
+      });
+    }
 
     function openStudentPayModal(prefillFee = null) {
       const p = state.portalData;
@@ -4723,6 +4842,7 @@ $inst = $data['institute'];
       showModal(state.lang==='bn' ? 'অনলাইনে ফি পেমেন্ট করুন' : 'Pay Student Fee Online', `
         <form onsubmit="submitStudentFeePay(event)" style="display:flex;flex-direction:column;gap:12px;">
           <input type="hidden" name="fee_id" value="${prefillFee?.id || ''}" />
+          <input type="hidden" name="pay_all_due" value="${prefillFee?.pay_all_due ? '1' : ''}" />
           <div style="background:#F0FDF4;border:1px solid #BBF7D0;padding:12px;border-radius:10px;font-size:0.86rem;">
             <strong>${esc(p.institute.name_en)} — Payment Account:</strong><br>
             ${esc(payInfo)}
@@ -4829,7 +4949,7 @@ $inst = $data['institute'];
               const encMsg = encodeURIComponent(remMsg);
               return `
                 <tr>
-                  <td><strong>${esc(s.name)}</strong><br><small>${esc(s.class_name)} • Roll ${esc(s.roll_no)}</small></td>
+                  <td><strong>${esc(s.name)}</strong><br><small>${esc(s.class_name)} • Roll ${esc(formatRoll(s.roll_no))}</small></td>
                   <td><span class="badge badge-amber">${r.count} bill(s)</span><br><small>${esc(r.labels)}</small></td>
                   <td><strong style="color:var(--rose);">৳${r.totalDue.toLocaleString()}</strong></td>
                   <td>
@@ -4858,7 +4978,7 @@ $inst = $data['institute'];
           </div>
           <table style="width:100%;border-collapse:collapse;font-size:12px;">
             <tr><th style="border:1px solid #94A3B8;padding:6px;">SL</th><th style="border:1px solid #94A3B8;padding:6px;">Student Name &amp; ID</th><th style="border:1px solid #94A3B8;padding:6px;">Class / Roll</th><th style="border:1px solid #94A3B8;padding:6px;">Guardian Phone</th><th style="border:1px solid #94A3B8;padding:6px;">Unpaid Bills</th><th style="border:1px solid #94A3B8;padding:6px;">Total Due</th></tr>
-            ${rows.map((r, i) => `<tr><td style="border:1px solid #94A3B8;padding:6px;">${i+1}</td><td style="border:1px solid #94A3B8;padding:6px;"><strong>${esc(r.student.name)}</strong> (${esc(r.student.student_uid)})</td><td style="border:1px solid #94A3B8;padding:6px;">${esc(r.student.class_name)} / ${esc(r.student.roll_no)}</td><td style="border:1px solid #94A3B8;padding:6px;">${esc(r.student.guardian_phone)}</td><td style="border:1px solid #94A3B8;padding:6px;">${r.count} (${esc(r.labels)})</td><td style="border:1px solid #94A3B8;padding:6px;text-align:right;color:#BE123C;"><strong>৳${r.totalDue.toLocaleString()}</strong></td></tr>`).join('')}
+            ${rows.map((r, i) => `<tr><td style="border:1px solid #94A3B8;padding:6px;">${i+1}</td><td style="border:1px solid #94A3B8;padding:6px;"><strong>${esc(r.student.name)}</strong> (${esc(r.student.student_uid)})</td><td style="border:1px solid #94A3B8;padding:6px;">${esc(r.student.class_name)} / ${esc(formatRoll(r.student.roll_no))}</td><td style="border:1px solid #94A3B8;padding:6px;">${esc(r.student.guardian_phone)}</td><td style="border:1px solid #94A3B8;padding:6px;">${r.count} (${esc(r.labels)})</td><td style="border:1px solid #94A3B8;padding:6px;text-align:right;color:#BE123C;"><strong>৳${r.totalDue.toLocaleString()}</strong></td></tr>`).join('')}
             <tr style="background:#F8FAFC;"><td colspan="5" style="border:1px solid #94A3B8;padding:8px;text-align:right;"><strong>Grand Total Due:</strong></td><td style="border:1px solid #94A3B8;padding:8px;text-align:right;color:#BE123C;"><strong>৳${grandTotal.toLocaleString()}</strong></td></tr>
           </table>
         </div>
@@ -5014,7 +5134,7 @@ $inst = $data['institute'];
             ${st.photo_data ? `<img src="${st.photo_data}" style="width:64px;height:74px;object-fit:cover;border-radius:8px;border:2px solid var(--teal);" />` : `<div style="width:64px;height:74px;background:#E2E8F0;border-radius:8px;display:grid;place-items:center;font-size:11px;">NO PHOTO</div>`}
             <div style="flex:1;">
               <strong style="font-size:1rem;color:var(--navy);">${esc(st.name)}</strong><br>
-              <small>${esc(st.class_name)} (${esc(st.section)}) • Roll: ${esc(st.roll_no)} • ID: ${esc(st.student_uid)}</small>
+              <small>${esc(st.class_name)} (${esc(st.section)}) • Roll: ${esc(formatRoll(st.roll_no))} • ID: ${esc(st.student_uid)}</small>
               ${already ? `<div style="color:var(--amber);font-weight:700;font-size:0.82rem;margin-top:4px;">Already marked PRESENT today (Duplicate blocked)</div>` : `
                 <div style="margin-top:8px;display:flex;gap:8px;">
                   <button class="btn btn-primary btn-sm" onclick="confirmAntiProxyAttendance(${st.id})">Confirm Face &amp; Mark Present</button>
@@ -5114,7 +5234,7 @@ $inst = $data['institute'];
             <div><strong>${state.lang==='bn'?'শিক্ষার্থীর নাম':'Student Name'}:</strong> ${esc(st.name)}</div>
             <div><strong>${state.lang==='bn'?'পিতার নাম':'Father Name'}:</strong> ${esc(st.father_name || '-')}</div>
             <div><strong>${state.lang==='bn'?'আইডি নম্বর':'Student ID'}:</strong> ${esc(st.student_uid)}</div>
-            <div><strong>${state.lang==='bn'?'শ্রেণি ও রোল':'Class & Roll'}:</strong> ${esc(st.class_name)} (Roll ${esc(st.roll_no)})</div>
+            <div><strong>${state.lang==='bn'?'শ্রেণি ও রোল':'Class & Roll'}:</strong> ${esc(st.class_name)} (Roll ${esc(formatRoll(st.roll_no))})</div>
             <div><strong>${state.lang==='bn'?'ভর্তির তারিখ':'Admission Date'}:</strong> ${esc(st.admission_date || '-')}</div>
             <div><strong>${state.lang==='bn'?'স্ট্যাটাস':'Status'}:</strong> <span class="badge badge-green" style="text-transform:uppercase;">${esc(st.status || 'active')}</span></div>
           </div>
@@ -5156,7 +5276,7 @@ $inst = $data['institute'];
           <div style="background:var(--bg);border-radius:10px;padding:12px;margin-bottom:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;font-size:0.88rem;">
             <div><strong>${state.lang==='bn'?'শিক্ষার্থী':'Student'}:</strong> ${esc(st.name)}</div>
             <div><strong>ID:</strong> ${esc(st.student_uid)}</div>
-            <div><strong>${state.lang==='bn'?'শ্রেণি':'Class'}:</strong> ${esc(st.class_name)} (Roll ${esc(st.roll_no)})</div>
+            <div><strong>${state.lang==='bn'?'শ্রেণি':'Class'}:</strong> ${esc(st.class_name)} (Roll ${esc(formatRoll(st.roll_no))})</div>
             <div><strong>${state.lang==='bn'?'ফলাফল':'Result'}:</strong> <span class="badge ${v.status==='PASSED'?'badge-green':'badge-rose'}">${esc(v.status)} • GPA ${esc(v.gpa)}</span></div>
           </div>
           <div class="portal-table-wrap">
@@ -5196,7 +5316,7 @@ $inst = $data['institute'];
             <div style="font-size:0.94rem;line-height:1.9;">
               <div><strong>Receipt No:</strong> ${esc(r.receipt_no)}</div>
               ${v.record_type === 'fee' ? `
-                <div><strong>Student:</strong> ${esc(r.student_name)} (${esc(r.class_name)}, Roll: ${esc(r.roll_no)})</div>
+                <div><strong>Student:</strong> ${esc(r.student_name)} (${esc(r.class_name)}, Roll: ${esc(formatRoll(r.roll_no))})</div>
                 <div><strong>Fee Type:</strong> ${esc(r.fee_type)} (${esc(r.month_label)})</div>
                 <div><strong>Paid Amount:</strong> <strong style="color:var(--teal);">৳${Number(r.paid_amount).toLocaleString()}</strong> | <strong>Due:</strong> ৳${Number(r.due_amount).toLocaleString()}</div>
                 <div><strong>Status:</strong> <span class="badge badge-green">${esc(r.status.toUpperCase())}</span> • <strong>Date:</strong> ${esc(r.paid_date)}</div>
@@ -5462,8 +5582,8 @@ $inst = $data['institute'];
       if (!st) return;
       const title = certType === 'tc' ? 'TRANSFER CERTIFICATE (TC)' : 'TESTIMONIAL & CHARACTER CERTIFICATE';
       const bodyTxt = certType === 'tc'
-        ? `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(st.roll_no)}</strong>, was a bonafide student of <strong>${esc(st.class_name)} (${esc(st.section)})</strong> at this institution. All institutional dues have been cleared up to ${todayISO()}. He/She leaves the institution with good moral character.`
-        : `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(st.roll_no)}</strong>, is/was a regular student of <strong>${esc(st.class_name)} (${esc(st.section)})</strong> at <strong>${esc(inst.name_en)}</strong>. To the best of my knowledge, he/she bears a good moral character and did not take part in any activity subversive of discipline.`;
+        ? `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(formatRoll(st.roll_no))}</strong>, was a bonafide student of <strong>${esc(st.class_name)} (${esc(st.section)})</strong> at this institution. All institutional dues have been cleared up to ${todayISO()}. He/She leaves the institution with good moral character.`
+        : `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(formatRoll(st.roll_no))}</strong>, is/was a regular student of <strong>${esc(st.class_name)} (${esc(st.section)})</strong> at <strong>${esc(inst.name_en)}</strong>. To the best of my knowledge, he/she bears a good moral character and did not take part in any activity subversive of discipline.`;
       printHtml(`
         <div class="print-block" style="max-width:185mm;margin:10mm auto;border:3px double #0A2647;padding:28px;border-radius:10px;line-height:1.8;">
           <div style="text-align:center;border-bottom:2px solid #0A2647;padding-bottom:12px;margin-bottom:22px;">
@@ -5527,7 +5647,7 @@ $inst = $data['institute'];
           </div>
           <table style="width:100%;border-collapse:collapse;font-size:11px;">
             <tr><th style="border:1px solid #94A3B8;padding:6px;">Merit</th><th style="border:1px solid #94A3B8;padding:6px;">Roll</th><th style="border:1px solid #94A3B8;padding:6px;">Student Name</th>${subjects.map(sb=>`<th style="border:1px solid #94A3B8;padding:6px;">${esc(sb)}</th>`).join('')}<th style="border:1px solid #94A3B8;padding:6px;">Total</th><th style="border:1px solid #94A3B8;padding:6px;">GPA</th><th style="border:1px solid #94A3B8;padding:6px;">Status</th></tr>
-            ${rows.map((r, idx) => `<tr><td style="border:1px solid #94A3B8;padding:6px;text-align:center;"><strong>${r.failed ? '-' : (idx + 1)}</strong></td><td style="border:1px solid #94A3B8;padding:6px;">${esc(r.st.roll_no)}</td><td style="border:1px solid #94A3B8;padding:6px;"><strong>${esc(r.st.name)}</strong></td>${subjects.map(sb => { const m = r.sm.find(x=>x.subject===sb); return `<td style="border:1px solid #94A3B8;padding:6px;text-align:center;">${m ? m.obtained_marks : '-'}</td>`; }).join('')}<td style="border:1px solid #94A3B8;padding:6px;text-align:center;"><strong>${r.total}</strong></td><td style="border:1px solid #94A3B8;padding:6px;text-align:center;"><strong>${r.gpa.toFixed(2)}</strong></td><td style="border:1px solid #94A3B8;padding:6px;text-align:center;">${r.failed ? 'FAIL' : 'PASS'}</td></tr>`).join('') || '<tr><td colspan="6">No marks recorded yet.</td></tr>'}
+            ${rows.map((r, idx) => `<tr><td style="border:1px solid #94A3B8;padding:6px;text-align:center;"><strong>${r.failed ? '-' : (idx + 1)}</strong></td><td style="border:1px solid #94A3B8;padding:6px;">${esc(formatRoll(r.st.roll_no))}</td><td style="border:1px solid #94A3B8;padding:6px;"><strong>${esc(r.st.name)}</strong></td>${subjects.map(sb => { const m = r.sm.find(x=>x.subject===sb); return `<td style="border:1px solid #94A3B8;padding:6px;text-align:center;">${m ? m.obtained_marks : '-'}</td>`; }).join('')}<td style="border:1px solid #94A3B8;padding:6px;text-align:center;"><strong>${r.total}</strong></td><td style="border:1px solid #94A3B8;padding:6px;text-align:center;"><strong>${r.gpa.toFixed(2)}</strong></td><td style="border:1px solid #94A3B8;padding:6px;text-align:center;">${r.failed ? 'FAIL' : 'PASS'}</td></tr>`).join('') || '<tr><td colspan="6">No marks recorded yet.</td></tr>'}
           </table>
         </div>
       `);
@@ -5618,6 +5738,8 @@ $inst = $data['institute'];
         <form onsubmit="saveHomework(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div class="form-grid">
             <div class="field"><label>${t('className')}</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+            <div class="field"><label>${state.lang==='bn'?'শিফট (Shift)':'Shift'}</label><select class="select" name="shift_name"><option value="Morning">Morning</option><option value="Day">Day</option><option value="Evening">Evening</option><option value="Residential">Residential</option></select></div>
+            <div class="field"><label>${state.lang==='bn'?'শাখা (Section)':'Section'}</label><input class="input" name="section" value="A" placeholder="A / B / All" /></div>
             <div class="field"><label>Subject *</label><input class="input" name="subject" required placeholder="Mathematics / Quran Majid" /></div>
             <div class="field"><label>Homework Title *</label><input class="input" name="title" required /></div>
             <div class="field"><label>Due Date</label><input class="input" type="date" name="due_date" value="${todayISO()}" /></div>
@@ -5645,7 +5767,7 @@ $inst = $data['institute'];
               <div style="border:2px dashed #0A2647;border-radius:10px;padding:12px;">
                 <div style="font-size:11px;color:#1B8A2F;font-weight:700;">SEAT #${idx + 1} • ${esc(inst.name_en)}</div>
                 <div style="font-size:15px;font-weight:800;margin:4px 0;">${esc(s.name)}</div>
-                <div style="font-size:12px;"><strong>ID:</strong> ${esc(s.student_uid)} | <strong>Class:</strong> ${esc(s.class_name)} | <strong>Roll:</strong> ${esc(s.roll_no)}</div>
+                <div style="font-size:12px;"><strong>ID:</strong> ${esc(s.student_uid)} | <strong>Class:</strong> ${esc(s.class_name)} | <strong>Roll:</strong> ${esc(formatRoll(s.roll_no))}</div>
               </div>
             `).join('') || '<p>No students found.</p>'}
           </div>
