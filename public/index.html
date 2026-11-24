@@ -847,6 +847,15 @@
     function t(key) { return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key; }
     function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
     function formatRoll(r) { const s = String(r ?? '').trim(); if (!s) return '01'; return /^\d+$/.test(s) ? s.padStart(2, '0') : s; }
+    function getNextRollForClass(cls) {
+      const list = (state.tenant?.students || []).filter(s => s.class_name === cls);
+      let maxR = 0;
+      for (const s of list) {
+        const n = parseInt(String(s.roll_no || '0').replace(/[^0-9]/g, ''), 10);
+        if (Number.isFinite(n) && n > maxR) maxR = n;
+      }
+      return formatRoll(maxR + 1);
+    }
     function formatBdWaPhone(raw) {
       let d = String(raw || '').replace(/[^0-9]/g, '');
       if (!d) return '';
@@ -3772,7 +3781,7 @@
             <div class="field"><label>${t('fatherName')}</label><input class="input" name="father_name" value="${esc(st?.father_name || '')}" /></div>
             <div class="field"><label>${t('guardianPhone')}</label><input class="input" name="guardian_phone" value="${esc(st?.guardian_phone || '')}" /></div>
             <div class="field"><label>${t('className')} *</label>
-              <select class="select" name="class_name">${classes.map(c => `<option value="${esc(c)}" ${st?.class_name === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+              <select class="select" name="class_name" onchange="${!st ? `const r=document.getElementById('studentRollInput');if(r)r.value=getNextRollForClass(this.value);` : ''}">${classes.map(c => `<option value="${esc(c)}" ${st?.class_name === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
             </div>
             <div class="field"><label>${t('section')}</label><input class="input" name="section" list="i360SectionPresets" value="${esc(st?.section || 'A')}" placeholder="A / B / Padma / Group A" /><datalist id="i360SectionPresets"><option value="A"><option value="B"><option value="C"><option value="D"><option value="Padma"><option value="Meghna"><option value="Jamuna"><option value="Group A"><option value="Group B"></datalist></div>
             <div class="field"><label>${state.lang==='bn'?'বিভাগ / গ্রুপ (Group)':'Group / Department'}</label>
@@ -3785,7 +3794,7 @@
                 ${['Morning','Day','Evening','Residential'].map(sh => `<option value="${sh}" ${(st?.shift_name || 'Morning') === sh ? 'selected' : ''}>${sh}</option>`).join('')}
               </select>
             </div>
-            <div class="field"><label>${t('rollNo')}</label><input class="input" name="roll_no" value="${esc(st ? formatRoll(st.roll_no) : '01')}" placeholder="01" /></div>
+            <div class="field"><label>${t('rollNo')}</label><input class="input" id="studentRollInput" name="roll_no" value="${esc(st ? formatRoll(st.roll_no) : getNextRollForClass(classes[0]))}" placeholder="01" /></div>
             <div class="field"><label>Blood Group</label><input class="input" name="blood_group" value="${esc(st?.blood_group || '')}" placeholder="B+" /></div>
             <div class="field"><label>${t('monthlyFee')}</label><input class="input" type="number" name="monthly_fee" value="${st?.monthly_fee ?? 1000}" /></div>
             <div class="field"><label>${t('boardingType')}</label>
