@@ -39,7 +39,9 @@ function securityHeaders(isPublicWidget = false) {
   const frameAncestors = isPublicWidget ? '*' : "'self'";
   const csp = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
+    "script-src 'self'",
+    "script-src-elem 'self'",
+    "script-src-attr 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob:",
@@ -310,6 +312,8 @@ async function ensureDbInitialized(db) {
     `ALTER TABLE students ADD COLUMN room_no TEXT DEFAULT ''`,
     `ALTER TABLE students ADD COLUMN study_group TEXT DEFAULT 'General'`,
     `ALTER TABLE students ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
+    `ALTER TABLE payroll ADD COLUMN method TEXT DEFAULT 'Cash'`,
+    `ALTER TABLE payroll ADD COLUMN note TEXT DEFAULT ''`,
     `ALTER TABLE routines ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
     `ALTER TABLE routines ADD COLUMN section TEXT DEFAULT 'A'`,
     `ALTER TABLE homework ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
@@ -1320,16 +1324,94 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/payments/history' && method === 'GET') {
-    const rows = user.role === 'superadmin'
-      ? (await db.prepare('SELECT p.*, i.name_en as institute_name, i.code as institute_code FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id ORDER BY p.id DESC LIMIT 300').all()).results
-      : (await db.prepare('SELECT * FROM payments WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(user.institute_id).all()).results;
+    const rawQ = String(url.searchParams.get('trx_id') || url.searchParams.get('q') || '').trim();
+    const fStatus = String(url.searchParams.get('status') || '').trim().toLowerCase();
+    const fCat = String(url.searchParams.get('category') || '').trim().toLowerCase();
+    const fInstId = Number(url.searchParams.get('institute_id') || 0) || 0;
+    const fStuId = Number(url.searchParams.get('student_id') || 0) || 0;
+    const likeQ = rawQ ? `%${rawQ.toLowerCase()}%` : '';
+    const numQ = /^\d+$/.test(rawQ) ? Number(rawQ) : 0;
+    let rows = [];
+    let legacyPayments = [];
+    let matchedFees = [];
+    if (user.role === 'superadmin') {
+      const conds = [];
+      const binds = [];
+      if (fInstId > 0) { conds.push('p.institute_id = ?'); binds.push(fInstId); }
+      if (fStuId > 0) { conds.push('p.student_id = ?'); binds.push(fStuId); }
+      if (fCat) { conds.push('lower(p.payment_category) = ?'); binds.push(fCat); }
+      if (fStatus) { conds.push('lower(p.status) = ?'); binds.push(fStatus); }
+      if (likeQ) {
+        if (numQ > 0) {
+          conds.push('(p.id = ? OR p.institute_id = ? OR p.student_id = ? OR lower(COALESCE(p.trx_id, "")) LIKE ? OR lower(COALESCE(p.payment_ref, "")) LIKE ? OR lower(COALESCE(p.sender_phone, "")) LIKE ? OR lower(COALESCE(i.name_en, "")) LIKE ? OR lower(COALESCE(i.code, "")) LIKE ? OR lower(COALESCE(s.name, "")) LIKE ?)');
+          binds.push(numQ, numQ, numQ, likeQ, likeQ, likeQ, likeQ, likeQ, likeQ);
+        } else {
+          conds.push('(lower(COALESCE(p.trx_id, "")) LIKE ? OR lower(COALESCE(p.payment_ref, "")) LIKE ? OR lower(COALESCE(p.sender_phone, "")) LIKE ? OR lower(COALESCE(i.name_en, "")) LIKE ? OR lower(COALESCE(i.code, "")) LIKE ? OR lower(COALESCE(s.name, "")) LIKE ?)');
+          binds.push(likeQ, likeQ, likeQ, likeQ, likeQ, likeQ);
+        }
+      }
+      const whereSql = conds.length ? ('WHERE ' + conds.join(' AND ')) : '';
+      const stmt = db.prepare(`SELECT p.*, i.name_en as institute_name, i.code as institute_code, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id LEFT JOIN students s ON p.student_id = s.id ${whereSql} ORDER BY p.id DESC LIMIT 300`);
+      rows = (binds.length ? await stmt.bind(...binds).all() : await stmt.all()).results;
+      if (likeQ || fInstId > 0) {
+        const lConds = [];
+        const lBinds = [];
+        if (fInstId > 0) { lConds.push('sp.institute_id = ?'); lBinds.push(fInstId); }
+        if (likeQ) {
+          if (numQ > 0) {
+            lConds.push('(sp.id = ? OR sp.institute_id = ? OR lower(COALESCE(sp.trx_id, "")) LIKE ? OR lower(COALESCE(sp.sender_phone, "")) LIKE ? OR lower(COALESCE(i.name_en, "")) LIKE ? OR lower(COALESCE(i.code, "")) LIKE ?)');
+            lBinds.push(numQ, numQ, likeQ, likeQ, likeQ, likeQ);
+          } else {
+            lConds.push('(lower(COALESCE(sp.trx_id, "")) LIKE ? OR lower(COALESCE(sp.sender_phone, "")) LIKE ? OR lower(COALESCE(i.name_en, "")) LIKE ? OR lower(COALESCE(i.code, "")) LIKE ?)');
+            lBinds.push(likeQ, likeQ, likeQ, likeQ);
+          }
+        }
+        const lWhere = lConds.length ? ('WHERE ' + lConds.join(' AND ')) : '';
+        const lStmt = db.prepare(`SELECT sp.*, i.name_en as institute_name, i.code as institute_code, pl.name_en as plan_name FROM subscription_payments sp LEFT JOIN institutes i ON sp.institute_id = i.id LEFT JOIN plans pl ON sp.plan_id = pl.id ${lWhere} ORDER BY sp.id DESC LIMIT 100`);
+        legacyPayments = (lBinds.length ? await lStmt.bind(...lBinds).all() : await lStmt.all()).results;
+      }
+      if (fStuId > 0) {
+        matchedFees = (await db.prepare(`SELECT f.*, i.name_en as institute_name, i.code as institute_code, s.name as student_name, s.class_name as student_class, s.roll_no as student_roll FROM fees f LEFT JOIN institutes i ON f.institute_id = i.id LEFT JOIN students s ON f.student_id = s.id WHERE f.student_id = ? ORDER BY f.id DESC LIMIT 100`).bind(fStuId).all()).results;
+      }
+    } else {
+      const conds = ['p.institute_id = ?'];
+      const binds = [user.institute_id];
+      if (fStuId > 0) { conds.push('p.student_id = ?'); binds.push(fStuId); }
+      if (fCat) { conds.push('lower(p.payment_category) = ?'); binds.push(fCat); }
+      if (fStatus) { conds.push('lower(p.status) = ?'); binds.push(fStatus); }
+      if (likeQ) {
+        if (numQ > 0) {
+          conds.push('(p.id = ? OR p.student_id = ? OR lower(COALESCE(p.trx_id, "")) LIKE ? OR lower(COALESCE(p.payment_ref, "")) LIKE ? OR lower(COALESCE(p.sender_phone, "")) LIKE ? OR lower(COALESCE(s.name, "")) LIKE ? OR lower(COALESCE(s.roll_no, "")) LIKE ?)');
+          binds.push(numQ, numQ, likeQ, likeQ, likeQ, likeQ, likeQ);
+        } else {
+          conds.push('(lower(COALESCE(p.trx_id, "")) LIKE ? OR lower(COALESCE(p.payment_ref, "")) LIKE ? OR lower(COALESCE(p.sender_phone, "")) LIKE ? OR lower(COALESCE(s.name, "")) LIKE ? OR lower(COALESCE(s.roll_no, "")) LIKE ?)');
+          binds.push(likeQ, likeQ, likeQ, likeQ, likeQ);
+        }
+      }
+      rows = (await db.prepare(`SELECT p.*, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN students s ON p.student_id = s.id WHERE ${conds.join(' AND ')} ORDER BY p.id DESC LIMIT 300`).bind(...binds).all()).results;
+      if (likeQ || fStuId > 0) {
+        const fConds = ['f.institute_id = ?'];
+        const fBinds = [user.institute_id];
+        if (fStuId > 0) { fConds.push('f.student_id = ?'); fBinds.push(fStuId); }
+        if (likeQ) {
+          if (numQ > 0) {
+            fConds.push('(f.id = ? OR f.student_id = ? OR lower(COALESCE(f.note, "")) LIKE ? OR lower(COALESCE(f.receipt_no, "")) LIKE ? OR lower(COALESCE(s.name, "")) LIKE ? OR lower(COALESCE(s.roll_no, "")) LIKE ?)');
+            fBinds.push(numQ, numQ, likeQ, likeQ, likeQ, likeQ);
+          } else {
+            fConds.push('(lower(COALESCE(f.note, "")) LIKE ? OR lower(COALESCE(f.receipt_no, "")) LIKE ? OR lower(COALESCE(s.name, "")) LIKE ? OR lower(COALESCE(s.roll_no, "")) LIKE ?)');
+            fBinds.push(likeQ, likeQ, likeQ, likeQ);
+          }
+        }
+        matchedFees = (await db.prepare(`SELECT f.*, s.name as student_name, s.class_name as student_class, s.roll_no as student_roll FROM fees f LEFT JOIN students s ON f.student_id = s.id WHERE ${fConds.join(' AND ')} ORDER BY f.id DESC LIMIT 100`).bind(...fBinds).all()).results;
+      }
+    }
     const paidRows = rows.filter(r => r.status === 'paid');
     const summary = {
       total_base: paidRows.reduce((a, r) => a + Number(r.base_amount || 0), 0),
       total_charge: paidRows.reduce((a, r) => a + Number(r.charge_amount || 0), 0),
       total_with_charge: paidRows.reduce((a, r) => a + Number(r.total_amount || 0), 0)
     };
-    return jsonRes({ payments: rows, summary });
+    return jsonRes({ payments: rows, legacyPayments, matchedFees, query: rawQ, institute_id: fInstId || null, student_id: fStuId || null, summary });
   }
 
   const singlePmtMatch = path.match(/^\/api\/payments\/(\d+)$/);
@@ -1402,7 +1484,7 @@ async function handleApi(request, env, url, path) {
       const leads = (await db.prepare('SELECT * FROM lead_inquiries ORDER BY id DESC LIMIT 200').all()).results;
       const auditLogs = (await db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 100').all()).results;
       const autoBackups = (await db.prepare('SELECT id, backup_date, summary_text, created_at FROM auto_backups ORDER BY id DESC LIMIT 14').all()).results;
-      const unifiedPayments = (await db.prepare('SELECT p.*, i.name_en as institute_name, i.code as institute_code FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id ORDER BY p.id DESC LIMIT 200').all()).results;
+      const unifiedPayments = (await db.prepare('SELECT p.*, i.name_en as institute_name, i.code as institute_code, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id LEFT JOIN students s ON p.student_id = s.id ORDER BY p.id DESC LIMIT 200').all()).results;
       return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups });
     }
 
@@ -1542,7 +1624,11 @@ async function handleApi(request, env, url, path) {
     const exams = (await db.prepare('SELECT * FROM exams WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
     const marks = (await db.prepare('SELECT * FROM marks WHERE institute_id = ? ORDER BY id DESC LIMIT 1000').bind(instId).all()).results;
     const hifz = (await db.prepare('SELECT * FROM hifz_progress WHERE institute_id = ? ORDER BY record_date DESC, id DESC LIMIT 300').bind(instId).all()).results;
-    const payroll = (await db.prepare('SELECT * FROM payroll WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(instId).all()).results;
+    let payroll = (await db.prepare('SELECT * FROM payroll WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(instId).all()).results;
+    if (user.role === 'teacher') {
+      const myT = teachers.find(t => (user.email && t.email && t.email.toLowerCase() === user.email.toLowerCase()) || (user.phone && t.phone && t.phone === user.phone) || (user.name && t.name && t.name.toLowerCase() === user.name.toLowerCase()));
+      payroll = myT ? payroll.filter(p => Number(p.teacher_id) === Number(myT.id)) : [];
+    }
     const expenses = (await db.prepare('SELECT * FROM expenses WHERE institute_id = ? ORDER BY expense_date DESC, id DESC LIMIT 300').bind(instId).all()).results;
     const notices = (await db.prepare('SELECT * FROM notices WHERE institute_id = ? ORDER BY is_pinned DESC, id DESC').bind(instId).all()).results;
     const routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? ORDER BY class_name, day_name, period_no').bind(instId).all()).results;
@@ -1557,7 +1643,7 @@ async function handleApi(request, env, url, path) {
       ? (await db.prepare('SELECT * FROM staff_leaves WHERE institute_id = ? ORDER BY id DESC LIMIT 100').bind(instId).all()).results
       : (await db.prepare('SELECT * FROM staff_leaves WHERE institute_id = ? AND user_id = ? ORDER BY id DESC LIMIT 30').bind(instId, user.id).all()).results;
     const payments = (await db.prepare('SELECT * FROM subscription_payments WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
-    const unifiedPayments = (await db.prepare('SELECT * FROM payments WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
+    const unifiedPayments = (await db.prepare('SELECT p.*, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN students s ON p.student_id = s.id WHERE p.institute_id = ? ORDER BY p.id DESC LIMIT 200').bind(instId).all()).results;
     return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments });
   }
 
@@ -1827,8 +1913,8 @@ async function handleApi(request, env, url, path) {
   if (path === '/api/tenant/payroll' && method === 'POST') {
     const b = await request.json();
     const basic = Number(b.basic_salary || 0), bonus = Number(b.bonus || 0), ded = Number(b.deduction || 0);
-    await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(instId, Number(b.teacher_id), b.month_label || 'November 2026', basic, bonus, ded, Math.max(0, basic + bonus - ded), b.status || 'paid', b.paid_date || todayISO()).run();
+    await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date, method, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(instId, Number(b.teacher_id), b.month_label || 'November 2026', basic, bonus, ded, Math.max(0, basic + bonus - ded), b.status || 'paid', b.paid_date || todayISO(), String(b.method || 'Cash').trim(), String(b.note || '').trim()).run();
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/payroll/') && method === 'DELETE') {
@@ -1935,14 +2021,176 @@ async function handleApi(request, env, url, path) {
     const b = await request.json();
     const rows = Array.isArray(b.rows) ? b.rows : [];
     let imported = 0;
+    let historyRecords = 0;
     for (const r of rows) {
       if (!r.name || !r.class_name) continue;
       const uid = r.student_uid || `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, monthly_fee, boarding_type, admission_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`)
-        .bind(instId, uid, String(r.name).trim(), String(r.father_name || ''), String(r.guardian_phone || ''), String(r.class_name).trim(), String(r.section || 'A'), padRoll(r.roll_no), Number(r.monthly_fee || 0), r.boarding_type === 'residential' ? 'residential' : 'day', todayISO()).run();
+      const ins = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, study_group, shift_name, roll_no, monthly_fee, boarding_type, admission_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`)
+        .bind(instId, uid, String(r.name).trim(), String(r.father_name || ''), String(r.guardian_phone || ''), String(r.class_name).trim(), String(r.section || 'A'), String(r.study_group || 'General').trim(), String(r.shift_name || 'Morning').trim(), padRoll(r.roll_no), Number(r.monthly_fee || 0), r.boarding_type === 'residential' ? 'residential' : 'day', todayISO()).run();
+      const newStuId = ins.meta?.last_row_id;
+      const prevDue = Math.max(0, Number(r.previous_due || 0));
+      const prevPaid = Math.max(0, Number(r.previous_paid || 0));
+      if (newStuId && (prevDue > 0 || prevPaid > 0)) {
+        const totAmt = prevDue + prevPaid;
+        const stLabel = prevDue > 0 ? (prevPaid > 0 ? 'partial' : 'due') : 'paid';
+        const rcpt = `MIG-${instId}-${newStuId}-${Math.floor(100 + Math.random() * 900)}`;
+        const hNote = String(r.history_note || 'Opening Balance / Previous History').trim();
+        await db.prepare(`INSERT INTO fees (institute_id, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, receipt_no, paid_date, status, note) VALUES (?, ?, 'Previous Balance', ?, ?, ?, ?, 'Migration', ?, ?, ?, ?)`)
+          .bind(instId, newStuId, hNote, totAmt, prevPaid, prevDue, rcpt, todayISO(), stLabel, `Migrated History: Paid ৳${prevPaid}, Due ৳${prevDue}`).run();
+        historyRecords++;
+      }
+      imported++;
+    }
+    return jsonRes({ ok: true, imported, history_records: historyRecords });
+  }
+  if (path === '/api/tenant/fees/bulk-import' && method === 'POST') {
+    const b = await request.json();
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    const stuList = (await db.prepare('SELECT id, student_uid, class_name, roll_no, name FROM students WHERE institute_id = ?').bind(instId).all()).results;
+    let imported = 0;
+    for (const r of rows) {
+      const ref = String(r.student_ref || r.student_id || '').trim();
+      const cls = String(r.class_name || '').trim().toLowerCase();
+      let st = null;
+      if (/^\d+$/.test(ref)) st = stuList.find(s => Number(s.id) === Number(ref));
+      if (!st && ref) st = stuList.find(s => String(s.student_uid || '').toLowerCase() === ref.toLowerCase());
+      if (!st && ref && cls) st = stuList.find(s => String(s.class_name || '').toLowerCase() === cls && (padRoll(s.roll_no) === padRoll(ref) || String(s.roll_no) === ref));
+      if (!st) continue;
+      const amt = Math.max(0, Number(r.amount || 0));
+      const paid = Math.max(0, Number(r.paid_amount || 0));
+      const due = Math.max(0, amt - paid);
+      if (amt <= 0 && paid <= 0) continue;
+      const stLabel = due > 0 ? (paid > 0 ? 'partial' : 'due') : 'paid';
+      const rcpt = String(r.receipt_no || `HIS-${instId}-${st.id}-${Math.floor(1000 + Math.random() * 9000)}`).trim();
+      await db.prepare(`INSERT INTO fees (institute_id, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, receipt_no, paid_date, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(instId, st.id, String(r.fee_type || 'Tuition Fee').trim(), String(r.month_label || 'Previous History').trim(), amt || paid, paid, due, String(r.method || 'Cash').trim(), rcpt, String(r.paid_date || todayISO()).trim(), stLabel, String(r.note || 'Imported Old History').trim()).run();
       imported++;
     }
     return jsonRes({ ok: true, imported });
+  }
+  if (path === '/api/tenant/marks/bulk-import' && method === 'POST') {
+    const b = await request.json();
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    const stuList = (await db.prepare('SELECT id, student_uid, class_name, roll_no FROM students WHERE institute_id = ?').bind(instId).all()).results;
+    const examList = (await db.prepare('SELECT id, title_en, class_name, term, academic_year FROM exams WHERE institute_id = ?').bind(instId).all()).results;
+    let imported = 0;
+    const calcGpa = (obt, full) => {
+      const pct = full > 0 ? (obt / full) * 100 : 0;
+      if (pct >= 80) return { grade: 'A+', gpa: 5.0 };
+      if (pct >= 70) return { grade: 'A', gpa: 4.0 };
+      if (pct >= 60) return { grade: 'A-', gpa: 3.5 };
+      if (pct >= 50) return { grade: 'B', gpa: 3.0 };
+      if (pct >= 40) return { grade: 'C', gpa: 2.0 };
+      if (pct >= 33) return { grade: 'D', gpa: 1.0 };
+      return { grade: 'F', gpa: 0.0 };
+    };
+    for (const r of rows) {
+      const ref = String(r.student_ref || '').trim();
+      const cls = String(r.class_name || '').trim();
+      const subj = String(r.subject || '').trim();
+      if (!ref || !subj) continue;
+      let st = null;
+      if (/^\d+$/.test(ref)) st = stuList.find(s => Number(s.id) === Number(ref));
+      if (!st) st = stuList.find(s => String(s.student_uid || '').toLowerCase() === ref.toLowerCase());
+      if (!st && cls) st = stuList.find(s => String(s.class_name || '').toLowerCase() === cls.toLowerCase() && (padRoll(s.roll_no) === padRoll(ref) || String(s.roll_no) === ref));
+      if (!st) continue;
+      const exTitle = String(r.exam_title || 'Annual Exam').trim();
+      const exTerm = String(r.term || 'Final').trim();
+      const exYear = String(r.academic_year || new Date().getFullYear()).trim();
+      const exCls = cls || st.class_name;
+      let ex = examList.find(e => String(e.title_en || '').toLowerCase() === exTitle.toLowerCase() && String(e.class_name || '').toLowerCase() === exCls.toLowerCase());
+      if (!ex) {
+        const insEx = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, class_name, term, academic_year) VALUES (?, ?, ?, ?, ?, ?)`).bind(instId, exTitle, exTitle, exCls, exTerm, exYear).run();
+        ex = { id: insEx.meta?.last_row_id, title_en: exTitle, class_name: exCls, term: exTerm, academic_year: exYear };
+        examList.push(ex);
+      }
+      const fullM = Math.max(1, Number(r.full_marks || 100));
+      const obtM = Math.max(0, Number(r.obtained_marks || 0));
+      const { grade, gpa } = calcGpa(obtM, fullM);
+      await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(instId, ex.id, st.id, subj, fullM, obtM, grade, gpa).run();
+      imported++;
+    }
+    return jsonRes({ ok: true, imported });
+  }
+  if (path === '/api/tenant/payroll/bulk-import' && method === 'POST') {
+    const b = await request.json();
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    const tcList = (await db.prepare('SELECT id, emp_code, name, basic_salary FROM teachers WHERE institute_id = ?').bind(instId).all()).results;
+    let imported = 0;
+    for (const r of rows) {
+      const ref = String(r.teacher_ref || '').trim();
+      if (!ref) continue;
+      let tc = null;
+      if (/^\d+$/.test(ref)) tc = tcList.find(t => Number(t.id) === Number(ref));
+      if (!tc) tc = tcList.find(t => String(t.emp_code || '').toLowerCase() === ref.toLowerCase());
+      if (!tc) tc = tcList.find(t => String(t.name || '').toLowerCase() === ref.toLowerCase());
+      if (!tc) continue;
+      const basic = Math.max(0, Number(r.basic_salary ?? tc.basic_salary ?? 0));
+      const bonus = Math.max(0, Number(r.bonus || 0));
+      const ded = Math.max(0, Number(r.deduction || 0));
+      const net = Math.max(0, basic + bonus - ded);
+      const month = String(r.month_label || 'Previous Salary').trim();
+      const paidDate = String(r.paid_date || todayISO()).trim();
+      await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date, method, note) VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?)`)
+        .bind(instId, tc.id, month, basic, bonus, ded, net, paidDate, String(r.method || 'Cash').trim(), String(r.note || '').trim()).run();
+      imported++;
+    }
+    return jsonRes({ ok: true, imported });
+  }
+  if (path === '/api/tenant/teachers/bulk-import' && method === 'POST') {
+    const b = await request.json();
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    let imported = 0;
+    for (const r of rows) {
+      if (!r.name) continue;
+      const empCode = String(r.emp_code || `EMP-${Math.floor(1000 + Math.random() * 9000)}`).trim();
+      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, email, basic_salary, joining_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`)
+        .bind(instId, empCode, String(r.name).trim(), String(r.designation || 'Assistant Teacher').trim(), String(r.subject || 'General').trim(), String(r.phone || '').trim(), String(r.email || '').trim(), Math.max(0, Number(r.basic_salary || 0)), String(r.joining_date || todayISO()).trim()).run();
+      imported++;
+    }
+    return jsonRes({ ok: true, imported });
+  }
+  if (path === '/api/tenant/export-backup' && method === 'GET') {
+    if (user.role !== 'admin' && user.role !== 'superadmin') return jsonRes({ error: 'Admin access required.' }, 403);
+    const inst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
+    const tbls = ['students','teachers','attendance','fees','payments','donations','exams','marks','hifz_progress','payroll','expenses','notices','routines','homework','online_admissions','boarding_rooms','library_books','transport_routes','staff_leaves'];
+    const dump = { exported_at: new Date().toISOString(), institute: inst, tables: {} };
+    for (const tb of tbls) {
+      try {
+        dump.tables[tb] = (await db.prepare(`SELECT * FROM ${tb} WHERE institute_id = ? ORDER BY id DESC`).bind(instId).all()).results;
+      } catch {
+        dump.tables[tb] = [];
+      }
+    }
+    await logAudit(db, user.email, user.role, 'TENANT_BACKUP_EXPORT', `Inst #${instId} (${inst?.code || ''})`, request);
+    return jsonRes(dump);
+  }
+  if (path === '/api/tenant/payroll/bulk-generate' && method === 'POST') {
+    if (user.role !== 'admin' && user.role !== 'accountant' && user.role !== 'superadmin') return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
+    const b = await request.json();
+    const monthLabel = String(b.month_label || '').trim();
+    if (!monthLabel) return jsonRes({ error: 'Month / Bonus label is required.' }, 400);
+    const bonusPct = Math.max(0, Number(b.bonus_percent || 0));
+    const flatBonus = Math.max(0, Number(b.flat_bonus || 0));
+    const method = String(b.method || 'Cash').trim();
+    const note = String(b.note || '').trim();
+    const paidDate = String(b.paid_date || todayISO()).trim();
+    const activeTeachers = (await db.prepare('SELECT * FROM teachers WHERE institute_id = ? AND COALESCE(status, "active") = "active"').bind(instId).all()).results;
+    const existing = (await db.prepare('SELECT teacher_id FROM payroll WHERE institute_id = ? AND lower(month_label) = lower(?)').bind(instId, monthLabel).all()).results;
+    const doneSet = new Set(existing.map(x => Number(x.teacher_id)));
+    let created = 0, skipped = 0;
+    for (const tc of activeTeachers) {
+      if (doneSet.has(Number(tc.id))) { skipped++; continue; }
+      const basic = Math.max(0, Number(tc.basic_salary || 0));
+      const bonus = Math.round(basic * (bonusPct / 100)) + flatBonus;
+      const net = basic + bonus;
+      await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date, method, note) VALUES (?, ?, ?, ?, ?, 0, ?, 'paid', ?, ?, ?)`)
+        .bind(instId, tc.id, monthLabel, basic, bonus, net, paidDate, method, note).run();
+      created++;
+    }
+    await logAudit(db, user.email, user.role, 'BULK_PAYROLL_GENERATED', `${monthLabel} | Created: ${created}, Skipped: ${skipped}`, request);
+    return jsonRes({ ok: true, created, skipped });
   }
   if (path === '/api/tenant/students/promote' && method === 'POST') {
     const b = await request.json();
