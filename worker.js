@@ -351,7 +351,7 @@ function isDomainAllowed(allowedDomainsStr, originOrReferer) {
   }
 }
 
-function checkLicenseActive(inst) {
+async function checkLicenseActive(db, inst) {
   if (!inst) return { ok: false, reason: 'Institute not found' };
   if (inst.status === 'suspended' || inst.status === 'expired') {
     return { ok: false, reason: 'Subscription inactive or suspended by Institute360.' };
@@ -1077,7 +1077,7 @@ async function handleApi(request, env, url, path) {
     const keyParam = url.searchParams.get('key') || request.headers.get('X-Institute-Key') || '';
 
     const inst = await db.prepare('SELECT * FROM institutes WHERE upper(code) = ?').bind(code).first();
-    const lic = checkLicenseActive(inst);
+    const lic = await checkLicenseActive(db, inst);
     if (!lic.ok) return jsonRes({ error: lic.reason, license_valid: false }, 403);
 
     // Require valid API key for external API/server bridge calls (micro-site public view can pass key or same-origin)
