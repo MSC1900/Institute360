@@ -472,7 +472,11 @@ body[data-role="teacher"] button[onclick*="deleteStaffUser"],
 body[data-role="accountant"] button[onclick*="deleteTenantItem"],
 body[data-role="accountant"] button[onclick*="deleteStaffUser"],
 body[data-role="manager"] button[onclick*="deleteTenantItem"],
-body[data-role="manager"] button[onclick*="deleteStaffUser"] {
+body[data-role="manager"] button[onclick*="deleteStaffUser"],
+body[data-role="teacher"] button[onclick*="leaveAction"][onclick*="delete"],
+body[data-role="accountant"] button[onclick*="leaveAction"][onclick*="delete"],
+body[data-role="manager"] button[onclick*="leaveAction"][onclick*="delete"],
+body[data-role="manager"] button[onclick*="admissionAction"][onclick*="delete"] {
   display: none !important;
 }
 </style>
@@ -570,6 +574,6 @@ body[data-role="manager"] button[onclick*="deleteStaffUser"] {
   <!-- TOAST -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=125" defer></script>
+  <script src="/app.js?v=129" defer></script>
 </body>
 </html>

@@ -2297,6 +2297,7 @@
               <div class="field"><label>Promo Code *</label><input class="input" name="code" required placeholder="e.g. PARTNER15" style="text-transform:uppercase;" /></div>
               <div class="field"><label>Discount Type</label><select class="select" name="discount_type"><option value="percent">Percent (%)</option><option value="fixed">Fixed (৳ BDT)</option></select></div>
               <div class="field"><label>Discount Value *</label><input class="input" type="number" name="discount_value" required min="1" value="15" /></div>
+              <div class="field"><label>Package Scope</label><select class="select" name="applicable_plan"><option value="ALL">All Packages</option><option value="starter">Starter Only</option><option value="standard">Standard Only</option><option value="enterprise">Unlimited Pro Only</option></select></div>
               <div class="field"><label>Partner / Reseller</label><input class="input" name="partner_name" placeholder="e.g. Rahim IT" /></div>
               <div class="field"><label>Commission (%)</label><input class="input" type="number" step="0.5" min="0" max="50" name="commission_percent" value="10" /></div>
               <div class="field"><label>Max Uses (0=∞)</label><input class="input" type="number" name="max_uses" min="0" value="0" /></div>
@@ -2312,6 +2313,7 @@
                     <tr>
                       <td>
                         <strong><code>${esc(pc.code)}</code></strong>
+                        <span class="badge" style="background:#EFF6FF;color:#1D4ED8;margin-left:4px;font-size:0.7rem;">${esc((pc.applicable_plan || 'ALL').toUpperCase())}</span>
                         ${pc.partner_name ? `<br><small style="color:#0F766E;font-weight:600;">Partner: ${esc(pc.partner_name)}</small>` : ''}
                         ${pc.note ? `<br><small style="color:var(--muted);">${esc(pc.note)}</small>` : ''}
                       </td>
@@ -2327,7 +2329,7 @@
                       </td>
                       <td><span class="badge ${Number(pc.is_active) === 1 ? 'badge-green' : 'badge-amber'}">${Number(pc.is_active) === 1 ? 'Active' : 'Paused'}</span></td>
                       <td style="white-space:nowrap;">
-                        <button type="button" class="btn btn-navy btn-sm" onclick="copyPromoLink('${esc(pc.code)}')">Copy Link</button>
+                        <button type="button" class="btn btn-navy btn-sm" onclick="copyPromoLink('${esc(pc.code)}','${esc(pc.applicable_plan || 'ALL')}')">Copy Link</button>
                         <button type="button" class="btn btn-success btn-sm" onclick="openPartnerPayoutModal(${pc.id})">Mark Paid</button>
                         <button type="button" class="btn btn-outline btn-sm" onclick="printPartnerCommissionPdf(${pc.id})" title="Partner Statement PDF">${ico('printer')} PDF</button>
                         <button type="button" class="btn btn-outline btn-sm" onclick="saPromoAction(${pc.id},'toggle')">${Number(pc.is_active) === 1 ? 'Pause' : 'Activate'}</button>
@@ -3995,7 +3997,7 @@
             <div class="field"><label>${t('phone')}</label><input class="input" name="phone" required placeholder="017XXXXXXXX" /></div>
             <div class="field"><label>${t('division')}</label><select class="select" name="division">${DIVISIONS.map(d => `<option>${d}</option>`).join('')}</select></div>
             <div class="field"><label>Subscription Plan</label>
-              <select class="select" id="signupPlanSel" name="plan_id" onchange="updateSignupCalc()">
+              <select class="select" id="signupPlanSel" name="plan_id" onchange="if(document.getElementById('signupPromoInp')?.value.trim()) applyPromoFor('signup'); else updateSignupCalc();">
                 ${plans.map(p => `<option value="${p.id}" ${p.id === defaultPlanId ? 'selected' : ''}>${esc(state.lang === 'bn' ? p.name_bn : p.name_en)} (৳${p.price_monthly}/mo)</option>`).join('')}
               </select>
             </div>
@@ -4036,18 +4038,27 @@
       const p = plans.find(x => Number(x.id) === pid) || plans[0] || { price_monthly: 1500, price_yearly: 15000 };
       const origBase = cyc === 'yearly' ? Number(p.price_yearly) : Number(p.price_monthly);
       let base = origBase;
+      let disc = 0;
       let promoHtml = '';
       if (window._signupPromo && window._signupPromo.code) {
         const pr = window._signupPromo;
-        const disc = pr.discount_type === 'fixed' ? Math.min(origBase, Math.round(pr.discount_value)) : Math.round((origBase * Math.min(90, pr.discount_value)) / 100);
+        disc = pr.discount_type === 'fixed' ? Math.min(origBase, Math.round(pr.discount_value)) : Math.round((origBase * Math.min(90, pr.discount_value)) / 100);
         base = Math.max(100, origBase - disc);
-        promoHtml = `<div style="font-size:0.78rem;color:#15803D;font-weight:700;margin-bottom:3px;">Promo ${esc(pr.code)} Applied: -৳${disc.toLocaleString()} (${pr.discount_type === 'fixed' ? '৳' + pr.discount_value : pr.discount_value + '%'} OFF)</div>`;
+        const offLbl = pr.discount_type === 'fixed' ? '৳' + pr.discount_value : pr.discount_value + '%';
+        promoHtml = state.lang === 'bn'
+          ? `<div style="font-size:0.8rem;color:#15803D;font-weight:700;margin-bottom:4px;">প্রোমো <code>${esc(pr.code)}</code> প্রয়োগ হয়েছে (${offLbl} ছাড় — সাশ্রয় ৳${disc.toLocaleString()}!)</div>`
+          : `<div style="font-size:0.8rem;color:#15803D;font-weight:700;margin-bottom:4px;">Promo <code>${esc(pr.code)}</code> Applied (${offLbl} OFF — You Save ৳${disc.toLocaleString()}!)</div>`;
       }
       const c = calcOnlinePay(base);
+      const priceLine = disc > 0
+        ? (state.lang === 'bn'
+          ? `মূল ফি: <s style="color:#64748B;">৳${origBase.toLocaleString()}</s> → <strong>ডিসকাউন্ট ফি: ৳${c.base.toLocaleString()}</strong>`
+          : `Regular Price: <s style="color:#64748B;">৳${origBase.toLocaleString()}</s> → <strong>Discounted Price: ৳${c.base.toLocaleString()}</strong>`)
+        : (state.lang === 'bn' ? `প্ল্যান ফি: ৳${c.base.toLocaleString()}` : `Plan Fee: ৳${c.base.toLocaleString()}`);
       const box = document.getElementById('signupOnlineCalcBox');
       if (box) box.innerHTML = state.lang === 'bn'
-        ? `${promoHtml}প্ল্যান ফি: ৳${c.base.toLocaleString()} + অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`
-        : `${promoHtml}Plan Fee: ৳${c.base.toLocaleString()} + Online Charge (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">Total Payable: ৳${c.total.toLocaleString()}</strong>`;
+        ? `${promoHtml}${priceLine}<br>+ অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.05rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`
+        : `${promoHtml}${priceLine}<br>+ Online Charge (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.05rem;">Total Payable: ৳${c.total.toLocaleString()}</strong>`;
     }
 
     async function submitSignup(e) {
@@ -4513,17 +4524,27 @@
           extraTag = `<div style="font-size:0.78rem;color:#0F766E;font-weight:700;margin-bottom:3px;">${state.lang === 'bn' ? `প্রোরেটেড আপগ্রেড (বর্তমান প্ল্যানের ${remDays} দিন বাকি — শুধু পার্থক্য পরিশোধ করবেন)` : `Prorated Upgrade (${remDays} days remaining on current plan — pay only the difference)`}</div>`;
         }
       }
+      const beforeDisc = base;
+      let disc = 0;
       if (window._renewPromo && window._renewPromo.code) {
         const pr = window._renewPromo;
-        const disc = pr.discount_type === 'fixed' ? Math.min(base, Math.round(pr.discount_value)) : Math.round((base * Math.min(90, pr.discount_value)) / 100);
+        disc = pr.discount_type === 'fixed' ? Math.min(base, Math.round(pr.discount_value)) : Math.round((base * Math.min(90, pr.discount_value)) / 100);
         base = Math.max(100, base - disc);
-        extraTag += `<div style="font-size:0.78rem;color:#15803D;font-weight:700;margin-bottom:3px;">Promo ${esc(pr.code)} Applied: -৳${disc.toLocaleString()} (${pr.discount_type === 'fixed' ? '৳' + pr.discount_value : pr.discount_value + '%'} OFF)</div>`;
+        const offLbl = pr.discount_type === 'fixed' ? '৳' + pr.discount_value : pr.discount_value + '%';
+        extraTag += state.lang === 'bn'
+          ? `<div style="font-size:0.8rem;color:#15803D;font-weight:700;margin-bottom:4px;">প্রোমো <code>${esc(pr.code)}</code> প্রয়োগ হয়েছে (${offLbl} ছাড় — সাশ্রয় ৳${disc.toLocaleString()}!)</div>`
+          : `<div style="font-size:0.8rem;color:#15803D;font-weight:700;margin-bottom:4px;">Promo <code>${esc(pr.code)}</code> Applied (${offLbl} OFF — You Save ৳${disc.toLocaleString()}!)</div>`;
       }
       const c = calcOnlinePay(base);
+      const priceLine = disc > 0
+        ? (state.lang === 'bn'
+          ? `মূল ফি: <s style="color:#64748B;">৳${beforeDisc.toLocaleString()}</s> → <strong>ডিসকাউন্ট ফি: ৳${c.base.toLocaleString()}</strong>`
+          : `Regular Price: <s style="color:#64748B;">৳${beforeDisc.toLocaleString()}</s> → <strong>Discounted Price: ৳${c.base.toLocaleString()}</strong>`)
+        : (state.lang === 'bn' ? `প্ল্যান ফি: ৳${c.base.toLocaleString()}` : `Plan Fee: ৳${c.base.toLocaleString()}`);
       const box = document.getElementById('renewOnlineCalcBox');
       if (box) box.innerHTML = state.lang === 'bn'
-        ? `${extraTag}প্ল্যান ফি: ৳${c.base.toLocaleString()} + অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`
-        : `${extraTag}Plan Fee: ৳${c.base.toLocaleString()} + Online Charge (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">Total Payable: ৳${c.total.toLocaleString()}</strong>`;
+        ? `${extraTag}${priceLine}<br>+ অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.05rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`
+        : `${extraTag}${priceLine}<br>+ Online Charge (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.05rem;">Total Payable: ৳${c.total.toLocaleString()}</strong>`;
     }
 
     function openRenewModal() {
@@ -4540,7 +4561,7 @@
             Bank: ${esc(set.bank_info || '')}
           </div>
           <div class="form-grid">
-            <div class="field"><label>Select Plan</label><select class="select" id="renewPlanSel" name="plan_id" onchange="updateRenewCalc()">${plans.map(p => `<option value="${p.id}" ${Number(p.id)===defPlanId?'selected':''}>${esc(p.name_en)} (৳${p.price_monthly}/mo)</option>`).join('')}</select></div>
+            <div class="field"><label>Select Plan</label><select class="select" id="renewPlanSel" name="plan_id" onchange="if(document.getElementById('renewPromoInp')?.value.trim()) applyPromoFor('renew'); else updateRenewCalc();">${plans.map(p => `<option value="${p.id}" ${Number(p.id)===defPlanId?'selected':''}>${esc(p.name_en)} (৳${p.price_monthly}/mo)</option>`).join('')}</select></div>
             <div class="field"><label>Cycle</label><select class="select" id="renewCycleSel" name="billing_cycle" onchange="updateRenewCalc()"><option value="monthly">${t('monthly')}</option><option value="yearly">${t('yearly')}</option></select></div>
             <div class="field"><label>Upgrade Mode</label><select class="select" id="renewModeSel" name="upgrade_mode" onchange="updateRenewCalc()">${canProrate ? `<option value="prorated">Prorated Upgrade (বাকি দিনের পার্থক্য টাকা)</option>` : ''}<option value="renew">Full Cycle Renewal (নতুন মেয়াদ যোগ হবে)</option></select></div>
           </div>
@@ -4744,8 +4765,11 @@
         else { window._signupPromo = null; updateSignupCalc(); }
         return;
       }
+      const plans = (ctx === 'renew' ? state.tenant?.plans : state.pub?.plans) || [];
+      const pid = Number(document.getElementById(ctx === 'renew' ? 'renewPlanSel' : 'signupPlanSel')?.value || 1);
+      const selPlan = plans.find(x => Number(x.id) === pid) || plans[0] || { code: 'starter', price_monthly: 1500 };
       try {
-        const res = await api('/api/public/promo-check?code=' + encodeURIComponent(code) + '&amount=1500');
+        const res = await api('/api/public/promo-check?code=' + encodeURIComponent(code) + '&amount=' + Number(selPlan.price_monthly || 1500) + '&plan_code=' + encodeURIComponent(selPlan.code || 'starter'));
         if (ctx === 'renew') { window._renewPromo = res; updateRenewCalc(); }
         else { window._signupPromo = res; updateSignupCalc(); }
         localStorage.setItem('i360_promo_code', res.code);
@@ -4774,8 +4798,10 @@
       toast('Promo code updated!');
     }
 
-    function copyPromoLink(code) {
-      const url = `${location.origin}/?promo=${encodeURIComponent(code)}&signup=1`;
+    function copyPromoLink(code, applicablePlan = 'ALL') {
+      const planMap = { starter: 1, standard: 2, enterprise: 3 };
+      const planQ = planMap[String(applicablePlan || '').toLowerCase()] ? `&plan=${planMap[String(applicablePlan).toLowerCase()]}` : '';
+      const url = `${location.origin}/?promo=${encodeURIComponent(code)}&signup=1${planQ}`;
       copyText(url);
     }
 
@@ -6953,6 +6979,13 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       closeModal(); await loadTenant(); toast('Leave request submitted!');
     }
     async function leaveAction(id, action) {
+      if (action === 'delete') {
+        return openDeleteReasonModal(state.lang === 'bn' ? 'ছুটির আবেদন ডিলিট' : 'Delete Leave Request', async (reason) => {
+          await api('/api/tenant/leaves/action', { method: 'POST', body: JSON.stringify({ id, action: 'delete', reason }) });
+          await loadTenant();
+          toast(state.lang === 'bn' ? 'নোটসহ ডিলিট সম্পন্ন হয়েছে!' : 'Deleted with audit note!');
+        });
+      }
       await api('/api/tenant/leaves/action', { method: 'POST', body: JSON.stringify({ id, action }) });
       await loadTenant(); toast('Leave request updated!');
     }
