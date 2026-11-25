@@ -400,6 +400,44 @@ async function checkPlanFeature(db, inst, featureKey, userRole = '') {
   return { ok: true, plan };
 }
 
+async function sendOwnerAlert(db, title, details) {
+  try {
+    const rows = (await db.prepare("SELECT key, value FROM settings WHERE key IN ('telegram_bot_token','telegram_chat_id','whatsapp_webhook_url')").all()).results || [];
+    const cfg = Object.fromEntries(rows.map(r => [r.key, String(r.value || '').trim()]));
+    const msg = `Institute360 Alert: ${title}\n${details}\nTime: ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    const sent = [];
+    if (cfg.telegram_bot_token && cfg.telegram_chat_id) {
+      try {
+        const tgRes = await fetch(`https://api.telegram.org/bot${cfg.telegram_bot_token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: cfg.telegram_chat_id, text: msg })
+        });
+        sent.push(tgRes.ok ? 'telegram:ok' : `telegram:http_${tgRes.status}`);
+      } catch (e) { sent.push('telegram:err'); }
+    }
+    if (cfg.whatsapp_webhook_url && /^https?:\/\//i.test(cfg.whatsapp_webhook_url)) {
+      try {
+        if (cfg.whatsapp_webhook_url.includes('{text}')) {
+          const url = cfg.whatsapp_webhook_url.replaceAll('{text}', encodeURIComponent(msg));
+          const waRes = await fetch(url, { method: 'GET' });
+          sent.push(waRes.ok ? 'whatsapp:ok' : `whatsapp:http_${waRes.status}`);
+        } else {
+          const waRes = await fetch(cfg.whatsapp_webhook_url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ event: title, text: msg, message: msg })
+          });
+          sent.push(waRes.ok ? 'whatsapp:ok' : `whatsapp:http_${waRes.status}`);
+        }
+      } catch (e) { sent.push('whatsapp:err'); }
+    }
+    return sent;
+  } catch {
+    return [];
+  }
+}
+
 async function logStaffActivity(db, instituteId, userObj, action, details, request) {
   if (!instituteId) return;
   const ip = request?.headers?.get('CF-Connecting-IP') || request?.headers?.get('X-Forwarded-For') || 'unknown';
@@ -1408,6 +1446,7 @@ async function handleApi(request, env, url, path) {
 
     const institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
     await logAudit(db, email, 'admin', 'SIGNUP_PENDING_FIRST_LOGIN', `Institute ${code}`, request);
+    await sendOwnerAlert(db, 'New Institute Registration', `Institute: ${b.name_en} (${code})\nType: ${b.type || 'school'}\nPhone: ${b.phone || '-'} | Email: ${email}\nTrxID: ${b.trx_id || '14-Day Free Trial'}`);
     return jsonRes({ ok: true, pending_approval: true, institute_code: code, message: 'Registration submitted! Your first login is pending Super Admin approval.', institute }, 201);
   }
 
@@ -1416,6 +1455,7 @@ async function handleApi(request, env, url, path) {
     if (!b.name || !b.phone) return jsonRes({ error: 'Name and phone are required.' }, 400);
     await db.prepare(`INSERT INTO lead_inquiries (inquiry_type, name, institute_name, phone, division, message, status) VALUES (?, ?, ?, ?, ?, ?, 'new')`)
       .bind(b.inquiry_type || 'demo', String(b.name).trim(), String(b.institute_name || '').trim(), String(b.phone).trim(), String(b.division || 'Chattogram'), String(b.message || '').trim()).run();
+    await sendOwnerAlert(db, `New Lead (${String(b.inquiry_type || 'demo').toUpperCase()})`, `Name: ${String(b.name).trim()}\nInstitute: ${String(b.institute_name || '-').trim()}\nPhone: ${String(b.phone).trim()} (${String(b.division || 'Chattogram')})\nNote: ${String(b.message || '-').trim().slice(0, 180)}`);
     return jsonRes({ ok: true }, 201);
   }
 
@@ -2092,6 +2132,12 @@ async function handleApi(request, env, url, path) {
       }
       return jsonRes({ ok: true });
     }
+
+    if (path === '/api/superadmin/test-alert' && method === 'POST') {
+      const channels = await sendOwnerAlert(db, 'Test Notification', 'Your Institute360 Telegram / WhatsApp auto-alert integration is active!');
+      if (!channels.length) return jsonRes({ error: 'Configure Telegram Bot Token + Chat ID or WhatsApp Webhook URL first, then Save.' }, 400);
+      return jsonRes({ ok: true, channels });
+    }
   }
 
   // --- TENANT ROUTES ---
@@ -2441,6 +2487,7 @@ async function handleApi(request, env, url, path) {
     await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'under_review')`)
       .bind(instId, plan.id, cycle, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), `Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount} | ${String(b.note || '')}`).run();
     await logAudit(db, user.email, user.role, 'SUBSCRIPTION_PAYMENT_SUBMITTED', `${pRef} | TrxID: ${trx} | ৳${calc.total_amount}`, request);
+    await sendOwnerAlert(db, 'New Subscription Payment', `Ref: ${pRef}\nAmount: ৳${calc.total_amount} (${String(b.method || 'bKash')})\nTrxID: ${trx}\nBy: ${user.email}`);
     return jsonRes({ ok: true, payment_ref: pRef, ...calc });
   }
 
