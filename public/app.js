@@ -3,8 +3,8 @@
     // =========================================================================
     const I18N = {
       en: {
-        tagline: 'All-in-One Cloud SaaS for Schools, Alia & Qawmi/Hifz Madrashas',
-        heroTitle: 'Run Your School or Madrasha Effortlessly on One Platform',
+        tagline: 'All-in-One Cloud Software for Schools, Colleges, Alia & Qawmi/Hifz Madrashas',
+        heroTitle: 'Run Your School, College or Madrasha Effortlessly on One Platform',
         heroDesc: 'Multi-tenant cloud software built for Bangladesh. Manage Admissions, ID Cards, Attendance, Fee Receipts, Lillah/Zakat Funds, NCTB GPA Marksheets, Hifz Progress, Payroll & Parent Portal in Bangla and English.',
         getStarted: 'Start Free Trial / Purchase',
         login: 'Login',
@@ -16,9 +16,9 @@
         demoAlia: 'Alia Madrasha Demo',
         demoQawmi: 'Qawmi / Hifz Demo',
         demoParent: 'Parent Portal Demo',
-        instTypesTitle: 'Built for All Three Education Systems',
+        instTypesTitle: 'Built for Schools, Colleges & All Madrasha Systems',
         instTypesSub: 'Institutions select their exact curriculum type during signup — classes, grading, and modules adapt automatically.',
-        schoolTitle: 'General Schools',
+        schoolTitle: 'Schools & Colleges',
         schoolDesc: 'Play to Class 12, Science/Arts/Commerce sections, NCTB 5.00 GPA marksheets, admit cards, and tuition fee tracking.',
         aliaTitle: 'Alia Madrashas',
         aliaDesc: 'Ebtedayee, Dakhil, Alim & Fazil classes, Arabic & general subjects, GPA grading, plus Lillah/Boarding management.',
@@ -115,8 +115,8 @@
         confirmDelete: 'Are you sure you want to delete this record?'
       },
       bn: {
-        tagline: 'স্কুল, আলিয়া ও কওমি/হিফজ মাদরাসার সম্পূর্ণ ক্লাউড সফটওয়্যার',
-        heroTitle: 'আপনার স্কুল বা মাদরাসা পরিচালনা করুন একটি আধুনিক প্ল্যাটফর্মে',
+        tagline: 'স্কুল, কলেজ, আলিয়া ও কওমি/হিফজ মাদরাসার সম্পূর্ণ ক্লাউড সফটওয়্যার',
+        heroTitle: 'আপনার স্কুল, কলেজ বা মাদরাসা পরিচালনা করুন একটি আধুনিক প্ল্যাটফর্মে',
         heroDesc: 'বাংলাদেশের সকল শিক্ষা প্রতিষ্ঠানের জন্য তৈরি মাল্টি-টেন্যান্ট সফটওয়্যার। ভর্তি, আইডি কার্ড, হাজিরা, ফি রসিদ, লিল্লাহ/যাকাত ফান্ড, জিপিএ মার্কশিট, হিফজ প্রগ্রেস, শিক্ষক বেতন ও অভিভাবক পোর্টাল — সবকিছু বাংলা ও ইংরেজিতে।',
         getStarted: 'ফ্রি ট্রায়াল / সাবস্ক্রিপশন নিন',
         login: 'লগইন করুন',
@@ -128,9 +128,9 @@
         demoAlia: 'আলিয়া মাদরাসা ডেমো',
         demoQawmi: 'কওমি / হিফজ ডেমো',
         demoParent: 'অভিভাবক পোর্টাল ডেমো',
-        instTypesTitle: 'তিন ধরনের শিক্ষা প্রতিষ্ঠানের জন্য উপযোগী',
+        instTypesTitle: 'স্কুল, কলেজ ও সকল ধরনের মাদরাসার জন্য উপযোগী',
         instTypesSub: 'রেজিস্ট্রেশনের সময় প্রতিষ্ঠানের ধরন সিলেক্ট করলেই শ্রেণি, গ্রেডিং ও মডিউল অটোমেটিক সেট হয়ে যাবে।',
-        schoolTitle: 'জেনারেল স্কুল',
+        schoolTitle: 'স্কুল ও কলেজ',
         schoolDesc: 'প্লে থেকে দ্বাদশ শ্রেণি, বিজ্ঞান/মানবিক/ব্যবসায় বিভাগ, NCTB GPA ৫.০০ মার্কশিট, অ্যাডমিট কার্ড ও টিউশন ফি ম্যানেজমেন্ট।',
         aliaTitle: 'আলিয়া মাদরাসা',
         aliaDesc: 'ইবতেদায়ী, দাখিল, আলিম ও ফাজিল শ্রেণি, আরবি ও সাধারণ বিষয়, জিপিএ রেজাল্ট এবং লিল্লাহ বোর্ডিং হিসাব।',
@@ -1736,7 +1736,7 @@
               <div>
                 <span class="badge badge-green" style="margin-bottom:10px;">Hybrid SaaS + Own-Server Integration</span>
                 <h2 style="color:#fff;font-size:1.5rem;margin-bottom:8px;">${state.lang === 'bn' ? 'প্রতিষ্ঠানের নিজস্ব সার্ভারে আংশিক ইন্টিগ্রেশন — পূর্ণ নিয়ন্ত্রণ Institute360-এর হাতে' : 'Partial Own-Server Integration — Full Master Control Held by Institute360'}</h2>
-                <p style="color:#CBD5E1;">${state.lang === 'bn' ? 'যেকোনো স্কুল বা মাদরাসা তাদের নিজস্ব ওয়েবসাইট বা cPanel সার্ভারে ১ লাইনের Embed কোড বা PHP Bridge ফাইল দিয়ে লাইভ নোটিশ, অনলাইন ভর্তি ফর্ম ও রেজাল্ট পোর্টাল যুক্ত করতে পারবে। সাবস্ক্রিপশন বন্ধ বা বাতিল করলে Institute360 থেকে ১ ক্লিকেই অ্যাক্সেস বন্ধ করা যাবে।' : 'Any school or madrasha can embed Live Notices, Online Admission Forms, and the Result/Parent Portal directly on their own website or PHP server using a scoped API Key. Full database, billing, and instant license kill-switch remain 100% under Institute360.'}</p>
+                <p style="color:#CBD5E1;">${state.lang === 'bn' ? 'যেকোনো স্কুল, কলেজ বা মাদরাসা তাদের নিজস্ব ওয়েবসাইট বা cPanel সার্ভারে ১ লাইনের Embed কোড বা PHP Bridge ফাইল দিয়ে লাইভ নোটিশ, অনলাইন ভর্তি ফর্ম ও রেজাল্ট পোর্টাল যুক্ত করতে পারবে। সাবস্ক্রিপশন বন্ধ বা বাতিল করলে Institute360 থেকে ১ ক্লিকেই অ্যাক্সেস বন্ধ করা যাবে।' : 'Any school, college, or madrasha can embed Live Notices, Online Admission Forms, and the Result/Parent Portal directly on their own website or PHP server using a scoped API Key. Full database, billing, and instant license kill-switch remain 100% under Institute360.'}</p>
               </div>
               <div style="display:flex;flex-direction:column;gap:8px;">
                 <div style="background:rgba(255,255,255,0.1);padding:10px 14px;border-radius:10px;"><strong>Iframe &amp; JS Widgets</strong> — WordPress, Blogger, cPanel</div>
@@ -1858,7 +1858,7 @@
           <div class="card" style="margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:#F8FAFC;">
             <div>
               <h3 style="margin-bottom:4px;">${state.lang==='bn' ? 'প্রতি-শিক্ষার্থী (Per-Student) কাস্টম প্ল্যান প্রয়োজন?' : 'Need a Per-Student Custom Plan?'}</h3>
-              <p>${state.lang==='bn' ? 'বড় স্কুল বা মাদরাসার জন্য শিক্ষার্থীপ্রতি সাশ্রয়ী মাসিক রেট (যেমন ৳১০–৳১৫ / শিক্ষার্থী) এবং ডেডিকেটেড ডোমেইন সেটআপ সুবিধা।' : 'Flexible per-student monthly pricing for growing institutions, plus dedicated custom domain onboarding.'}</p>
+              <p>${state.lang==='bn' ? 'বড় স্কুল, কলেজ বা মাদরাসার জন্য শিক্ষার্থীপ্রতি সাশ্রয়ী মাসিক রেট (যেমন ৳১০–৳১৫ / শিক্ষার্থী) এবং ডেডিকেটেড ডোমেইন সেটআপ সুবিধা।' : 'Flexible per-student monthly pricing for growing institutions, plus dedicated custom domain onboarding.'}</p>
             </div>
             <button class="btn btn-navy btn-sm" onclick="openInquiryModal('demo')">${ico('phone')} ${state.lang==='bn' ? 'কাস্টম কোটেশন নিন' : 'Request Custom Quote'}</button>
           </div>
@@ -1937,7 +1937,7 @@
           </div>
           <div style="max-width:840px;margin:0 auto;">
             <details class="faq-item" open>
-              <summary>${state.lang === 'bn' ? '১. স্কুল, আলিয়া ও কওমি/হিফজ—সব মাদরাসাই কি এটি ব্যবহার করতে পারবে?' : '1. Does Institute360 support General Schools, Alia & Qawmi/Hifz Madrashas?'}</summary>
+              <summary>${state.lang === 'bn' ? '১. স্কুল, কলেজ, আলিয়া ও কওমি/হিফজ—সব প্রতিষ্ঠানই কি এটি ব্যবহার করতে পারবে?' : '1. Does Institute360 support Schools, Colleges, Alia & Qawmi/Hifz Madrashas?'}</summary>
               <p>${state.lang === 'bn' ? 'হ্যাঁ! রেজিস্ট্রেশনের সময় প্রতিষ্ঠানের ধরন সিলেক্ট করলেই শ্রেণি/জামাত, NCTB GPA রেজাল্ট, হিফজ পারা-সবক ট্র্যাকার এবং লিল্লাহ/যাকাত ফান্ড মডিউল অটোমেটিক সেট হয়ে যাবে।' : 'Yes! Simply select General School, Alia Madrasha, or Qawmi/Hifz Madrasha at signup—classes, GPA grading, Hifz tracker, and Lillah/Zakat funds adapt automatically.'}</p>
             </details>
             <details class="faq-item">
@@ -5052,7 +5052,7 @@
               <button class="btn btn-primary" style="align-self:flex-start;">Submit Admission Application</button>
             </form>
           </div>
-          <div style="text-align:center;margin-top:20px;font-size:0.82rem;color:var(--muted);">Powered by <strong>Institute360</strong> Cloud SaaS</div>
+          <div style="text-align:center;margin-top:20px;font-size:0.82rem;color:var(--muted);">Powered by <strong>Institute360</strong> Cloud Software</div>
         </section>
       `;
     }
@@ -7543,7 +7543,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         <div class="no-print"><button onclick="window.print()" style="background:#0A2647;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:700;">Print / Save Invoice (PDF)</button></div>
         <div class="hdr">
           <div>
-            <h1>Institute360 Cloud SaaS</h1>
+            <h1>Institute360 Cloud Software</h1>
             <div>School, College &amp; Madrasha Management Platform</div>
             <div style="color:#475569;font-size:11.5px;">Support WhatsApp: +880 1935-149079 • https://app.inst360.workers.dev</div>
           </div>
@@ -8145,7 +8145,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       const bodies = {
         privacy: bn ? `
           <div style="font-size:0.9rem;line-height:1.72;color:var(--text);display:flex;flex-direction:column;gap:10px;">
-            <p><strong>১. গোপনীয়তার অঙ্গীকার:</strong> Institute360 প্রতিটি স্কুল, আলিয়া ও কওমি/হিফজ মাদরাসার গোপনীয়তার অধিকারকে সম্মান করে। শিক্ষার্থী, অভিভাবক, শিক্ষক ও আর্থিক কোনো তথ্য কখনোই তৃতীয় পক্ষের কাছে বিক্রি, নকল বা প্রকাশ করা হয় না।</p>
+            <p><strong>১. গোপনীয়তার অঙ্গীকার:</strong> Institute360 প্রতিটি স্কুল, কলেজ, আলিয়া ও কওমি/হিফজ মাদরাসার গোপনীয়তার অধিকারকে সম্মান করে। শিক্ষার্থী, অভিভাবক, শিক্ষক ও আর্থিক কোনো তথ্য কখনোই তৃতীয় পক্ষের কাছে বিক্রি, নকল বা প্রকাশ করা হয় না।</p>
             <p><strong>২. ডেটা ওনারশিপ ও এক্সপোর্ট:</strong> প্রতিটি প্রতিষ্ঠানের সব ডেটার সম্পূর্ণ মালিক প্রতিষ্ঠান নিজেই। প্রতিটি প্রতিষ্ঠান আলাদা ওয়ার্কস্পেসে (Strict Tenant Isolation) পরিচালিত হয় এবং যেকোনো সময় (এমনকি সাবস্ক্রিপশন বন্ধের আগেও) ১ ক্লিকে সম্পূর্ণ ডেটা JSON/CSV ফরম্যাটে ডাউনলোড করতে পারবে।</p>
             <p><strong>৩. আধুনিক নিরাপত্তা ব্যবস্থা:</strong> পাসওয়ার্ড PBKDF2-SHA256 এনক্রিপশনে সংরক্ষিত থাকে, Google Authenticator 2FA, প্রথম লগইন অ্যাডমিন অনুমোদন, নতুন ডিভাইস অ্যালার্ট, কঠোর সিকিউরিটি হেডার (CSP/HSTS) এবং প্রতি রাতে অটোমেটিক ক্লাউড ব্যাকআপ চালু থাকে।</p>
             <p><strong>৪. নিরাপত্তা সতর্কতা:</strong> তথ্য নিরাপত্তায় আমরা সর্বোচ্চ প্রযুক্তিগত সতর্কতা অবলম্বন করি; তবে কোনো অনলাইন সিস্টেম শতভাগ ঝুঁকিমুক্ত নয় বলে ব্যবহারকারীদের নিজস্ব পাসওয়ার্ড ও 2FA কোড গোপন রাখার অনুরোধ করা হচ্ছে।</p>
