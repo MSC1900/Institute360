@@ -335,6 +335,15 @@ async function ensureDbInitialized(db) {
   if (!existingPlans || existingPlans.c === 0) {
     await seedInitialData(db);
   }
+  try {
+    const pSync = await db.prepare("SELECT value FROM settings WHERE key = 'plans_v86_synced'").first();
+    if (!pSync) {
+      await db.prepare("UPDATE plans SET features_en = ?, features_bn = ?, max_students = 250, max_teachers = 25 WHERE code = 'starter'").bind('Student & Teacher Management|Attendance|Fees & Receipts|Basic Examination|Basic Reports', 'শিক্ষার্থী ও শিক্ষক ব্যবস্থাপনা|ডিজিটাল হাজিরা (Attendance)|ফি আদায় ও রসিদ (Fees & Receipts)|বেসিক পরীক্ষা ও ফলাফল|বেসিক রিপোর্ট (Basic Reports)').run();
+      await db.prepare("UPDATE plans SET features_en = ?, features_bn = ?, max_students = 800, max_teachers = 70 WHERE code = 'standard'").bind('Everything in Starter|Accounting & Payroll|Online Admission|SMS Integration|Guardian Portal|Advanced Reports', 'Starter-এর সব সুবিধা|অ্যাকাউন্টিং ও পেরোল (Accounting & Payroll)|অনলাইন ভর্তি (Online Admission)|এসএমএস ইন্টিগ্রেশন (SMS Integration)|অভিভাবক পোর্টাল (Guardian Portal)|অ্যাডভান্সড রিপোর্ট (Advanced Reports)').run();
+      await db.prepare("UPDATE plans SET features_en = ?, features_bn = ?, max_students = 10000, max_teachers = 500 WHERE code = 'enterprise'").bind('Everything in Standard|Up to 10,000 Students|Up to 500 Teachers|Multi-branch Management|Advanced Analytics|Priority Support|API Integration', 'Standard-এর সব সুবিধা|সর্বোচ্চ ১০,০০০ শিক্ষার্থী (Up to 10,000 Students)|সর্বোচ্চ ৫০০ শিক্ষক (Up to 500 Teachers)|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (Multi-branch Management)|অ্যাডভান্সড অ্যানালিটিক্স (Advanced Analytics)|প্রায়োরিটি সাপোর্ট (Priority Support)|API ইন্টিগ্রেশন (API Integration)').run();
+      await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('plans_v86_synced', '1')").run();
+    }
+  } catch {}
   dbReady = true;
 }
 
@@ -344,9 +353,9 @@ async function seedInitialData(db) {
   const nextMonth = addDaysISO(today, 30);
 
   await db.prepare(`INSERT INTO plans (code, name_en, name_bn, price_monthly, price_yearly, max_students, max_teachers, features_en, features_bn, sort_order) VALUES
-    ('starter', 'Starter Plan', 'স্টার্টার প্ল্যান', 1500, 15000, 250, 25, 'Up to 250 Students|Attendance & ID Cards|Fee Collection & Receipts|Exam & Marksheets|Parent Portal & Live Website', 'সর্বোচ্চ ২৫০ জন শিক্ষার্থী|হাজিরা ও আইডি কার্ড|ফি আদায় ও রসিদ|পরীক্ষা ও মার্কশিট|অভিভাবক পোর্টাল ও ওয়েবসাইট', 1),
-    ('standard', 'Standard Plan', 'স্ট্যান্ডার্ড প্ল্যান', 3000, 30000, 800, 70, 'Up to 800 Students|All Starter Features|Online Admission & Widgets|Own-Server Partial Integration|Hifz & Lillah Fund Module|Teacher Payroll & Accounts', 'সর্বোচ্চ ৮০০ জন শিক্ষার্থী|স্টার্টারের সব সুবিধা|অনলাইন ভর্তি ও উইজেট|নিজস্ব সার্ভারে আংশিক ইন্টিগ্রেশন|হিফজ ও লিল্লাহ ফান্ড|শিক্ষক বেতন ও হিসাব', 2),
-    ('enterprise', 'Unlimited Pro', 'আনলিমিটেড প্রো', 5500, 55000, 10000, 500, 'Unlimited Students & Teachers|Custom Domain / CNAME Ready|PHP & API Server Bridge Kit|Custom Logo & Signature|Priority Support & Backup', 'আনলিমিটেড শিক্ষার্থী ও শিক্ষক|কাস্টম ডোমেইন / CNAME সাপোর্ট|PHP ও API সার্ভার ব্রিজ কিট|নিজস্ব লোগো ও স্বাক্ষর|অগ্রাধিকার সাপোর্ট ও ব্যাকআপ', 3)`).run();
+    ('starter', 'Starter', 'স্টার্টার (Starter)', 1500, 15000, 250, 25, 'Student & Teacher Management|Attendance|Fees & Receipts|Basic Examination|Basic Reports', 'শিক্ষার্থী ও শিক্ষক ব্যবস্থাপনা|ডিজিটাল হাজিরা (Attendance)|ফি আদায় ও রসিদ (Fees & Receipts)|বেসিক পরীক্ষা ও ফলাফল|বেসিক রিপোর্ট (Basic Reports)', 1),
+    ('standard', 'Standard', 'স্ট্যান্ডার্ড (Standard)', 3000, 30000, 800, 70, 'Everything in Starter|Accounting & Payroll|Online Admission|SMS Integration|Guardian Portal|Advanced Reports', 'Starter-এর সব সুবিধা|অ্যাকাউন্টিং ও পেরোল (Accounting & Payroll)|অনলাইন ভর্তি (Online Admission)|এসএমএস ইন্টিগ্রেশন (SMS Integration)|অভিভাবক পোর্টাল (Guardian Portal)|অ্যাডভান্সড রিপোর্ট (Advanced Reports)', 2),
+    ('enterprise', 'Unlimited Pro', 'আনলিমিটেড প্রো (Unlimited Pro)', 5500, 55000, 10000, 500, 'Everything in Standard|Up to 10,000 Students|Up to 500 Teachers|Multi-branch Management|Advanced Analytics|Priority Support|API Integration', 'Standard-এর সব সুবিধা|সর্বোচ্চ ১০,০০০ শিক্ষার্থী (Up to 10,000 Students)|সর্বোচ্চ ৫০০ শিক্ষক (Up to 500 Teachers)|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (Multi-branch Management)|অ্যাডভান্সড অ্যানালিটিক্স (Advanced Analytics)|প্রায়োরিটি সাপোর্ট (Priority Support)|API ইন্টিগ্রেশন (API Integration)', 3)`).run();
 
   const defaultSettings = [
     ['brand_name', 'Institute360'],
