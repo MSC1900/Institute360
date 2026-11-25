@@ -1,4 +1,4 @@
-// Institute360 v90 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v95 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -371,6 +371,23 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE students ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
     `ALTER TABLE payroll ADD COLUMN method TEXT DEFAULT 'Cash'`,
     `ALTER TABLE payroll ADD COLUMN note TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN dob TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN birth_reg_no TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN gender TEXT DEFAULT 'Male'`,
+    `ALTER TABLE online_admissions ADD COLUMN blood_group TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN religion TEXT DEFAULT 'Islam'`,
+    `ALTER TABLE online_admissions ADD COLUMN guardian_nid TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN guardian_occupation TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN permanent_address TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
+    `ALTER TABLE online_admissions ADD COLUMN study_group TEXT DEFAULT 'General'`,
+    `ALTER TABLE online_admissions ADD COLUMN previous_class TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN previous_result TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN lillah_orphan TEXT DEFAULT 'no'`,
+    `ALTER TABLE online_admissions ADD COLUMN photo_data TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN admission_fee_method TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN admission_fee_trx TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN admission_fee_amount INTEGER DEFAULT 0`,
     `ALTER TABLE routines ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
     `ALTER TABLE routines ADD COLUMN section TEXT DEFAULT 'A'`,
     `ALTER TABLE homework ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
@@ -988,6 +1005,71 @@ async function handleApi(request, env, url, path) {
   }
 
   // --- PUBLIC ROUTES ---
+  const pubAdmInfoMatch = path.match(/^\/api\/public\/admission-info\/([^/]+)$/);
+  if (pubAdmInfoMatch && method === 'GET') {
+    const code = decodeURIComponent(pubAdmInfoMatch[1]).trim().toUpperCase();
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn, type, eiin, phone, address, logo_data, principal_name, principal_title, status FROM institutes WHERE upper(code) = ?').bind(code).first();
+    if (!inst) return jsonRes({ error: 'Institution not found.' }, 404);
+    if (inst.status === 'suspended') return jsonRes({ error: 'Online admission is currently closed for this institution.' }, 403);
+    return jsonRes({ institute: inst });
+  }
+  const pubAdmSubmitMatch = path.match(/^\/api\/public\/admission\/([^/]+)$/);
+  if (pubAdmSubmitMatch && method === 'POST') {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'pub-adm:' + await sha256Hex(ip), 15, 900)) {
+      return jsonRes({ error: 'Too many admission submissions. Please try again later.' }, 429);
+    }
+    const code = decodeURIComponent(pubAdmSubmitMatch[1]).trim().toUpperCase();
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn, status FROM institutes WHERE upper(code) = ?').bind(code).first();
+    if (!inst) return jsonRes({ error: 'Institution not found.' }, 404);
+    if (inst.status === 'suspended') return jsonRes({ error: 'Online admission is currently closed for this institution.' }, 403);
+    const b = await request.json();
+    const appName = String(b.applicant_name || '').trim();
+    const gPhone = String(b.guardian_phone || '').trim();
+    const clsName = String(b.class_name || '').trim();
+    if (!appName || !gPhone || !clsName) return jsonRes({ error: 'Student name, guardian phone, and class are required.' }, 400);
+    let photoData = String(b.photo_data || '').trim();
+    if (photoData && (photoData.length > 350000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photoData))) {
+      photoData = '';
+    }
+    const ins = await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, mother_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status, dob, birth_reg_no, gender, blood_group, religion, guardian_nid, guardian_occupation, permanent_address, shift_name, study_group, previous_class, previous_result, lillah_orphan, photo_data, admission_fee_method, admission_fee_trx, admission_fee_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(
+        inst.id, appName, String(b.father_name || '').trim(), String(b.mother_name || '').trim(), gPhone, clsName,
+        b.boarding_type === 'residential' ? 'residential' : 'day', String(b.previous_school || '').trim(),
+        String(b.address || '').trim(), String(b.source_domain || 'Public School Link').trim(),
+        String(b.dob || '').trim(), String(b.birth_reg_no || '').trim(), String(b.gender || 'Male').trim(),
+        String(b.blood_group || '').trim(), String(b.religion || 'Islam').trim(),
+        String(b.guardian_nid || '').trim(), String(b.guardian_occupation || '').trim(),
+        String(b.permanent_address || '').trim(), String(b.shift_name || 'Morning').trim(),
+        String(b.study_group || 'General').trim(), String(b.previous_class || '').trim(),
+        String(b.previous_result || '').trim(), String(b.lillah_orphan || 'no').trim(),
+        photoData, String(b.admission_fee_method || '').trim(), String(b.admission_fee_trx || '').trim(), Math.max(0, Number(b.admission_fee_amount || 0))
+      ).run();
+    const appId = ins.meta?.last_row_id || 0;
+    const refNo = `ADM-${inst.code}-${appId}`;
+    return jsonRes({ ok: true, application_id: appId, ref_no: refNo, institute_name: inst.name_en });
+  }
+  const pubAdmStatusMatch = path.match(/^\/api\/public\/admission-status\/([^/]+)$/);
+  if (pubAdmStatusMatch && method === 'POST') {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'pub-adm-st:' + await sha256Hex(ip), 25, 900)) {
+      return jsonRes({ error: 'Too many status checks. Please try again later.' }, 429);
+    }
+    const code = decodeURIComponent(pubAdmStatusMatch[1]).trim().toUpperCase();
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn FROM institutes WHERE upper(code) = ?').bind(code).first();
+    if (!inst) return jsonRes({ error: 'Institution not found.' }, 404);
+    const b = await request.json();
+    const refRaw = String(b.ref_no || '').trim().toUpperCase();
+    const gPhone = String(b.guardian_phone || '').trim();
+    const idMatch = refRaw.match(/(\d+)$/);
+    const appId = idMatch ? Number(idMatch[1]) : 0;
+    if (!appId || !gPhone) return jsonRes({ error: 'Application Ref No and Guardian Phone are required.' }, 400);
+    const adm = await db.prepare('SELECT id, applicant_name, class_name, shift_name, study_group, boarding_type, status, created_at FROM online_admissions WHERE id = ? AND institute_id = ? AND guardian_phone = ?')
+      .bind(appId, inst.id, gPhone).first();
+    if (!adm) return jsonRes({ error: 'No matching admission application found.' }, 404);
+    return jsonRes({ ok: true, ref_no: `ADM-${inst.code}-${adm.id}`, application: adm });
+  }
+
   if (path === '/api/public/demo-login' && method === 'POST') {
     if (env.DEMO_LOGIN_ENABLED !== 'true') return jsonRes({ error: 'Live demo login is temporarily disabled. Please contact Institute360.' }, 503);
     if (typeof env.JWT_SECRET !== 'string' || env.JWT_SECRET.length < 32) return jsonRes({ error: 'Authentication is not configured. Please contact the administrator.' }, 503);
@@ -1917,9 +1999,22 @@ async function handleApi(request, env, url, path) {
         if (Number.isFinite(n) && n > maxRoll) maxRoll = n;
       }
       const nextRoll = padRoll(maxRoll + 1);
-      await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, guardian_phone, class_name, section, study_group, shift_name, roll_no, boarding_type, address, admission_date, monthly_fee, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'A', 'General', 'Morning', ?, ?, ?, ?, 1000, 'active')`)
-        .bind(instId, uid, adm.applicant_name, adm.father_name, adm.mother_name, adm.guardian_phone, adm.class_name, nextRoll, adm.boarding_type || 'day', adm.address || '', todayISO()).run();
+      const stuIns = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, guardian_phone, class_name, section, study_group, shift_name, roll_no, gender, dob, blood_group, boarding_type, address, photo_data, admission_date, monthly_fee, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'A', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1000, 'active')`)
+        .bind(instId, uid, adm.applicant_name, adm.father_name || '', adm.mother_name || '', adm.guardian_phone, adm.class_name, adm.study_group || 'General', adm.shift_name || 'Morning', nextRoll, adm.gender || 'Male', adm.dob || '', adm.blood_group || '', adm.boarding_type || 'day', adm.address || '', adm.photo_data || '', todayISO()).run();
+      const newStuId = stuIns.meta?.last_row_id;
+      let admReceiptNo = '';
+      const feeAmt = Math.max(0, Number(adm.admission_fee_amount || 0));
+      const feeTrx = String(adm.admission_fee_trx || '').trim();
+      if (newStuId && (feeTrx || feeAmt > 0)) {
+        admReceiptNo = `ADM-RCP-${instId}-${adm.id}`;
+        const finalAmt = feeAmt > 0 ? feeAmt : 500;
+        const feeMethod = String(adm.admission_fee_method || 'bKash').trim() || 'bKash';
+        const feeNote = feeTrx ? `Online Admission Form Fee | TrxID: ${feeTrx}` : 'Online Admission Form Fee';
+        await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date, note) VALUES (?, ?, ?, 'Admission Fee', ?, ?, ?, 0, ?, 'paid', ?, ?)`)
+          .bind(instId, admReceiptNo, newStuId, `Admission ${new Date().getFullYear()}`, finalAmt, finalAmt, feeMethod, todayISO(), feeNote).run();
+      }
       await db.prepare('UPDATE online_admissions SET status = "approved" WHERE id = ?').bind(adm.id).run();
+      return jsonRes({ ok: true, approved_student: { student_uid: uid, roll_no: nextRoll, name: adm.applicant_name, class_name: adm.class_name, guardian_phone: adm.guardian_phone, admission_receipt_no: admReceiptNo } });
     } else if (b.action === 'reject') {
       await db.prepare('UPDATE online_admissions SET status = "rejected" WHERE id = ?').bind(adm.id).run();
     } else if (b.action === 'delete') {
