@@ -225,10 +225,32 @@
     };
 
     const CLASS_PRESETS = {
-      school: ['Play', 'Nursery', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'],
+      school: ['Play', 'Nursery', 'KG', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10'],
+      college: ['1st Year (HSC)', '2nd Year (HSC)'],
+      combined: ['Play', 'Nursery', 'KG', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', '1st Year (HSC)', '2nd Year (HSC)'],
       alia: ['Ebtedayee 1', 'Ebtedayee 2', 'Ebtedayee 3', 'Ebtedayee 4', 'Ebtedayee 5', 'Dakhil 6', 'Dakhil 7', 'Dakhil 8', 'Dakhil 9', 'Dakhil 10', 'Alim 1st Year', 'Alim 2nd Year', 'Fazil'],
       qawmi: ['Noorani', 'Nazera', 'Hifz Department', 'Mizan', 'Nahbemir', 'Hidayatunnahu', 'Kafiya', 'Sharhe Jami', 'Jalalain', 'Mishkat', 'Dawra-e-Hadith']
     };
+    const SUBJECT_PRESETS = {
+      science: ['Bangla 1st Paper', 'Bangla 2nd Paper', 'English 1st Paper', 'English 2nd Paper', 'ICT', 'Physics 1st Paper', 'Physics 2nd Paper', 'Chemistry 1st Paper', 'Chemistry 2nd Paper', 'Higher Mathematics 1st Paper', 'Higher Mathematics 2nd Paper', 'Biology 1st Paper', 'Biology 2nd Paper'],
+      business: ['Bangla 1st Paper', 'Bangla 2nd Paper', 'English 1st Paper', 'English 2nd Paper', 'ICT', 'Accounting 1st Paper', 'Accounting 2nd Paper', 'Business Org. & Management 1st', 'Business Org. & Management 2nd', 'Finance, Banking & Insurance 1st', 'Finance, Banking & Insurance 2nd', 'Production Mgmt. & Marketing'],
+      humanities: ['Bangla 1st Paper', 'Bangla 2nd Paper', 'English 1st Paper', 'English 2nd Paper', 'ICT', 'Economics 1st Paper', 'Economics 2nd Paper', 'Civics & Good Governance 1st', 'Civics & Good Governance 2nd', 'History 1st Paper', 'History 2nd Paper', 'Islamic History & Culture', 'Sociology', 'Logic', 'Geography'],
+      general: ['Bangla', 'English', 'Mathematics', 'General Science', 'ICT', 'Bangladesh & Global Studies', 'Islam & Moral Education', 'Physics', 'Chemistry', 'Biology', 'Higher Mathematics', 'Accounting', 'Quran Majid', 'Hadith Sharif', 'Arabic 1st Paper', 'Arabic 2nd Paper', 'Aqaid & Fiqh', 'Hifzul Quran', 'Tajweed']
+    };
+    function buildSubjectDatalistHtml(groupKey = 'all') {
+      const list = groupKey === 'all'
+        ? [...new Set([...SUBJECT_PRESETS.general, ...SUBJECT_PRESETS.science, ...SUBJECT_PRESETS.business, ...SUBJECT_PRESETS.humanities])]
+        : (SUBJECT_PRESETS[groupKey] || SUBJECT_PRESETS.general);
+      return `<datalist id="i360SubjectPresets">${list.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>`;
+    }
+    function setSubjectPresetGroup(groupKey, inputId) {
+      const dl = document.getElementById('i360SubjectPresets');
+      const list = SUBJECT_PRESETS[groupKey] || SUBJECT_PRESETS.general;
+      if (dl) dl.innerHTML = list.map(s => `<option value="${esc(s)}"></option>`).join('');
+      const inp = typeof inputId === 'string' ? document.getElementById(inputId) : inputId;
+      if (inp) { inp.value = list[0] || ''; inp.focus(); }
+      toast(state.lang==='bn' ? `${groupKey.toUpperCase()} বিষয় তালিকা লোড হয়েছে!` : `${groupKey.toUpperCase()} subjects loaded!`);
+    }
 
     const SECRET_ADMIN_GATE = 'offline-demo-only-gate';
     const DIVISIONS = ['Chattogram', 'Dhaka', 'Rajshahi', 'Khulna', 'Sylhet', 'Barishal', 'Rangpur', 'Mymensingh'];
@@ -3236,8 +3258,10 @@
               <div class="field"><label>${t('instNameBn')}</label><input class="input" name="name_bn" value="${esc(inst.name_bn)}" /></div>
               <div class="field"><label>${t('instType')}</label>
                 <select class="select" name="type">
-                  <option value="school" ${inst.type === 'school' ? 'selected' : ''}>General School</option>
-                  <option value="alia" ${inst.type === 'alia' ? 'selected' : ''}>Alia Madrasha</option>
+                  <option value="school" ${inst.type === 'school' ? 'selected' : ''}>School (Class 1–10)</option>
+                  <option value="college" ${inst.type === 'college' ? 'selected' : ''}>College (1st Year &amp; 2nd Year)</option>
+                  <option value="combined" ${inst.type === 'combined' ? 'selected' : ''}>School &amp; College (Combined: Class 1–10 + 1st &amp; 2nd Year)</option>
+                  <option value="alia" ${inst.type === 'alia' ? 'selected' : ''}>Alia Madrasha (Ebtedayee – Fazil)</option>
                   <option value="qawmi" ${inst.type === 'qawmi' ? 'selected' : ''}>Qawmi / Hifz Madrasha</option>
                 </select>
               </div>
@@ -3671,8 +3695,10 @@
             <div class="field"><label>${t('instNameBn')}</label><input class="input" name="name_bn" placeholder="যেমন: আইডিয়াল মডেল স্কুল" /></div>
             <div class="field"><label>${t('instType')} *</label>
               <select class="select" name="type">
-                <option value="school">General School</option>
-                <option value="alia">Alia Madrasha</option>
+                <option value="school">School (Class 1–10)</option>
+                <option value="college">College (1st Year &amp; 2nd Year)</option>
+                <option value="combined">School &amp; College (Combined: Class 1–10 + 1st &amp; 2nd Year)</option>
+                <option value="alia">Alia Madrasha (Ebtedayee – Fazil)</option>
                 <option value="qawmi">Qawmi / Hifz Madrasha</option>
               </select>
             </div>
@@ -3956,7 +3982,7 @@
           <div class="form-grid">
             <div class="field"><label>Exam *</label><select class="select" name="exam_id" required>${exOpts}</select></div>
             <div class="field"><label>Student *</label><select class="select" name="student_id" required>${stOpts}</select></div>
-            <div class="field"><label>Subject *</label><input class="input" name="subject" required placeholder="Mathematics / Quran Majid" /></div>
+            <div class="field"><label>Subject *</label><input class="input" name="subject" list="i360SubjectPresets" required placeholder="Physics 1st Paper / Mathematics / Quran Majid" />${buildSubjectDatalistHtml()}<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('science',this.parentElement.previousElementSibling.previousElementSibling)">HSC Science</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('business',this.parentElement.previousElementSibling.previousElementSibling)">HSC Business</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('humanities',this.parentElement.previousElementSibling.previousElementSibling)">HSC Humanities</button></div></div>
             <div class="field"><label>Full Marks</label><input class="input" type="number" name="full_marks" value="100" /></div>
             <div class="field"><label>Obtained Marks *</label><input class="input" type="number" name="obtained_marks" required /></div>
           </div>
@@ -4126,7 +4152,7 @@
             <div class="field"><label>${state.lang==='bn'?'শাখা (Section)':'Section'}</label><input class="input" name="section" value="A" placeholder="A / B / All" /></div>
             <div class="field"><label>Day</label><select class="select" name="day_name"><option>Saturday</option><option>Sunday</option><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option></select></div>
             <div class="field"><label>Time Slot</label><input class="input" name="time_slot" value="09:00 - 09:45" required /></div>
-            <div class="field"><label>Subject *</label><input class="input" name="subject" required /></div>
+            <div class="field"><label>Subject *</label><input class="input" name="subject" list="i360SubjectPresets" required />${buildSubjectDatalistHtml()}</div>
             <div class="field"><label>Teacher</label><input class="input" name="teacher_name" /></div>
             <div class="field"><label>Room</label><input class="input" name="room_no" value="Room 101" /></div>
           </div>
@@ -4778,7 +4804,7 @@
             <form onsubmit="submitOnlineAdmission(event, '${esc(inst.code)}', '${esc(inst.api_key || '')}')" style="margin-top:14px;display:flex;flex-direction:column;gap:12px;">
               <div class="form-grid">
                 <div class="field"><label>${t('studentName')} *</label><input class="input" name="applicant_name" required /></div>
-                <div class="field"><label>${t('fatherName')}</label><input class="input" name="father_name" /></div>
+                <div class="field"><label>${t('fatherName')} *</label><input class="input" name="father_name" required /></div>
                 <div class="field"><label>${t('guardianPhone')} *</label><input class="input" name="guardian_phone" required placeholder="017XXXXXXXX" /></div>
                 <div class="field"><label>${t('className')} *</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
                 <div class="field"><label>${t('boardingType')}</label><select class="select" name="boarding_type"><option value="day">${t('dayScholar')}</option><option value="residential">${t('residential')}</option></select></div>
@@ -4860,15 +4886,15 @@
                   <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">১. ${isBn ? 'শিক্ষার্থীর পরিচয় ও ছবি' : 'Student Identity & Photo'}</h4>
                   <div class="form-grid">
                     <div class="field"><label>${t('studentName')} *</label><input class="input" name="applicant_name" required placeholder="${isBn?'শিক্ষার্থীর পূর্ণ নাম':'Full Student Name'}" /></div>
-                    <div class="field"><label>${isBn ? 'জন্ম তারিখ (DOB)' : 'Date of Birth'}</label><input class="input" type="date" name="dob" /></div>
-                    <div class="field"><label>${isBn ? '১৭ ডিজিটের জন্ম নিবন্ধন নম্বর (BRN)' : 'Birth Registration No (17-digit)'}</label><input class="input" name="birth_reg_no" placeholder="e.g. 20151234567890123" /></div>
+                    <div class="field"><label>${isBn ? 'জন্ম তারিখ (DOB) *' : 'Date of Birth *'} </label><input class="input" type="date" name="dob" required /></div>
+                    <div class="field"><label>${isBn ? 'জন্ম নিবন্ধন নম্বর / NID *' : 'Birth Registration No / NID *'} </label><input class="input" name="birth_reg_no" required placeholder="17-digit BRN or Student NID" /></div>
                     <div class="field"><label>${isBn ? 'লিঙ্গ (Gender)' : 'Gender'}</label><select class="select" name="gender"><option value="Male">${isBn?'ছাত্র (Male)':'Male'}</option><option value="Female">${isBn?'ছাত্রী (Female)':'Female'}</option></select></div>
                     <div class="field"><label>${isBn ? 'রক্তের গ্রুপ (Blood Group)' : 'Blood Group'}</label><select class="select" name="blood_group"><option value="">-- Select --</option><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>O+</option><option>O-</option><option>AB+</option><option>AB-</option></select></div>
-                    <div class="field"><label>${isBn ? 'ধর্ম (Religion)' : 'Religion'}</label><select class="select" name="religion"><option>Islam</option><option>Hinduism</option><option>Buddhism</option><option>Christianity</option><option>Other</option></select></div>
+                    <div class="field"><label>${isBn ? 'ধর্ম (Religion) *' : 'Religion *'} </label><select class="select" name="religion" required><option>Islam</option><option>Hinduism</option><option>Buddhism</option><option>Christianity</option><option>Other</option></select></div>
                   </div>
                   <div class="field" style="margin-top:10px;">
-                    <label>${isBn ? 'শিক্ষার্থীর পাসপোর্ট ছবি আপলোড (আইডি কার্ড ও 2D ফেস হাজিরার জন্য)' : 'Student Passport Photo (for ID Card & 2D Face Attendance)'}</label>
-                    <input type="file" accept="image/*" class="input" onchange="if(this.files[0])compressImageFile(this.files[0],220,d=>{window._tempPubAdmPhoto=d;const p=document.getElementById('pubAdmPhotoPrev');if(p){p.src=d;p.style.display='block';}})" />
+                    <label>${isBn ? 'শিক্ষার্থীর পাসপোর্ট ছবি আপলোড * (বাধ্যতামূলক — আইডি কার্ড ও 2D ফেস হাজিরার জন্য)' : 'Student Passport Photo * (Mandatory — for ID Card & 2D Face Attendance)'}</label>
+                    <input type="file" accept="image/*" required class="input" onchange="if(this.files[0])compressImageFile(this.files[0],220,d=>{window._tempPubAdmPhoto=d;const p=document.getElementById('pubAdmPhotoPrev');if(p){p.src=d;p.style.display='block';}})" />
                     <img id="pubAdmPhotoPrev" src="" style="display:none;width:68px;height:78px;object-fit:cover;border-radius:8px;margin-top:6px;border:2px solid var(--emerald);" />
                   </div>
                 </div>
@@ -4888,11 +4914,11 @@
                   <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">৩. ${isBn ? 'অভিভাবকের তথ্য ও ঠিকানা' : 'Guardian Information & Address'}</h4>
                   <div class="form-grid">
                     <div class="field"><label>${t('fatherName')}</label><input class="input" name="father_name" /></div>
-                    <div class="field"><label>${isBn ? 'মাতার নাম' : 'Mother Name'}</label><input class="input" name="mother_name" /></div>
+                    <div class="field"><label>${isBn ? 'মাতার নাম *' : 'Mother Name *'} </label><input class="input" name="mother_name" required /></div>
                     <div class="field"><label>${t('guardianPhone')} *</label><input class="input" name="guardian_phone" required placeholder="017XXXXXXXX" /></div>
-                    <div class="field"><label>${isBn ? 'অভিভাবকের NID নম্বর' : 'Guardian NID Number'}</label><input class="input" name="guardian_nid" placeholder="10 or 17 digit NID" /></div>
+                    <div class="field"><label>${isBn ? 'অভিভাবকের NID নম্বর *' : 'Guardian NID Number *'} </label><input class="input" name="guardian_nid" required placeholder="10 or 17 digit NID" /></div>
                     <div class="field"><label>${isBn ? 'অভিভাবকের পেশা' : 'Guardian Occupation'}</label><input class="input" name="guardian_occupation" placeholder="${isBn?'চাকরি / ব্যবসা / প্রবাসী':'Service / Business'}" /></div>
-                    <div class="field"><label>${isBn ? 'বর্তমান ঠিকানা' : 'Present Address'}</label><input class="input" name="address" /></div>
+                    <div class="field"><label>${isBn ? 'বর্তমান ঠিকানা *' : 'Present Address *'} </label><input class="input" name="address" required /></div>
                     <div class="field"><label>${isBn ? 'স্থায়ী ঠিকানা' : 'Permanent Address'}</label><input class="input" name="permanent_address" /></div>
                   </div>
                 </div>
@@ -4900,9 +4926,10 @@
                   <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">৪. ${isBn ? 'ভর্তি ফর্ম ফি (ঐচ্ছিক — প্রযোজ্য হলে)' : 'Admission Form Fee (Optional)'}</h4>
                   <div class="form-grid">
                     <div class="field"><label>${isBn ? 'পেমেন্ট মাধ্যম' : 'Payment Method'}</label><select class="select" name="admission_fee_method"><option value="">${isBn?'অফিসে নগদ / প্রযোজ্য নয়':'Pay at Office / N/A'}</option><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
-                    <div class="field"><label>${isBn ? 'ভর্তি ফর্ম ফি (৳ — ঐচ্ছিক)' : 'Form Fee Amount ৳ (Optional)'}</label><input class="input" type="number" min="0" name="admission_fee_amount" placeholder="e.g. 500" /></div>
+                    <div class="field"><label>${isBn ? 'ভর্তি ফর্ম ফি (৳ — ঐচ্ছিক)' : 'Form Fee Amount ৳ (Optional)'}</label><input class="input" type="number" min="0" name="admission_fee_amount" id="pubAdmFeeAmt" placeholder="e.g. 500" oninput="updatePubAdmChargePreview()" /></div>
                     <div class="field"><label>${isBn ? 'ট্রানজেকশন আইডি (TrxID)' : 'Transaction ID (TrxID)'}</label><input class="input" name="admission_fee_trx" placeholder="e.g. 9HG76K2L" /></div>
                   </div>
+                  <div id="pubAdmChargePreview" style="margin-top:8px;font-size:0.84rem;color:#15803D;font-weight:700;"></div>
                 </div>
                 <button class="btn btn-primary" style="align-self:flex-start;">${ico('check')} ${isBn ? 'ভর্তি আবেদন জমা দিন' : 'Submit Admission Application'}</button>
               </form>
@@ -4915,11 +4942,27 @@
       `;
     }
 
+    function updatePubAdmChargePreview() {
+      const el = document.getElementById('pubAdmChargePreview');
+      const amt = Math.max(0, Number(document.getElementById('pubAdmFeeAmt')?.value || 0));
+      if (!el) return;
+      if (!amt) { el.textContent = ''; return; }
+      const pct = Number(state.publicAdmData?.institute?.online_charge_percent ?? getOnlineChargePct());
+      const total = Math.ceil(amt * (1 + pct / 100));
+      const chg = Math.max(0, total - Math.floor(amt));
+      el.textContent = state.lang === 'bn'
+        ? `অনলাইন পেমেন্ট চার্জ (+${pct}%): মূল ফি ৳${amt} + চার্জ ৳${chg} = মোট প্রদেয় ৳${total}`
+        : `Online Payment Charge (+${pct}%): Base ৳${amt} + Charge ৳${chg} = Total Payable ৳${total}`;
+    }
     async function submitPublicAdmissionForm(e, code) {
       e.preventDefault();
       try {
         const fd = Object.fromEntries(new FormData(e.target));
         fd.photo_data = window._tempPubAdmPhoto || '';
+        if (!fd.photo_data) {
+          toast(state.lang === 'bn' ? 'শিক্ষার্থীর পাসপোর্ট ছবি আপলোড করা বাধ্যতামূলক!' : 'Student passport photo is mandatory!');
+          return;
+        }
         fd.source_domain = window.location.hostname || 'Public School Link';
         const res = await api(`/api/public/admission/${encodeURIComponent(code)}`, { method: 'POST', body: JSON.stringify(fd) });
         state.publicAdmReceipt = { ...fd, ref_no: res.ref_no || ('ADM-' + code) };
@@ -5278,7 +5321,7 @@ $inst = $data['institute'];
         <form onsubmit="saveMarksByRollBulk(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div class="form-grid">
             <div class="field"><label>Select Exam *</label><select class="select" id="rollExamSelect" name="exam_id" onchange="renderRollMarksRows()" required>${exOpts}</select></div>
-            <div class="field"><label>Subject *</label><input class="input" name="subject" required placeholder="Mathematics / Quran Majid" /></div>
+            <div class="field"><label>Subject *</label><input class="input" name="subject" list="i360SubjectPresets" required placeholder="Physics 1st Paper / Mathematics / Quran Majid" />${buildSubjectDatalistHtml()}<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('science',this.parentElement.previousElementSibling.previousElementSibling)">HSC Science</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('business',this.parentElement.previousElementSibling.previousElementSibling)">HSC Business</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('humanities',this.parentElement.previousElementSibling.previousElementSibling)">HSC Humanities</button></div></div>
             <div class="field"><label>Full Marks</label><input class="input" type="number" name="full_marks" value="100" required /></div>
           </div>
           <div id="rollMarksContainer" style="max-height:280px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px;"></div>
@@ -7326,7 +7369,7 @@ $inst = $data['institute'];
             <div class="field"><label>${t('className')}</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
             <div class="field"><label>${state.lang==='bn'?'শিফট (Shift)':'Shift'}</label><select class="select" name="shift_name"><option value="Morning">Morning</option><option value="Day">Day</option><option value="Evening">Evening</option><option value="Residential">Residential</option></select></div>
             <div class="field"><label>${state.lang==='bn'?'শাখা (Section)':'Section'}</label><input class="input" name="section" value="A" placeholder="A / B / All" /></div>
-            <div class="field"><label>Subject *</label><input class="input" name="subject" required placeholder="Mathematics / Quran Majid" /></div>
+            <div class="field"><label>Subject *</label><input class="input" name="subject" list="i360SubjectPresets" required placeholder="Physics 1st Paper / Mathematics / Quran Majid" />${buildSubjectDatalistHtml()}<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('science',this.parentElement.previousElementSibling.previousElementSibling)">HSC Science</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('business',this.parentElement.previousElementSibling.previousElementSibling)">HSC Business</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('humanities',this.parentElement.previousElementSibling.previousElementSibling)">HSC Humanities</button></div></div>
             <div class="field"><label>Homework Title *</label><input class="input" name="title" required /></div>
             <div class="field"><label>Due Date</label><input class="input" type="date" name="due_date" value="${todayISO()}" /></div>
             <div class="field"><label>Teacher Name</label><input class="input" name="teacher_name" value="${esc(state.user?.name || '')}" /></div>
