@@ -5,7 +5,14 @@
   "compatibility_date": "2025-02-01",
   "assets": {
     "directory": "./public",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/favicon.ico",
+      "/apple-touch-icon.png",
+      "/site.webmanifest"
+    ]
   },
   "d1_databases": [
     {
