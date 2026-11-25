@@ -1,7 +1,9 @@
-// Institute360 v2 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v87 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
-const TOKEN_SECRET_FALLBACK = 'Institute360-Change-Me-Secret-2026';
+// JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
+const JWT_ISSUER = 'Institute360';
+const JWT_AUDIENCE = 'Institute360-App';
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, name_en TEXT NOT NULL, name_bn TEXT NOT NULL, price_monthly INTEGER NOT NULL DEFAULT 0, price_yearly INTEGER NOT NULL DEFAULT 0, max_students INTEGER NOT NULL DEFAULT 200, max_teachers INTEGER NOT NULL DEFAULT 25, features_en TEXT DEFAULT '', features_bn TEXT DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 1)`,
@@ -117,6 +119,53 @@ async function sha256Hex(str) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function consumeRateLimit(db, key, limit = 30, windowSec = 900) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  try {
+    const row = await db.prepare('SELECT fail_count, locked_until FROM login_attempts WHERE key = ?').bind(key).first();
+    if (!row || Number(row.locked_until || 0) <= nowSec) {
+      await db.prepare('INSERT INTO login_attempts (key, fail_count, locked_until) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET fail_count = 1, locked_until = excluded.locked_until')
+        .bind(key, nowSec + windowSec).run();
+      return true;
+    }
+    const next = Number(row.fail_count || 0) + 1;
+    if (next > limit) return false;
+    await db.prepare('UPDATE login_attempts SET fail_count = ? WHERE key = ?').bind(next, key).run();
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function safePublicStudent(s) {
+  if (!s) return null;
+  return {
+    id: s.id,
+    student_uid: s.student_uid,
+    name: s.name,
+    father_name: s.father_name || '',
+    class_name: s.class_name || '',
+    section: s.section || 'A',
+    study_group: s.study_group || 'General',
+    shift_name: s.shift_name || 'Morning',
+    roll_no: s.roll_no || '',
+    boarding_type: s.boarding_type || 'day',
+    monthly_fee: Number(s.monthly_fee || 0),
+    guardian_phone: s.guardian_phone || '',
+    photo_data: s.photo_data || '',
+    status: s.status || 'active'
+  };
+}
+
+function safePublicAttendance(rows) {
+  return (Array.isArray(rows) ? rows : []).map(r => ({
+    id: r.id,
+    class_name: r.class_name || '',
+    att_date: r.att_date || '',
+    status: r.status || 'present'
+  }));
+}
+
 async function pbkdf2Hex(password, saltHex, iterations = 100000) {
   const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(password || '')), { name: 'PBKDF2' }, false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(saltHex), iterations, hash: 'SHA-256' }, keyMat, 256);
@@ -226,19 +275,24 @@ function fromBase64Url(b64) {
   return new TextDecoder().decode(bytes);
 }
 async function signToken(payload, secret) {
+  if (typeof secret !== 'string' || secret.length < 32) throw new Error('JWT_SECRET must be configured as a random secret of at least 32 characters.');
+  const now = Math.floor(Date.now() / 1000);
   const header = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const body = toBase64Url(JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7 }));
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret || TOKEN_SECRET_FALLBACK), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const body = toBase64Url(JSON.stringify({ ...payload, iss: JWT_ISSUER, aud: JWT_AUDIENCE, iat: now, exp: now + 60 * 60 * 24 }));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${header}.${body}`));
   const sig = btoa(String.fromCharCode(...new Uint8Array(sigBuf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `${header}.${body}.${sig}`;
 }
 async function verifyToken(token, secret) {
-  if (!token || typeof token !== 'string') return null;
+  if (typeof secret !== 'string' || secret.length < 32 || !token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret || TOKEN_SECRET_FALLBACK), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  let headerPayload;
+  try { headerPayload = JSON.parse(fromBase64Url(header)); } catch { return null; }
+  if (headerPayload.alg !== 'HS256' || headerPayload.typ !== 'JWT') return null;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
   const pad = sig.length % 4 === 0 ? '' : '='.repeat(4 - (sig.length % 4));
   const bin = atob(sig.replace(/-/g, '+').replace(/_/g, '/') + pad);
   const sigBytes = new Uint8Array(bin.length);
@@ -246,7 +300,8 @@ async function verifyToken(token, secret) {
   const ok = await crypto.subtle.verify('HMAC', key, sigBytes, new TextEncoder().encode(`${header}.${body}`));
   if (!ok) return null;
   const payload = JSON.parse(fromBase64Url(body));
-  if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null;
+  if (!payload.exp || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+  if (payload.iss !== JWT_ISSUER || payload.aud !== JWT_AUDIENCE) return null;
   return payload;
 }
 
@@ -287,7 +342,7 @@ async function logStaffActivity(db, instituteId, userObj, action, details, reque
 }
 
 let dbReady = false;
-async function ensureDbInitialized(db) {
+async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   for (const stmt of SCHEMA_STATEMENTS) {
     await db.prepare(stmt).run();
@@ -333,7 +388,7 @@ async function ensureDbInitialized(db) {
 
   const existingPlans = await db.prepare('SELECT COUNT(*) as c FROM plans').first();
   if (!existingPlans || existingPlans.c === 0) {
-    await seedInitialData(db);
+    await seedInitialData(db, env);
   }
   try {
     const pSync = await db.prepare("SELECT value FROM settings WHERE key = 'plans_v86_synced'").first();
@@ -344,10 +399,40 @@ async function ensureDbInitialized(db) {
       await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('plans_v86_synced', '1')").run();
     }
   } catch {}
+  // Disable legacy shared demo accounts by default, including accounts seeded by older releases.
+  if (env.DEMO_LOGIN_ENABLED === 'true') {
+    await db.prepare("UPDATE users SET status = 'active' WHERE lower(email) IN ('school@demo.com','alia@demo.com','qawmi@demo.com')").run();
+  } else {
+    await db.prepare("UPDATE users SET status = 'suspended' WHERE lower(email) IN ('school@demo.com','alia@demo.com','qawmi@demo.com')").run();
+  }
+
+  // Deployment-controlled Super Admin bootstrap/reset. Set these as Worker secrets.
+  if (env.SUPERADMIN_EMAIL && env.SUPERADMIN_PASSWORD) {
+    const adminEmail = String(env.SUPERADMIN_EMAIL).trim().toLowerCase();
+    const adminPassword = String(env.SUPERADMIN_PASSWORD);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail) || adminPassword.length < 12) {
+      throw new Error('Invalid SUPERADMIN_EMAIL or SUPERADMIN_PASSWORD (minimum 12 characters).');
+    }
+    const admin = await db.prepare("SELECT id, password_hash FROM users WHERE role = 'superadmin' ORDER BY id LIMIT 1").first();
+    const emailOwner = await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(adminEmail).first();
+    if (emailOwner && (!admin || Number(emailOwner.id) !== Number(admin.id))) throw new Error('SUPERADMIN_EMAIL is already assigned to another user. Choose a unique email.');
+    if (admin) {
+      const alreadyMatches = await verifyPassword(adminPassword, admin.password_hash);
+      if (!alreadyMatches) {
+        const newHash = await hashPassword(adminPassword);
+        await db.prepare("UPDATE users SET email = ?, password_hash = ?, status = 'active' WHERE id = ?").bind(adminEmail, newHash, admin.id).run();
+      } else {
+        await db.prepare("UPDATE users SET email = ?, status = 'active' WHERE id = ?").bind(adminEmail, admin.id).run();
+      }
+    } else {
+      const newHash = await hashPassword(adminPassword);
+      await db.prepare("INSERT INTO users (institute_id, role, name, email, phone, password_hash, status) VALUES (NULL, 'superadmin', 'Institute360 Super Admin', ?, '', ?, 'active')").bind(adminEmail, newHash).run();
+    }
+  }
   dbReady = true;
 }
 
-async function seedInitialData(db) {
+async function seedInitialData(db, env = {}) {
   const today = todayISO();
   const nextYear = addDaysISO(today, 365);
   const nextMonth = addDaysISO(today, 30);
@@ -375,75 +460,87 @@ async function seedInitialData(db) {
     await db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(k, v).run();
   }
 
-  const superHash = await hashPassword('Admin@360');
-  await db.prepare(`INSERT OR IGNORE INTO users (institute_id, role, name, email, phone, password_hash) VALUES (NULL, 'superadmin', 'Institute360 Super Admin', 'superadmin@institute360.com', '01700000000', ?)`).bind(superHash).run();
-
-  const demoInsts = [
-    {
-      code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল',
-      type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com',
-      address: 'Agrabad, Chattogram', division: 'Chattogram', principal_name: 'Md. Kamrul Hasan',
-      principal_title: 'Headmaster', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.',
-      plan_id: 2, billing_cycle: 'yearly', status: 'active', start: today, end: nextYear,
-      api_key: 'i360_live_sch101demo998877', custom_domain: 'portal.ctgmodelschool.edu.bd'
-    },
-    {
-      code: 'ALI202', name_en: 'Baitul Hikmah Alia Madrasha', name_bn: 'বায়তুল হিকমাহ আলিয়া মাদরাসা',
-      type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com',
-      address: 'Muradpur, Chattogram', division: 'Chattogram', principal_name: 'Maulana Abdul Karim',
-      principal_title: 'Principal (অধ্যক্ষ)', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।',
-      plan_id: 2, billing_cycle: 'monthly', status: 'active', start: today, end: nextMonth,
-      api_key: 'i360_live_ali202demo665544', custom_domain: ''
-    },
-    {
-      code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা',
-      type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com',
-      address: 'Hathazari, Chattogram', division: 'Chattogram', principal_name: 'Mufti Abdur Rahman',
-      principal_title: 'Muhtamim (মুহতামিম)', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।',
-      plan_id: 3, billing_cycle: 'yearly', status: 'active', start: today, end: nextYear,
-      api_key: 'i360_live_qwm303demo332211', custom_domain: 'jamia.darulquran.org'
+  // Create the first Super Admin only from deployment secrets; never ship a default credential.
+  if (env.SUPERADMIN_EMAIL && env.SUPERADMIN_PASSWORD) {
+    const email = String(env.SUPERADMIN_EMAIL).trim().toLowerCase();
+    const password = String(env.SUPERADMIN_PASSWORD);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12) throw new Error('SUPERADMIN_EMAIL must be valid and SUPERADMIN_PASSWORD must be at least 12 characters.');
+    const existingAdmin = await db.prepare("SELECT id FROM users WHERE role = 'superadmin' LIMIT 1").first();
+    if (!existingAdmin) {
+      const superHash = await hashPassword(password);
+      await db.prepare("INSERT INTO users (institute_id, role, name, email, phone, password_hash, status) VALUES (NULL, 'superadmin', 'Institute360 Super Admin', ?, '', ?, 'active')").bind(email, superHash).run();
     }
-  ];
+  }
 
-  const demoHash = await hashPassword('demo123');
-  for (const inst of demoInsts) {
-    const res = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, principal_speech, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled, custom_domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', 1, ?)`)
-      .bind(inst.code, inst.name_en, inst.name_bn, inst.type, inst.eiin, inst.phone, inst.email, inst.address, inst.division, inst.principal_name, inst.principal_title, inst.principal_speech, inst.plan_id, inst.billing_cycle, inst.status, inst.start, inst.end, inst.api_key, inst.custom_domain).run();
-    const instId = res.meta.last_row_id;
+  // Demo tenants and shared demo credentials are opt-in only; never seed them in production by default.
+  if (env.DEMO_LOGIN_ENABLED === 'true') {
+    const demoInsts = [
+      {
+        code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল',
+        type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com',
+        address: 'Agrabad, Chattogram', division: 'Chattogram', principal_name: 'Md. Kamrul Hasan',
+        principal_title: 'Headmaster', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.',
+        plan_id: 2, billing_cycle: 'yearly', status: 'active', start: today, end: nextYear,
+        api_key: genApiKey(), custom_domain: 'portal.ctgmodelschool.edu.bd'
+      },
+      {
+        code: 'ALI202', name_en: 'Baitul Hikmah Alia Madrasha', name_bn: 'বায়তুল হিকমাহ আলিয়া মাদরাসা',
+        type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com',
+        address: 'Muradpur, Chattogram', division: 'Chattogram', principal_name: 'Maulana Abdul Karim',
+        principal_title: 'Principal (অধ্যক্ষ)', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।',
+        plan_id: 2, billing_cycle: 'monthly', status: 'active', start: today, end: nextMonth,
+        api_key: genApiKey(), custom_domain: ''
+      },
+      {
+        code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা',
+        type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com',
+        address: 'Hathazari, Chattogram', division: 'Chattogram', principal_name: 'Mufti Abdur Rahman',
+        principal_title: 'Muhtamim (মুহতামিম)', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।',
+        plan_id: 3, billing_cycle: 'yearly', status: 'active', start: today, end: nextYear,
+        api_key: genApiKey(), custom_domain: 'jamia.darulquran.org'
+      }
+    ];
 
-    await db.prepare(`INSERT INTO users (institute_id, role, name, email, phone, password_hash) VALUES (?, 'admin', ?, ?, ?, ?)`)
-      .bind(instId, inst.principal_name, inst.email, inst.phone, demoHash).run();
+    const demoHash = await hashPassword('demo123');
+    for (const inst of demoInsts) {
+      const res = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, principal_speech, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled, custom_domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', 1, ?)`)
+        .bind(inst.code, inst.name_en, inst.name_bn, inst.type, inst.eiin, inst.phone, inst.email, inst.address, inst.division, inst.principal_name, inst.principal_title, inst.principal_speech, inst.plan_id, inst.billing_cycle, inst.status, inst.start, inst.end, inst.api_key, inst.custom_domain).run();
+      const instId = res.meta.last_row_id;
 
-    if (inst.type === 'school') {
-      const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'SCH-2026-001', 'Tanvir Ahmed', 'Rafiqul Islam', '01712000111', 'Class 10', 'Science', '01', 'Male', 'B+', ?, 1500)`).bind(instId, today).run();
-      const s2 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'SCH-2026-002', 'Nusrat Jahan', 'Mahmudul Haque', '01812000222', 'Class 10', 'Science', '02', 'Female', 'O+', ?, 1500)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-001', 'Farhana Yasmin', 'Senior Teacher', 'Mathematics', '01755001122', 24000, ?)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1001', ?, 'tuition', 'November 2026', 1500, 1500, 0, 'bKash', 'paid', ?)`).bind(instId, s1.meta.last_row_id, today).run();
-      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1002', ?, 'tuition', 'November 2026', 1500, 1000, 500, 'Cash', 'partial', ?)`).bind(instId, s2.meta.last_row_id, today).run();
-      const ex = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, term, academic_year, class_name, start_date) VALUES (?, 'Annual Examination 2026', 'বার্ষিক পরীক্ষা ২০২৬', 'Annual', '2026', 'Class 10', ?)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, 'Mathematics', 100, 88, 'A+', 5.0), (?, ?, ?, 'English', 100, 82, 'A+', 5.0), (?, ?, ?, 'Physics', 100, 76, 'A', 4.0)`).bind(instId, ex.meta.last_row_id, s1.meta.last_row_id, instId, ex.meta.last_row_id, s1.meta.last_row_id, instId, ex.meta.last_row_id, s1.meta.last_row_id).run();
-      await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'Annual Exam Schedule Published', 'Annual Examination for Class 6 to Class 10 will begin on December 1, 2026. Collect admit cards from the office.', 'all', ?, 1)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO routines (institute_id, class_name, day_name, period_no, time_slot, subject, teacher_name, room_no) VALUES (?, 'Class 10', 'Sunday', 1, '09:00 - 09:45', 'Mathematics', 'Farhana Yasmin', 'Room 201')`).bind(instId).run();
-      await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status) VALUES (?, 'Sadia Afrin', 'Md. Jahangir Alam', '01799887766', 'Class 6', 'day', 'Agrabad Primary School', 'Halishahar, Chattogram', 'ctgmodelschool.edu.bd (Embedded Form)', 'pending')`).bind(instId).run();
-    } else if (inst.type === 'alia') {
-      const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'ALI-2026-001', 'Mahfuzur Rahman', 'Hafez Nurul Amin', '01713000333', 'Dakhil 10', 'General', '01', 'Male', 'A+', ?, 1000)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-101', 'Maulana Shariful Islam', 'Muhaddith / Lecturer', 'Quran & Hadith', '01855003344', 20000, ?)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-2001', ?, 'tuition', 'November 2026', 1000, 1000, 0, 'Nagad', 'paid', ?)`).bind(instId, s1.meta.last_row_id, today).run();
-      await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-201', 'Alhaj Abdul Malek', '01711998877', 'lillah', 15000, 'Bank', ?, 'Monthly Lillah Boarding Support')`).bind(instId, today).run();
-      const ex = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, term, academic_year, class_name, start_date) VALUES (?, 'Dakhil Test Exam 2026', 'দাখিল নির্বাচনী পরীক্ষা ২০২৬', 'Test', '2026', 'Dakhil 10', ?)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, 'Quran Majid', 100, 91, 'A+', 5.0), (?, ?, ?, 'Arabic 1st Paper', 100, 84, 'A+', 5.0)`).bind(instId, ex.meta.last_row_id, s1.meta.last_row_id, instId, ex.meta.last_row_id, s1.meta.last_row_id).run();
-      await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'দাখিল ফরম পূরণ নোটিশ', 'সকল দাখিল পরীক্ষার্থীদের আগামী সপ্তাহের মধ্যে অফিস কক্ষে যোগাযোগ করার জন্য অনুরোধ করা হলো।', 'all', ?, 1)`).bind(instId, today).run();
-    } else {
-      const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee, boarding_type) VALUES (?, 'QWM-2026-001', 'Abdullah Al Mamun', 'Md. Solaiman', '01914000444', 'Hifz Department', 'Group A', '01', 'Male', 'O+', ?, 2500, 'residential')`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'U-001', 'Hafez Qari Obaidullah', 'Hifz Ustad', 'Hifzul Quran', '01955006677', 18000, ?)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO hifz_progress (institute_id, student_id, record_date, current_para, sabak, sabki, amokhta, quality, teacher_note) VALUES (?, ?, ?, 14, 'Surah Al-Hijr (1-30)', 'Para 13 (Full)', 'Para 10-12 Revision', 'excellent', 'Tajweed and memorization very strong')`).bind(instId, s1.meta.last_row_id, today).run();
-      await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3001', ?, 'boarding', 'November 2026', 2500, 2500, 0, 'Cash', 'paid', ?)`).bind(instId, s1.meta.last_row_id, today).run();
-      await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-301', 'Haji Nur Mohammad', '01819001122', 'zakat', 25000, 'bKash', ?, 'Zakat fund for orphan students')`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'হিফজ বিভাগের মাসিক শুনানি', 'আগামী বৃহস্পতিবার সকাল ৯টায় হিফজ বিভাগের মাসিক পারা শুনানি অনুষ্ঠিত হবে।', 'all', ?, 1)`).bind(instId, today).run();
-      await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status) VALUES (?, 'Muhammad Anas', 'Hafez Belal Uddin', '01811229900', 'Hifz Department', 'residential', 'Noorani Maktab', 'Hathazari, Chattogram', 'jamia.darulquran.org (PHP Bridge)', 'pending')`).bind(instId).run();
+      await db.prepare(`INSERT INTO users (institute_id, role, name, email, phone, password_hash) VALUES (?, 'admin', ?, ?, ?, ?)`)
+        .bind(instId, inst.principal_name, inst.email, inst.phone, demoHash).run();
+
+      if (inst.type === 'school') {
+        const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'SCH-2026-001', 'Tanvir Ahmed', 'Rafiqul Islam', '01712000111', 'Class 10', 'Science', '01', 'Male', 'B+', ?, 1500)`).bind(instId, today).run();
+        const s2 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'SCH-2026-002', 'Nusrat Jahan', 'Mahmudul Haque', '01812000222', 'Class 10', 'Science', '02', 'Female', 'O+', ?, 1500)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-001', 'Farhana Yasmin', 'Senior Teacher', 'Mathematics', '01755001122', 24000, ?)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1001', ?, 'tuition', 'November 2026', 1500, 1500, 0, 'bKash', 'paid', ?)`).bind(instId, s1.meta.last_row_id, today).run();
+        await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-1002', ?, 'tuition', 'November 2026', 1500, 1000, 500, 'Cash', 'partial', ?)`).bind(instId, s2.meta.last_row_id, today).run();
+        const ex = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, term, academic_year, class_name, start_date) VALUES (?, 'Annual Examination 2026', 'বার্ষিক পরীক্ষা ২০২৬', 'Annual', '2026', 'Class 10', ?)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, 'Mathematics', 100, 88, 'A+', 5.0), (?, ?, ?, 'English', 100, 82, 'A+', 5.0), (?, ?, ?, 'Physics', 100, 76, 'A', 4.0)`).bind(instId, ex.meta.last_row_id, s1.meta.last_row_id, instId, ex.meta.last_row_id, s1.meta.last_row_id, instId, ex.meta.last_row_id, s1.meta.last_row_id).run();
+        await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'Annual Exam Schedule Published', 'Annual Examination for Class 6 to Class 10 will begin on December 1, 2026. Collect admit cards from the office.', 'all', ?, 1)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO routines (institute_id, class_name, day_name, period_no, time_slot, subject, teacher_name, room_no) VALUES (?, 'Class 10', 'Sunday', 1, '09:00 - 09:45', 'Mathematics', 'Farhana Yasmin', 'Room 201')`).bind(instId).run();
+        await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status) VALUES (?, 'Sadia Afrin', 'Md. Jahangir Alam', '01799887766', 'Class 6', 'day', 'Agrabad Primary School', 'Halishahar, Chattogram', 'ctgmodelschool.edu.bd (Embedded Form)', 'pending')`).bind(instId).run();
+      } else if (inst.type === 'alia') {
+        const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'ALI-2026-001', 'Mahfuzur Rahman', 'Hafez Nurul Amin', '01713000333', 'Dakhil 10', 'General', '01', 'Male', 'A+', ?, 1000)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'T-101', 'Maulana Shariful Islam', 'Muhaddith / Lecturer', 'Quran & Hadith', '01855003344', 20000, ?)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-2001', ?, 'tuition', 'November 2026', 1000, 1000, 0, 'Nagad', 'paid', ?)`).bind(instId, s1.meta.last_row_id, today).run();
+        await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-201', 'Alhaj Abdul Malek', '01711998877', 'lillah', 15000, 'Bank', ?, 'Monthly Lillah Boarding Support')`).bind(instId, today).run();
+        const ex = await db.prepare(`INSERT INTO exams (institute_id, title_en, title_bn, term, academic_year, class_name, start_date) VALUES (?, 'Dakhil Test Exam 2026', 'দাখিল নির্বাচনী পরীক্ষা ২০২৬', 'Test', '2026', 'Dakhil 10', ?)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO marks (institute_id, exam_id, student_id, subject, full_marks, obtained_marks, grade, gpa) VALUES (?, ?, ?, 'Quran Majid', 100, 91, 'A+', 5.0), (?, ?, ?, 'Arabic 1st Paper', 100, 84, 'A+', 5.0)`).bind(instId, ex.meta.last_row_id, s1.meta.last_row_id, instId, ex.meta.last_row_id, s1.meta.last_row_id).run();
+        await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'দাখিল ফরম পূরণ নোটিশ', 'সকল দাখিল পরীক্ষার্থীদের আগামী সপ্তাহের মধ্যে অফিস কক্ষে যোগাযোগ করার জন্য অনুরোধ করা হলো।', 'all', ?, 1)`).bind(instId, today).run();
+      } else {
+        const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee, boarding_type) VALUES (?, 'QWM-2026-001', 'Abdullah Al Mamun', 'Md. Solaiman', '01914000444', 'Hifz Department', 'Group A', '01', 'Male', 'O+', ?, 2500, 'residential')`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, basic_salary, joining_date) VALUES (?, 'U-001', 'Hafez Qari Obaidullah', 'Hifz Ustad', 'Hifzul Quran', '01955006677', 18000, ?)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO hifz_progress (institute_id, student_id, record_date, current_para, sabak, sabki, amokhta, quality, teacher_note) VALUES (?, ?, ?, 14, 'Surah Al-Hijr (1-30)', 'Para 13 (Full)', 'Para 10-12 Revision', 'excellent', 'Tajweed and memorization very strong')`).bind(instId, s1.meta.last_row_id, today).run();
+        await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date) VALUES (?, 'RCP-3001', ?, 'boarding', 'November 2026', 2500, 2500, 0, 'Cash', 'paid', ?)`).bind(instId, s1.meta.last_row_id, today).run();
+        await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, 'DON-301', 'Haji Nur Mohammad', '01819001122', 'zakat', 25000, 'bKash', ?, 'Zakat fund for orphan students')`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'হিফজ বিভাগের মাসিক শুনানি', 'আগামী বৃহস্পতিবার সকাল ৯টায় হিফজ বিভাগের মাসিক পারা শুনানি অনুষ্ঠিত হবে।', 'all', ?, 1)`).bind(instId, today).run();
+        await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status) VALUES (?, 'Muhammad Anas', 'Hafez Belal Uddin', '01811229900', 'Hifz Department', 'residential', 'Noorani Maktab', 'Hathazari, Chattogram', 'jamia.darulquran.org (PHP Bridge)', 'pending')`).bind(instId).run();
+      }
+
+      await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, status, reviewed_at) VALUES (?, ?, ?, ?, 'bKash', ?, ?, 'approved', ?)`).bind(instId, inst.plan_id, inst.billing_cycle, inst.billing_cycle === 'yearly' ? 30000 : 3000, 'TRX' + inst.code + '99', inst.phone, today).run();
     }
-
-    await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, status, reviewed_at) VALUES (?, ?, ?, ?, 'bKash', ?, ?, 'approved', ?)`).bind(instId, inst.plan_id, inst.billing_cycle, inst.billing_cycle === 'yearly' ? 30000 : 3000, 'TRX' + inst.code + '99', inst.phone, today).run();
   }
 }
 
@@ -459,8 +556,8 @@ async function getAuthUser(request, env) {
 }
 
 
-async function runAutomaticSnapshot(db) {
-  await ensureDbInitialized(db);
+async function runAutomaticSnapshot(db, env = {}) {
+  await ensureDbInitialized(db, env);
   const institutes = (await db.prepare('SELECT id, code, name_en, type, status, subscription_end FROM institutes').all()).results;
   const plans = (await db.prepare('SELECT * FROM plans').all()).results;
   const payments = (await db.prepare('SELECT * FROM subscription_payments ORDER BY id DESC LIMIT 200').all()).results;
@@ -477,7 +574,7 @@ async function runAutomaticSnapshot(db) {
 
 export default {
   async scheduled(event, env, ctx) {
-    if (env.DB) ctx.waitUntil(runAutomaticSnapshot(env.DB));
+    if (env.DB) ctx.waitUntil(runAutomaticSnapshot(env.DB, env));
   },
 
   async fetch(request, env) {
@@ -494,7 +591,7 @@ export default {
     if (path.startsWith('/api/')) {
       if (!env.DB) return jsonRes({ error: 'Cloudflare D1 database binding (DB) is not configured yet.' }, 500);
       try {
-        await ensureDbInitialized(env.DB);
+        await ensureDbInitialized(env.DB, env);
         return await handleApi(request, env, url, path);
       } catch (err) {
         return jsonRes({ error: err.message || 'Internal Server Error' }, 500);
@@ -550,7 +647,7 @@ async function seedRichDemoData(db) {
       type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com',
       address: 'Agrabad C/A, Chattogram', division: 'Chattogram', principal_name: 'Md. Kamrul Hasan',
       principal_title: 'Headmaster', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.',
-      plan_id: 2, billing_cycle: 'yearly', api_key: 'i360_live_sch101demo998877', custom_domain: 'portal.ctgmodelschool.edu.bd',
+      plan_id: 2, billing_cycle: 'yearly', api_key: genApiKey(), custom_domain: 'portal.ctgmodelschool.edu.bd',
       fee_payment_info: 'bKash Merchant: 01811-223344 | Nagad: 01811-223344'
     },
     {
@@ -558,7 +655,7 @@ async function seedRichDemoData(db) {
       type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com',
       address: 'Hathazari, Chattogram', division: 'Chattogram', principal_name: 'Mufti Abdur Rahman',
       principal_title: 'Muhtamim (মুহতামিম)', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।',
-      plan_id: 3, billing_cycle: 'yearly', api_key: 'i360_live_qwm303demo332211', custom_domain: 'jamia.darulquran.org',
+      plan_id: 3, billing_cycle: 'yearly', api_key: genApiKey(), custom_domain: 'jamia.darulquran.org',
       fee_payment_info: 'bKash: 01911-223344 | Islami Bank A/C: 2050-303001'
     },
     {
@@ -566,10 +663,12 @@ async function seedRichDemoData(db) {
       type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com',
       address: 'Muradpur, Chattogram', division: 'Chattogram', principal_name: 'Maulana Abdul Karim',
       principal_title: 'Principal (অধ্যক্ষ)', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।',
-      plan_id: 2, billing_cycle: 'monthly', api_key: 'i360_live_ali202demo665544', custom_domain: '',
+      plan_id: 2, billing_cycle: 'monthly', api_key: genApiKey(), custom_domain: '',
       fee_payment_info: 'Nagad Merchant: 01711-223344'
     }
   ];
+
+  for (const spec of demoSpecs) spec.api_key = genApiKey('i360_demo_');
 
   const childTables = [
     'students', 'teachers', 'attendance', 'fees', 'donations', 'exams', 'marks',
@@ -583,8 +682,8 @@ async function seedRichDemoData(db) {
     let instId;
     if (existing) {
       instId = existing.id;
-      await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, email=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, plan_id=?, billing_cycle=?, status='active', subscription_start=?, subscription_end=?, fee_payment_info=? WHERE id=?`)
-        .bind(spec.name_en, spec.name_bn, spec.type, spec.eiin, spec.phone, spec.email, spec.address, spec.division, spec.principal_name, spec.principal_title, spec.principal_speech, spec.plan_id, spec.billing_cycle, today, nextYear, spec.fee_payment_info, instId).run();
+      await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, email=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, plan_id=?, billing_cycle=?, status='active', subscription_start=?, subscription_end=?, fee_payment_info=?, api_key=? WHERE id=?`)
+        .bind(spec.name_en, spec.name_bn, spec.type, spec.eiin, spec.phone, spec.email, spec.address, spec.division, spec.principal_name, spec.principal_title, spec.principal_speech, spec.plan_id, spec.billing_cycle, today, nextYear, spec.fee_payment_info, spec.api_key, instId).run();
       for (const tbl of childTables) {
         await db.prepare(`DELETE FROM ${tbl} WHERE institute_id = ?`).bind(instId).run();
       }
@@ -784,19 +883,27 @@ async function isDuplicateTrxId(db, trxId) {
 }
 
 async function applyPaymentSideEffectsOnce(db, paymentRow) {
-  if (!paymentRow || Number(paymentRow.subscription_applied || 0) === 1) return false;
+  if (!paymentRow || Number(paymentRow.subscription_applied || 0) === 1 || paymentRow.status !== 'paid') return false;
   if (paymentRow.payment_category === 'subscription' && paymentRow.institute_id) {
-    const days = paymentRow.billing_cycle === 'yearly' ? 365 : 30;
     const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(paymentRow.institute_id).first();
-    const base = inst?.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
-    await db.prepare('UPDATE institutes SET status = "active", plan_id = ?, billing_cycle = ?, subscription_end = ? WHERE id = ?')
-      .bind(paymentRow.plan_id || 1, paymentRow.billing_cycle || 'monthly', addDaysISO(base, days), paymentRow.institute_id).run();
-    await db.prepare('UPDATE payments SET subscription_applied = 1 WHERE id = ?').bind(paymentRow.id).run();
-    return true;
+    if (!inst) return false;
+    const days = paymentRow.billing_cycle === 'yearly' ? 365 : 30;
+    const base = inst.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
+    const newEnd = addDaysISO(base, days);
+    // D1 batch runs atomically: only the first concurrent caller can claim and extend this payment.
+    const results = await db.batch([
+      db.prepare(`UPDATE institutes SET status = 'active', plan_id = ?, billing_cycle = ?, subscription_end = ?
+        WHERE id = ? AND EXISTS (SELECT 1 FROM payments WHERE id = ? AND subscription_applied = 0 AND status = 'paid')`)
+        .bind(paymentRow.plan_id || 1, paymentRow.billing_cycle || 'monthly', newEnd, paymentRow.institute_id, paymentRow.id),
+      db.prepare("UPDATE payments SET subscription_applied = 1 WHERE id = ? AND subscription_applied = 0 AND status = 'paid'")
+        .bind(paymentRow.id)
+    ]);
+    return Number(results?.[1]?.meta?.changes || 0) > 0;
   }
   if (paymentRow.payment_category === 'student_fee' && paymentRow.institute_id && paymentRow.student_id) {
-    await db.prepare('UPDATE payments SET subscription_applied = 1 WHERE id = ?').bind(paymentRow.id).run();
-    return true;
+    const result = await db.prepare("UPDATE payments SET subscription_applied = 1 WHERE id = ? AND subscription_applied = 0 AND status = 'paid'")
+      .bind(paymentRow.id).run();
+    return Number(result?.meta?.changes || 0) > 0;
   }
   return false;
 }
@@ -820,7 +927,8 @@ async function handleApi(request, env, url, path) {
 
     // Require valid API key for external API/server bridge calls (micro-site public view can pass key or same-origin)
     const origin = request.headers.get('Origin') || request.headers.get('Referer') || '';
-    const sameOrigin = origin && origin.startsWith(url.origin);
+    let sameOrigin = false;
+    try { sameOrigin = Boolean(origin) && new URL(origin).origin === url.origin; } catch { sameOrigin = false; }
     if (!sameOrigin && keyParam !== inst.api_key) {
       return jsonRes({ error: 'Invalid or revoked Institute360 API Key.', license_valid: false }, 403);
     }
@@ -861,20 +969,28 @@ async function handleApi(request, env, url, path) {
       const b = await request.json();
       const studentKey = String(b.student_uid || '').trim();
       const phone = String(b.phone || '').trim();
-      if (!phone) return jsonRes({ error: 'Guardian phone number is required.' }, 400);
+      if (!phone || !studentKey) return jsonRes({ error: 'Student ID/roll and guardian phone are required.' }, 400);
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+      const ipKey = 'widget-portal-ip:' + await sha256Hex(ip);
+      const lookupKey = 'widget-portal:' + await sha256Hex(`${ip}|${inst.code}|${studentKey}|${phone}`);
+      if (!await consumeRateLimit(db, ipKey, 30, 900) || !await consumeRateLimit(db, lookupKey, 8, 900)) return jsonRes({ error: 'Too many lookup attempts. Please try again after 15 minutes.' }, 429);
       const student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR roll_no = ?) AND (guardian_phone = ? OR phone = ?)')
         .bind(inst.id, studentKey, studentKey, phone, phone).first();
       if (!student) return jsonRes({ error: 'Student not found.' }, 404);
-      const attendance = (await db.prepare('SELECT * FROM attendance WHERE institute_id = ? AND target_type = "student" AND target_id = ? ORDER BY att_date DESC LIMIT 30').bind(inst.id, student.id).all()).results;
+      const attendance = safePublicAttendance((await db.prepare('SELECT id, class_name, att_date, status FROM attendance WHERE institute_id = ? AND target_type = "student" AND target_id = ? ORDER BY att_date DESC LIMIT 30').bind(inst.id, student.id).all()).results);
       const fees = (await db.prepare('SELECT * FROM fees WHERE institute_id = ? AND student_id = ? ORDER BY id DESC LIMIT 20').bind(inst.id, student.id).all()).results;
       const marks = (await db.prepare('SELECT m.*, e.title_en, e.title_bn FROM marks m LEFT JOIN exams e ON m.exam_id = e.id WHERE m.institute_id = ? AND m.student_id = ? ORDER BY m.id DESC').bind(inst.id, student.id).all()).results;
       const hifz = (await db.prepare('SELECT * FROM hifz_progress WHERE institute_id = ? AND student_id = ? ORDER BY record_date DESC LIMIT 15').bind(inst.id, student.id).all()).results;
-      return jsonRes({ license_valid: true, institute: { code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type }, student, attendance, fees, marks, hifz });
+      return jsonRes({ license_valid: true, institute: { code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type }, student: safePublicStudent(student), attendance: safePublicAttendance(attendance), fees, marks, hifz });
     }
   }
 
   // --- PUBLIC ROUTES ---
   if (path === '/api/public/demo-login' && method === 'POST') {
+    if (env.DEMO_LOGIN_ENABLED !== 'true') return jsonRes({ error: 'Live demo login is temporarily disabled. Please contact Institute360.' }, 503);
+    if (typeof env.JWT_SECRET !== 'string' || env.JWT_SECRET.length < 32) return jsonRes({ error: 'Authentication is not configured. Please contact the administrator.' }, 503);
+    const demoIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'demo-login:' + await sha256Hex(demoIp), 20, 900)) return jsonRes({ error: 'Too many demo login requests. Please try again later.' }, 429);
     const body = await request.json().catch(() => ({}));
     const rawType = String(body.type || 'school').toLowerCase();
     const map = { school: 'school@demo.com', general: 'school@demo.com', qawmi: 'qawmi@demo.com', hifz: 'qawmi@demo.com', alia: 'alia@demo.com' };
@@ -896,19 +1012,22 @@ async function handleApi(request, env, url, path) {
     if (!user || !inst) return jsonRes({ error: 'Demo account unavailable' }, 500);
     const token = await signToken({ uid: user.id, role: user.role, institute_id: user.institute_id }, env.JWT_SECRET);
     const safeUser = { id: user.id, institute_id: user.institute_id, role: user.role, name: user.name, email: user.email, phone: user.phone, assigned_class: user.assigned_class || 'ALL' };
-    return jsonRes({ token, user: safeUser, institute: inst });
+    const safeInstitute = { ...inst };
+    delete safeInstitute.api_key; delete safeInstitute.sms_api_key;
+    return jsonRes({ token, user: safeUser, institute: safeInstitute });
   }
 
   if (path === '/api/public/bootstrap' && method === 'GET') {
     const plans = (await db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY sort_order ASC').all()).results;
     const settingsRows = (await db.prepare('SELECT key, value FROM settings').all()).results;
-    const settings = Object.fromEntries(settingsRows.map(r => [r.key, r.value]));
+    const settings = Object.fromEntries(settingsRows.filter(r => !/(secret|token|password|api.?key|credential|private|webhook)/i.test(String(r.key))).map(r => [r.key, r.value]));
     const instCount = await db.prepare('SELECT COUNT(*) as c FROM institutes').first();
     const stuCount = await db.prepare('SELECT COUNT(*) as c FROM students').first();
     return jsonRes({ plans, settings, stats: { institutes: instCount?.c || 0, students: stuCount?.c || 0 } });
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
+    if (typeof env.JWT_SECRET !== 'string' || env.JWT_SECRET.length < 32) return jsonRes({ error: 'Authentication is not configured. Set a random JWT_SECRET (at least 32 characters) in Cloudflare Worker Secrets.' }, 503);
     const body = await request.json();
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
@@ -921,8 +1040,8 @@ async function handleApi(request, env, url, path) {
     }
     const user = await db.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(email).first();
     const valid = user ? await verifyPassword(password, user.password_hash) : false;
-    const expectedGate = env.ADMIN_GATE || 'i360.master';
-    if (user && user.role === 'superadmin' && body.admin_gate !== expectedGate) {
+    const expectedGate = env.ADMIN_GATE;
+    if (user && user.role === 'superadmin' && (typeof expectedGate !== 'string' || expectedGate.length < 16 || body.admin_gate !== expectedGate)) {
       await logAudit(db, email || 'unknown', 'guest', 'UNAUTHORIZED_ADMIN_LOGIN_ATTEMPT', 'Missing or invalid secret gate', request);
       return jsonRes({ error: 'Invalid email or password' }, 401);
     }
@@ -961,6 +1080,9 @@ async function handleApi(request, env, url, path) {
         } catch (_) {}
       }
       if (!ok2fa) {
+        const nextCount = Number(rl?.fail_count || 0) + 1;
+        const lockUntil = nextCount >= 5 ? nowSec + 900 : 0;
+        await db.prepare('INSERT INTO login_attempts (key, fail_count, locked_until) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET fail_count = excluded.fail_count, locked_until = excluded.locked_until').bind(rlKey, nextCount, lockUntil).run();
         await logAudit(db, email, user.role, 'LOGIN_2FA_FAILED', 'Invalid TOTP or recovery code', request);
         return jsonRes({ error: 'Invalid 6-digit 2FA or recovery code. Please try again.' }, 401);
       }
@@ -1083,6 +1205,8 @@ async function handleApi(request, env, url, path) {
     const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
     const uid = String(url.searchParams.get('uid') || '').trim();
     if (!code || !uid) return jsonRes({ valid: false, error: 'Missing institute code or student ID.' }, 400);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'certificate-ip:' + await sha256Hex(ip), 30, 900)) return jsonRes({ valid: false, error: 'Too many verification requests. Try again later.' }, 429);
     const inst = await db.prepare('SELECT id, code, name_en, name_bn, address, phone, eiin, principal_name, principal_title FROM institutes WHERE upper(code) = ?').bind(code).first();
     if (!inst) return jsonRes({ valid: false, error: 'Institution not found.' }, 404);
     const st = await db.prepare('SELECT id, student_uid, name, father_name, class_name, section, roll_no, admission_date, status FROM students WHERE institute_id = ? AND upper(student_uid) = upper(?)').bind(inst.id, uid).first();
@@ -1094,11 +1218,13 @@ async function handleApi(request, env, url, path) {
     const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
     const uid = String(url.searchParams.get('uid') || '').trim();
     if (!code || !uid) return jsonRes({ valid: false, error: 'Missing institute code or student ID.' }, 400);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'marksheet-ip:' + await sha256Hex(ip), 30, 900)) return jsonRes({ valid: false, error: 'Too many verification requests. Try again later.' }, 429);
     const inst = await db.prepare('SELECT id, code, name_en, name_bn, address, phone FROM institutes WHERE upper(code) = ?').bind(code).first();
     if (!inst) return jsonRes({ valid: false, error: 'Institution not found.' }, 404);
     const st = await db.prepare('SELECT id, student_uid, name, class_name, section, roll_no FROM students WHERE institute_id = ? AND upper(student_uid) = upper(?)').bind(inst.id, uid).first();
     if (!st) return jsonRes({ valid: false, error: 'Student marksheet record not found.' }, 404);
-    const marks = (await db.prepare('SELECT m.subject, m.full_marks, m.obtained_marks, m.grade, m.gpa, e.title_en, e.title_bn, e.academic_year FROM marks m LEFT JOIN exams e ON m.exam_id = e.id WHERE m.institute_id = ? AND m.student_id = ? ORDER BY m.id ASC').bind(inst.id, st.id).all()).results;
+    const marks = (await db.prepare(`SELECT m.subject, m.full_marks, m.obtained_marks, m.grade, m.gpa, e.title_en, e.title_bn, e.academic_year FROM marks m LEFT JOIN exams e ON m.exam_id = e.id WHERE m.institute_id = ? AND m.student_id = ? AND lower(COALESCE(e.status, 'published')) = 'published' ORDER BY m.id ASC`).bind(inst.id, st.id).all()).results;
     if (!marks.length) return jsonRes({ valid: false, error: 'No published exam marks found for this student.' }, 404);
     const totalObt = marks.reduce((a, m) => a + Number(m.obtained_marks || 0), 0);
     const totalFull = marks.reduce((a, m) => a + Number(m.full_marks || 100), 0);
@@ -1121,11 +1247,13 @@ async function handleApi(request, env, url, path) {
     const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
     const rcp = String(url.searchParams.get('rcp') || '').trim().toUpperCase();
     if (!code || !rcp) return jsonRes({ valid: false, error: 'Missing institute code or receipt number.' }, 400);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'receipt-ip:' + await sha256Hex(ip), 30, 900)) return jsonRes({ valid: false, error: 'Too many verification requests. Try again later.' }, 429);
     const inst = await db.prepare('SELECT id, code, name_en, name_bn, address, phone FROM institutes WHERE upper(code) = ?').bind(code).first();
     if (!inst) return jsonRes({ valid: false, error: 'Institution not found.' }, 404);
-    const fee = await db.prepare('SELECT f.*, s.name as student_name, s.class_name, s.roll_no, s.student_uid FROM fees f LEFT JOIN students s ON f.student_id = s.id WHERE f.institute_id = ? AND upper(f.receipt_no) = ?').bind(inst.id, rcp).first();
+    const fee = await db.prepare('SELECT f.id, f.receipt_no, f.fee_type, f.month_label, f.amount, f.paid_amount, f.due_amount, f.method, f.status, f.paid_date, s.name as student_name, s.class_name, s.roll_no, s.student_uid FROM fees f LEFT JOIN students s ON f.student_id = s.id WHERE f.institute_id = ? AND upper(f.receipt_no) = ?').bind(inst.id, rcp).first();
     if (fee) return jsonRes({ valid: true, record_type: 'fee', institute: inst, record: fee });
-    const don = await db.prepare('SELECT * FROM donations WHERE institute_id = ? AND upper(receipt_no) = ?').bind(inst.id, rcp).first();
+    const don = await db.prepare('SELECT id, receipt_no, donor_name, fund_type, amount, method, donation_date FROM donations WHERE institute_id = ? AND upper(receipt_no) = ?').bind(inst.id, rcp).first();
     if (don) return jsonRes({ valid: true, record_type: 'donation', institute: inst, record: don });
     return jsonRes({ valid: false, error: 'Receipt number not found in official Institute360 records.' }, 404);
   }
@@ -1135,21 +1263,25 @@ async function handleApi(request, env, url, path) {
     const instCode = String(b.institute_code || '').trim().toUpperCase();
     const studentKey = String(b.student_uid || '').trim();
     const phone = String(b.phone || '').trim();
-    if (!phone) return jsonRes({ error: 'Guardian phone number is required.' }, 400);
+    if (!phone || !instCode || !studentKey) return jsonRes({ error: 'Institute code, student ID/roll and guardian phone are required.' }, 400);
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const ipKey = 'portal-ip:' + await sha256Hex(ip);
+    const lookupKey = 'portal:' + await sha256Hex(`${ip}|${instCode}|${studentKey}|${phone}`);
+    if (!await consumeRateLimit(db, ipKey, 30, 900) || !await consumeRateLimit(db, lookupKey, 8, 900)) return jsonRes({ error: 'Too many lookup attempts. Please try again after 15 minutes.' }, 429);
     const inst = await db.prepare('SELECT * FROM institutes WHERE upper(code) = ?').bind(instCode).first();
     if (!inst) return jsonRes({ error: 'Institute code not found' }, 404);
     if (inst.status === 'suspended' || inst.status === 'expired') return jsonRes({ error: 'This institution portal is currently inactive.' }, 403);
     const student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR roll_no = ?) AND (guardian_phone = ? OR phone = ?)')
       .bind(inst.id, studentKey, studentKey, phone, phone).first();
     if (!student) return jsonRes({ error: 'Student record not found.' }, 404);
-    const attendance = (await db.prepare('SELECT * FROM attendance WHERE institute_id = ? AND target_type = "student" AND target_id = ? ORDER BY att_date DESC LIMIT 30').bind(inst.id, student.id).all()).results;
+    const attendance = safePublicAttendance((await db.prepare('SELECT id, class_name, att_date, status FROM attendance WHERE institute_id = ? AND target_type = "student" AND target_id = ? ORDER BY att_date DESC LIMIT 30').bind(inst.id, student.id).all()).results);
     const fees = (await db.prepare('SELECT * FROM fees WHERE institute_id = ? AND student_id = ? ORDER BY id DESC LIMIT 20').bind(inst.id, student.id).all()).results;
     const marks = (await db.prepare('SELECT m.*, e.title_en, e.title_bn, e.term FROM marks m LEFT JOIN exams e ON m.exam_id = e.id WHERE m.institute_id = ? AND m.student_id = ? ORDER BY m.id DESC').bind(inst.id, student.id).all()).results;
     const hifz = (await db.prepare('SELECT * FROM hifz_progress WHERE institute_id = ? AND student_id = ? ORDER BY record_date DESC LIMIT 20').bind(inst.id, student.id).all()).results;
     const notices = (await db.prepare('SELECT * FROM notices WHERE institute_id = ? AND audience IN ("all","parents","students") ORDER BY is_pinned DESC, id DESC LIMIT 10').bind(inst.id).all()).results;
     const routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? AND class_name = ? ORDER BY day_name, period_no').bind(inst.id, student.class_name).all()).results;
     const homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? AND class_name = ? ORDER BY id DESC LIMIT 15').bind(inst.id, student.class_name).all()).results;
-    return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address, fee_payment_info: inst.fee_payment_info || ('bKash / Nagad: ' + (inst.phone || 'Contact Office')), online_charge_percent: (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db), fee_payment_mode: inst.fee_payment_mode || 'manual', fee_payment_methods: inst.fee_payment_methods || 'bKash,Nagad,Rocket,Bank' }, student, attendance, fees, marks, hifz, notices, routines, homework });
+    return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address, fee_payment_info: inst.fee_payment_info || ('bKash / Nagad: ' + (inst.phone || 'Contact Office')), online_charge_percent: (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db), fee_payment_mode: inst.fee_payment_mode || 'manual', fee_payment_methods: inst.fee_payment_methods || 'bKash,Nagad,Rocket,Bank' }, student: safePublicStudent(student), attendance, fees, marks, hifz, notices, routines, homework });
   }
 
   // --- SECURE PAYMENT WEBHOOK (HMAC-SHA256 VERIFIED) ---
@@ -1166,10 +1298,21 @@ async function handleApi(request, env, url, path) {
     const b = JSON.parse(rawBody || '{}');
     const ref = String(b.payment_ref || '').trim();
     const trx = String(b.trx_id || '').trim();
-    const nextStatus = ['pending', 'paid', 'failed', 'refunded', 'under_review'].includes(b.status) ? b.status : 'paid';
+    const allowedStatuses = ['pending', 'paid', 'failed', 'refunded', 'under_review'];
+    if (!allowedStatuses.includes(String(b.status || '').toLowerCase())) return jsonRes({ error: 'Invalid payment status.' }, 400);
+    const nextStatus = String(b.status).toLowerCase();
     const pmt = ref ? await db.prepare('SELECT * FROM payments WHERE payment_ref = ?').bind(ref).first()
                     : (trx ? await db.prepare('SELECT * FROM payments WHERE lower(trx_id) = lower(?)').bind(trx).first() : null);
     if (!pmt) return jsonRes({ error: 'Payment record not found.' }, 404);
+    if (nextStatus === 'paid') {
+      const paidAmount = Number(b.amount ?? b.total_amount);
+      const expectedAmount = Number(pmt.total_amount);
+      if (!trx || !Number.isFinite(paidAmount) || Math.round(paidAmount * 100) !== Math.round(expectedAmount * 100)) {
+        await logAudit(db, 'webhook', 'system', 'WEBHOOK_PAYMENT_MISMATCH', `${pmt.payment_ref}: amount or transaction id mismatch`, request);
+        return jsonRes({ error: 'Payment amount or transaction ID does not match the pending payment.' }, 409);
+      }
+      if (b.currency && String(b.currency).toUpperCase() !== 'BDT') return jsonRes({ error: 'Unsupported payment currency.' }, 400);
+    }
     if (trx && (!pmt.trx_id || pmt.trx_id.toLowerCase() !== trx.toLowerCase())) {
       if (await isDuplicateTrxId(db, trx)) return jsonRes({ error: 'Duplicate Transaction ID rejected.' }, 409);
     }
@@ -1184,6 +1327,7 @@ async function handleApi(request, env, url, path) {
   }
 
   // --- AUTHENTICATED ROUTES ---
+  if (typeof env.JWT_SECRET !== 'string' || env.JWT_SECRET.length < 32) return jsonRes({ error: 'Authentication is not configured. Set JWT_SECRET in Cloudflare Worker Secrets.' }, 503);
   const user = await getAuthUser(request, env);
   if (!user) return jsonRes({ error: 'Unauthorized. Please login again.' }, 401);
 
@@ -1474,6 +1618,7 @@ async function handleApi(request, env, url, path) {
     if (user.role !== 'superadmin') return jsonRes({ error: 'Super Admin access required' }, 403);
 
     if (path === '/api/superadmin/seed-demo' && method === 'POST') {
+      if (env.DEMO_LOGIN_ENABLED !== 'true') return jsonRes({ error: 'Demo data seeding is disabled. Enable DEMO_LOGIN_ENABLED only for a dedicated demo environment.' }, 403);
       const summary = await seedRichDemoData(db);
       await logAudit(db, user.email, user.role, 'RESET_LIVE_DEMO_DATA', JSON.stringify(summary), request);
       return jsonRes({ ok: true, summary });
@@ -1624,35 +1769,62 @@ async function handleApi(request, env, url, path) {
     const institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
     const plans = (await db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY sort_order ASC').all()).results;
     const settingsRows = (await db.prepare('SELECT key, value FROM settings').all()).results;
-    const settings = Object.fromEntries(settingsRows.map(r => [r.key, r.value]));
-    const students = (await db.prepare('SELECT * FROM students WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
+    const settings = Object.fromEntries(settingsRows.filter(r => !/(secret|token|password|api.?key|credential|private|webhook)/i.test(String(r.key))).map(r => [r.key, r.value]));
+    if (institute && !['admin', 'superadmin'].includes(user.role)) { delete institute.api_key; delete institute.sms_api_key; }
+    let students = (await db.prepare('SELECT * FROM students WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
     const teachers = (await db.prepare('SELECT * FROM teachers WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
-    const attendance = (await db.prepare('SELECT * FROM attendance WHERE institute_id = ? ORDER BY att_date DESC, id DESC LIMIT 500').bind(instId).all()).results;
-    const fees = (await db.prepare('SELECT * FROM fees WHERE institute_id = ? ORDER BY id DESC LIMIT 500').bind(instId).all()).results;
-    const donations = (await db.prepare('SELECT * FROM donations WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(instId).all()).results;
-    const exams = (await db.prepare('SELECT * FROM exams WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
-    const marks = (await db.prepare('SELECT * FROM marks WHERE institute_id = ? ORDER BY id DESC LIMIT 1000').bind(instId).all()).results;
-    const hifz = (await db.prepare('SELECT * FROM hifz_progress WHERE institute_id = ? ORDER BY record_date DESC, id DESC LIMIT 300').bind(instId).all()).results;
+    let attendance = (await db.prepare('SELECT * FROM attendance WHERE institute_id = ? ORDER BY att_date DESC, id DESC LIMIT 500').bind(instId).all()).results;
+    let fees = (await db.prepare('SELECT * FROM fees WHERE institute_id = ? ORDER BY id DESC LIMIT 500').bind(instId).all()).results;
+    let donations = (await db.prepare('SELECT * FROM donations WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(instId).all()).results;
+    let exams = (await db.prepare('SELECT * FROM exams WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
+    let marks = (await db.prepare('SELECT * FROM marks WHERE institute_id = ? ORDER BY id DESC LIMIT 1000').bind(instId).all()).results;
+    let hifz = (await db.prepare('SELECT * FROM hifz_progress WHERE institute_id = ? ORDER BY record_date DESC, id DESC LIMIT 300').bind(instId).all()).results;
     let payroll = (await db.prepare('SELECT * FROM payroll WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(instId).all()).results;
+    let expenses = (await db.prepare('SELECT * FROM expenses WHERE institute_id = ? ORDER BY expense_date DESC, id DESC LIMIT 300').bind(instId).all()).results;
     if (user.role === 'teacher') {
       const myT = teachers.find(t => (user.email && t.email && t.email.toLowerCase() === user.email.toLowerCase()) || (user.phone && t.phone && t.phone === user.phone) || (user.name && t.name && t.name.toLowerCase() === user.name.toLowerCase()));
       payroll = myT ? payroll.filter(p => Number(p.teacher_id) === Number(myT.id)) : [];
     }
-    const expenses = (await db.prepare('SELECT * FROM expenses WHERE institute_id = ? ORDER BY expense_date DESC, id DESC LIMIT 300').bind(instId).all()).results;
     const notices = (await db.prepare('SELECT * FROM notices WHERE institute_id = ? ORDER BY is_pinned DESC, id DESC').bind(instId).all()).results;
-    const routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? ORDER BY class_name, day_name, period_no').bind(instId).all()).results;
-    const admissions = (await db.prepare('SELECT * FROM online_admissions WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
-    const homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
+    let routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? ORDER BY class_name, day_name, period_no').bind(instId).all()).results;
+    let admissions = (await db.prepare('SELECT * FROM online_admissions WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
+    let homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
     const boardingRooms = (await db.prepare('SELECT * FROM boarding_rooms WHERE institute_id = ? ORDER BY room_no ASC').bind(instId).all()).results;
     const libraryBooks = (await db.prepare('SELECT * FROM library_books WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(instId).all()).results;
     const transportRoutes = (await db.prepare('SELECT * FROM transport_routes WHERE institute_id = ? ORDER BY id DESC LIMIT 100').bind(instId).all()).results;
+    if (user.role === 'teacher') {
+      const assignedClass = String(user.assigned_class || 'ALL').trim();
+      if (assignedClass && assignedClass.toUpperCase() !== 'ALL') {
+        students = students.filter(st => String(st.class_name || '').toLowerCase() === assignedClass.toLowerCase());
+        const visibleIds = new Set(students.map(st => Number(st.id)));
+        attendance = attendance.filter(a => (a.target_type === 'student' && visibleIds.has(Number(a.target_id))) || (a.target_type === 'teacher' && Number(a.target_id) === Number(user.id)));
+        marks = marks.filter(m => visibleIds.has(Number(m.student_id)));
+        hifz = hifz.filter(h => visibleIds.has(Number(h.student_id)));
+        fees = []; donations = []; expenses = [];
+        exams = exams.filter(e => String(e.class_name || '').toLowerCase() === assignedClass.toLowerCase());
+      } else {
+        fees = []; donations = []; expenses = [];
+      }
+      admissions.length = 0;
+      if (assignedClass && assignedClass.toUpperCase() !== 'ALL') {
+        routines = routines.filter(r => String(r.class_name || '').toLowerCase() === assignedClass.toLowerCase());
+        homework = homework.filter(h => String(h.class_name || '').toLowerCase() === assignedClass.toLowerCase());
+      }
+    } else if (user.role === 'accountant') {
+      attendance = []; exams = []; marks = []; hifz = []; routines = []; homework = []; admissions = [];
+      students = students.map(st => ({ id: st.id, student_uid: st.student_uid, name: st.name, class_name: st.class_name, section: st.section, roll_no: st.roll_no, status: st.status }));
+    } else if (user.role !== 'admin' && user.role !== 'superadmin') {
+      fees = []; donations = []; expenses = []; payroll = [];
+    }
     const staffUsers = user.role === 'admin' ? (await db.prepare('SELECT id, name, email, phone, role, staff_uid, designation, assigned_class, last_login_at, login_count, login_approved, totp_enabled, status, created_at FROM users WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results : [];
     const staffActivities = user.role === 'admin' ? (await db.prepare('SELECT * FROM staff_activity_logs WHERE institute_id = ? ORDER BY id DESC LIMIT 120').bind(instId).all()).results : [];
     const staffLeaves = user.role === 'admin'
       ? (await db.prepare('SELECT * FROM staff_leaves WHERE institute_id = ? ORDER BY id DESC LIMIT 100').bind(instId).all()).results
       : (await db.prepare('SELECT * FROM staff_leaves WHERE institute_id = ? AND user_id = ? ORDER BY id DESC LIMIT 30').bind(instId, user.id).all()).results;
-    const payments = (await db.prepare('SELECT * FROM subscription_payments WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
-    const unifiedPayments = (await db.prepare('SELECT p.*, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN students s ON p.student_id = s.id WHERE p.institute_id = ? ORDER BY p.id DESC LIMIT 200').bind(instId).all()).results;
+    let payments = (await db.prepare('SELECT * FROM subscription_payments WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
+    let unifiedPayments = (await db.prepare('SELECT p.*, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN students s ON p.student_id = s.id WHERE p.institute_id = ? ORDER BY p.id DESC LIMIT 200').bind(instId).all()).results;
+    // Financial transaction details are limited to institute administrators.
+    if (!['admin', 'superadmin', 'accountant'].includes(user.role)) { payments = []; unifiedPayments = []; }
     return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments });
   }
 
@@ -1713,6 +1885,7 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/tenant/institute-profile' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
     await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, fee_charge_percent=?, fee_payment_mode=?, fee_payment_methods=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
       .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
@@ -1720,6 +1893,7 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/tenant/integration-settings' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
     await db.prepare(`UPDATE institutes SET allowed_domains=?, custom_domain=? WHERE id=?`)
       .bind(String(b.allowed_domains || '*').trim(), String(b.custom_domain || '').trim(), instId).run();
@@ -1772,6 +1946,7 @@ async function handleApi(request, env, url, path) {
 
   // Standard Tenant CRUD
   if (path === '/api/tenant/students' && method === 'POST') {
+    if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
     if (b.id) {
       await db.prepare(`UPDATE students SET name=?, father_name=?, mother_name=?, phone=?, guardian_phone=?, class_name=?, section=?, study_group=?, shift_name=?, roll_no=?, gender=?, dob=?, blood_group=?, address=?, monthly_fee=?, boarding_type=?, status=?, photo_data=? WHERE id=? AND institute_id=?`)
@@ -1784,23 +1959,26 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, student_uid: uid });
   }
   if (path.startsWith('/api/tenant/students/') && method === 'DELETE') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     await db.prepare('DELETE FROM students WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
     return jsonRes({ ok: true });
   }
 
   if (path === '/api/tenant/teachers' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
     if (b.id) {
-      await db.prepare(`UPDATE teachers SET name=?, designation=?, subject=?, phone=?, email=?, qualification=?, joining_date=?, basic_salary=?, status=? WHERE id=? AND institute_id=?`)
-        .bind(b.name, b.designation || '', b.subject || '', b.phone || '', b.email || '', b.qualification || '', b.joining_date || '', Number(b.basic_salary || 0), b.status || 'active', Number(b.id), instId).run();
+      await db.prepare(`UPDATE teachers SET name=?, designation=?, subject=?, phone=?, email=?, qualification=?, joining_date=?, basic_salary=?, status=?, photo_data=? WHERE id=? AND institute_id=?`)
+        .bind(b.name, b.designation || '', b.subject || '', b.phone || '', b.email || '', b.qualification || '', b.joining_date || '', Number(b.basic_salary || 0), b.status || 'active', String(b.photo_data || '').slice(0, 350000), Number(b.id), instId).run();
       return jsonRes({ ok: true });
     }
     const code = b.emp_code || `EMP-${Math.floor(100 + Math.random() * 900)}`;
-    await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, email, qualification, joining_date, basic_salary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(instId, code, b.name, b.designation || 'Teacher', b.subject || '', b.phone || '', b.email || '', b.qualification || '', b.joining_date || todayISO(), Number(b.basic_salary || 0)).run();
+    await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, email, qualification, joining_date, basic_salary, photo_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(instId, code, b.name, b.designation || 'Teacher', b.subject || '', b.phone || '', b.email || '', b.qualification || '', b.joining_date || todayISO(), Number(b.basic_salary || 0), String(b.photo_data || '').slice(0, 350000)).run();
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/teachers/') && method === 'DELETE') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     await db.prepare('DELETE FROM teachers WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
     return jsonRes({ ok: true });
   }
@@ -1810,8 +1988,8 @@ async function handleApi(request, env, url, path) {
     const lat = Number(b.lat);
     const lng = Number(b.lng);
     const selfie = String(b.selfie_data || '').trim();
-    if (!selfie.startsWith('data:image/')) {
-      return jsonRes({ error: 'Live camera selfie photo is required for anti-fake check-in.' }, 400);
+    if (selfie.length > 350000 || !/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(selfie)) {
+      return jsonRes({ error: 'A valid JPEG or PNG camera selfie (maximum 250 KB) is required.' }, 400);
     }
     const inst = await db.prepare('SELECT campus_lat, campus_lng, campus_radius_m FROM institutes WHERE id = ?').bind(instId).first();
     let distText = 'GPS Recorded';
@@ -1845,6 +2023,25 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, message: `Check-in verified! ${distText} at ${bdTime}`, distance: distText });
   }
 
+  if (path === '/api/tenant/attendance/face-checkin' && method === 'POST') {
+    const b = await request.json();
+    const targetType = b.target_type === 'teacher' ? 'teacher' : 'student';
+    const targetId = Number(b.target_id || 0);
+    const attDate = String(b.att_date || todayISO()).trim();
+    const score = Math.min(100, Math.max(0, Math.round(Number(b.match_score || 0))));
+    const clsName = String(b.class_name || '').trim();
+    if (!targetId) return jsonRes({ error: 'Valid student or teacher ID is required.' }, 400);
+    const existing = await db.prepare('SELECT id FROM attendance WHERE institute_id = ? AND target_type = ? AND target_id = ? AND att_date = ?')
+      .bind(instId, targetType, targetId, attDate).first();
+    if (existing) {
+      return jsonRes({ ok: true, already_marked: true, message: 'Already marked present today.' });
+    }
+    const note = `2D Face-Unlock Verified (${score}% match)`;
+    await db.prepare('INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(instId, targetType, targetId, clsName, attDate, 'present', note).run();
+    await logAudit(db, user.email, user.role, 'FACE_UNLOCK_ATTENDANCE', `${targetType} #${targetId} | ${attDate} | Match ${score}%`, request);
+    return jsonRes({ ok: true, already_marked: false, match_score: score });
+  }
   if (path === '/api/tenant/attendance/bulk' && method === 'POST') {
     const b = await request.json();
     const attDate = b.att_date || todayISO();
@@ -1857,6 +2054,7 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/tenant/fees' && method === 'POST') {
+    if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
     const b = await request.json();
     const amount = Number(b.amount || 0);
     const paid = Number(b.paid_amount ?? amount);
@@ -1868,11 +2066,13 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, receipt_no: rcp });
   }
   if (path.startsWith('/api/tenant/fees/') && method === 'DELETE') {
+    if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
     await db.prepare('DELETE FROM fees WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
     return jsonRes({ ok: true });
   }
 
   if (path === '/api/tenant/donations' && method === 'POST') {
+    if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
     const b = await request.json();
     const rcp = `DON-${Date.now().toString().slice(-6)}`;
     await db.prepare(`INSERT INTO donations (institute_id, receipt_no, donor_name, donor_phone, fund_type, amount, method, donation_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -1920,6 +2120,7 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/tenant/payroll' && method === 'POST') {
+    if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
     const b = await request.json();
     const basic = Number(b.basic_salary || 0), bonus = Number(b.bonus || 0), ded = Number(b.deduction || 0);
     await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date, method, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -1927,11 +2128,13 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/payroll/') && method === 'DELETE') {
+    if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
     await db.prepare('DELETE FROM payroll WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
     return jsonRes({ ok: true });
   }
 
   if (path === '/api/tenant/expenses' && method === 'POST') {
+    if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
     const b = await request.json();
     await db.prepare(`INSERT INTO expenses (institute_id, category, title, amount, expense_date, method, note) VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .bind(instId, b.category || 'General', b.title, Number(b.amount || 0), b.expense_date || todayISO(), b.method || 'Cash', b.note || '').run();
@@ -2148,6 +2351,7 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, imported });
   }
   if (path === '/api/tenant/teachers/bulk-import' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
     const rows = Array.isArray(b.rows) ? b.rows : [];
     let imported = 0;
@@ -2202,6 +2406,7 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, created, skipped });
   }
   if (path === '/api/tenant/students/promote' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
     const fromCls = String(b.from_class || '').trim();
     const toCls = String(b.to_class || '').trim();
