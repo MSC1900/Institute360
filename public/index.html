@@ -5157,6 +5157,48 @@ $inst = $data['institute'];
       renderDefaulterRows();
     }
 
+    async function payAllDefaulterDue(studentId, totalDue) {
+      const bn = state.lang === 'bn';
+      const st = (state.tenant?.students || []).find(s => Number(s.id) === Number(studentId));
+      if (!confirm(bn ? `"${st?.name || 'শিক্ষার্থী'}"-এর মোট ৳${Number(totalDue).toLocaleString()} বকেয়া একসাথে পরিশোধ (Paid) করবেন?` : `Mark all ৳${Number(totalDue).toLocaleString()} due fees for "${st?.name || 'student'}" as PAID?`)) return;
+      const method = prompt(bn ? 'পেমেন্ট মাধ্যম লিখুন (Cash / bKash / Nagad / Bank):' : 'Payment Method (Cash / bKash / Nagad / Bank):', 'Cash');
+      if (method === null) return;
+      try {
+        const res = await api('/api/tenant/fees/pay-all-due', { method: 'POST', body: JSON.stringify({ student_id: studentId, method: method || 'Cash' }) });
+        await loadTenant();
+        renderDefaulterRows();
+        toast(bn ? `${res.count}টি বকেয়া (৳${Number(res.total_paid).toLocaleString()}) পরিশোধ হয়েছে!` : `Cleared ${res.count} due bills (৳${Number(res.total_paid).toLocaleString()})!`);
+        if (confirm(bn ? 'কম্বাইন্ড QR রসিদ প্রিন্ট করবেন?' : 'Print Combined QR Receipt now?')) {
+          const inst = state.tenant.institute || {};
+          const qrUri = makeQrDataUri(window.location.origin + '/?verify=' + encodeURIComponent(res.receipt_no || '') + '&code=' + encodeURIComponent(inst.code || ''));
+          printHtml(`
+            <div style="max-width:540px;margin:0 auto;border:2px solid #0A2647;border-radius:12px;padding:22px;font-family:sans-serif;color:#0F172A;">
+              <div style="text-align:center;border-bottom:2px solid #0A2647;padding-bottom:12px;margin-bottom:14px;">
+                <h2 style="margin:0;color:#0A2647;font-size:20px;">${esc(inst.name_en || '')}</h2>
+                ${inst.name_bn ? `<div style="color:#1B8A2F;font-weight:700;font-size:15px;">${esc(inst.name_bn)}</div>` : ''}
+                <div style="display:inline-block;margin-top:8px;background:#1B8A2F;color:#fff;padding:4px 16px;border-radius:999px;font-size:12px;font-weight:700;">COMBINED DUE SETTLEMENT RECEIPT</div>
+              </div>
+              <table style="width:100%;font-size:13px;margin-bottom:14px;">
+                <tr><td><strong>Ref Receipt:</strong> ${esc(res.receipt_no)}</td><td style="text-align:right;"><strong>Date:</strong> ${esc(res.paid_date)}</td></tr>
+                <tr><td><strong>Student:</strong> ${esc(st?.name || '')} (${esc(st?.student_uid || '')})</td><td style="text-align:right;"><strong>Class:</strong> ${esc(st?.class_name || '')} (Roll ${esc(formatRoll(st?.roll_no))})</td></tr>
+              </table>
+              <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;" border="1" bordercolor="#CBD5E1">
+                <thead><tr style="background:#0A2647;color:#fff;"><th style="padding:8px;text-align:left;">Cleared Months / Bills (${res.count})</th><th style="padding:8px;text-align:right;">Paid (BDT)</th></tr></thead>
+                <tbody>
+                  <tr><td style="padding:8px;">${esc(res.months)}</td><td style="padding:8px;text-align:right;font-weight:800;color:#15803D;">৳${Number(res.total_paid).toLocaleString()}</td></tr>
+                  <tr style="background:#ECFDF5;font-weight:700;"><td style="padding:8px;">Payment Method: ${esc(res.method)}</td><td style="padding:8px;text-align:right;color:#15803D;">STATUS: PAID</td></tr>
+                </tbody>
+              </table>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;">
+                <div style="display:flex;align-items:center;gap:8px;"><img src="${qrUri}" alt="QR" style="width:66px;height:66px;border:1px solid #CBD5E1;border-radius:6px;padding:2px;" /><div style="font-size:10.5px;color:#0A2647;font-weight:700;">Scan QR to Verify</div></div>
+                <div style="border-top:1px solid #64748B;padding-top:5px;width:155px;text-align:center;font-size:12px;">Received By</div>
+              </div>
+            </div>
+          `, '@page { size: A5 portrait; margin: 10mm; }');
+        }
+      } catch (err) { toast(err.message); }
+    }
+
     function renderDefaulterRows() {
       const minB = Number(document.getElementById('defMinBills')?.value || 1);
       const cls = document.getElementById('defClassFilter')?.value || '';
@@ -5183,7 +5225,7 @@ $inst = $data['institute'];
                   <td><span class="badge badge-amber">${r.count} bill(s)</span><br><small>${esc(r.labels)}</small></td>
                   <td><strong style="color:var(--rose);">৳${r.totalDue.toLocaleString()}</strong></td>
                   <td>
-                    ${waPh ? `<a class="btn btn-success btn-sm" target="_blank" href="https://wa.me/${formatBdWaPhone(waPh)}?text=${encMsg}">${ico('phone')} WA</a> <button class="btn btn-outline btn-sm" onclick="sendGatewaySms('${waPh}', decodeURIComponent('${encMsg}'))">SMS</button>` : '<small>No phone</small>'}
+                    ${waPh ? `<button class="btn btn-primary btn-sm" onclick="payAllDefaulterDue(${r.student.id},${r.totalDue})">${ico('check')} ${state.lang==='bn'?'সব পরিশোধ':'Pay All'}</button> <a class="btn btn-success btn-sm" target="_blank" href="https://wa.me/${formatBdWaPhone(waPh)}?text=${encMsg}">${ico('phone')} WA</a> <button class="btn btn-outline btn-sm" onclick="sendGatewaySms('${waPh}', decodeURIComponent('${encMsg}'))">SMS</button>` : '<small>No phone</small>'}
                   </td>
                 </tr>
               `;
