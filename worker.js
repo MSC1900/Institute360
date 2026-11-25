@@ -400,6 +400,28 @@ async function checkPlanFeature(db, inst, featureKey, userRole = '') {
   return { ok: true, plan };
 }
 
+async function validatePromoCode(db, rawCode, baseAmount) {
+  const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!code) return { ok: false, error: 'Promo code is empty.' };
+  const p = await db.prepare('SELECT * FROM promo_codes WHERE upper(code) = ?').bind(code).first();
+  if (!p) return { ok: false, error: 'Invalid promo code.' };
+  if (Number(p.is_active) !== 1) return { ok: false, error: 'This promo code is currently paused.' };
+  if (p.expires_at && p.expires_at < todayISO()) return { ok: false, error: 'This promo code has expired.' };
+  if (Number(p.max_uses || 0) > 0 && Number(p.used_count || 0) >= Number(p.max_uses)) {
+    return { ok: false, error: 'This promo code has reached its maximum usage limit.' };
+  }
+  const base = Math.max(0, Number(baseAmount || 0));
+  let disc = 0;
+  if (p.discount_type === 'fixed') {
+    disc = Math.min(base, Math.max(0, Math.round(Number(p.discount_value || 0))));
+  } else {
+    const pct = Math.min(90, Math.max(0, Number(p.discount_value || 0)));
+    disc = Math.round((base * pct) / 100);
+  }
+  const finalBase = Math.max(100, base - disc);
+  return { ok: true, promo: p, code: p.code, discount_type: p.discount_type, discount_value: Number(p.discount_value || 0), discount_amount: disc, final_base: finalBase };
+}
+
 async function sendOwnerAlert(db, title, details) {
   try {
     const rows = (await db.prepare("SELECT key, value FROM settings WHERE key IN ('telegram_bot_token','telegram_chat_id','whatsapp_webhook_url')").all()).results || [];
@@ -506,7 +528,9 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE users ADD COLUMN last_login_ip TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0`,
-    `ALTER TABLE users ADD COLUMN assigned_class TEXT DEFAULT 'ALL'`
+    `ALTER TABLE users ADD COLUMN assigned_class TEXT DEFAULT 'ALL'`,
+    `ALTER TABLE promo_codes ADD COLUMN partner_name TEXT DEFAULT ''`,
+    `ALTER TABLE promo_codes ADD COLUMN commission_percent REAL NOT NULL DEFAULT 0`
   ];
   for (const sql of alters) { try { await db.prepare(sql).run(); } catch {} }
   const indexes = [
@@ -521,7 +545,10 @@ async function ensureDbInitialized(db, env = {}) {
     `CREATE INDEX IF NOT EXISTS idx_admissions_inst_st ON online_admissions (institute_id, status)`,
     `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at)`,
     `CREATE TABLE IF NOT EXISTS trash_bin (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, entity_type TEXT NOT NULL, record_id INTEGER NOT NULL, title TEXT DEFAULT '', record_json TEXT NOT NULL, delete_reason TEXT DEFAULT '', deleted_by_email TEXT DEFAULT '', deleted_by_name TEXT DEFAULT '', deleted_at TEXT DEFAULT (datetime('now')), expires_at TEXT NOT NULL)`,
-    `CREATE INDEX IF NOT EXISTS idx_trash_inst ON trash_bin (institute_id, expires_at DESC)`
+    `CREATE INDEX IF NOT EXISTS idx_trash_inst ON trash_bin (institute_id, expires_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS promo_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, discount_type TEXT NOT NULL DEFAULT 'percent', discount_value REAL NOT NULL DEFAULT 10, max_uses INTEGER NOT NULL DEFAULT 0, used_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT DEFAULT '', note TEXT DEFAULT '', partner_name TEXT DEFAULT '', commission_percent REAL NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE INDEX IF NOT EXISTS idx_promo_code ON promo_codes (code, is_active)`,
+    `CREATE TABLE IF NOT EXISTS partner_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, promo_id INTEGER NOT NULL, promo_code TEXT NOT NULL, partner_name TEXT DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', paid_date TEXT NOT NULL, paid_by TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`
   ];
   for (const sql of indexes) { try { await db.prepare(sql).run(); } catch {} }
   try { await db.prepare("INSERT OR IGNORE INTO schema_migrations (version) VALUES ('v101_enterprise_5phase')").run(); } catch {}
@@ -1433,21 +1460,40 @@ async function handleApi(request, env, url, path) {
     const userRes = await db.prepare(`INSERT INTO users (institute_id, role, name, email, phone, password_hash, login_approved) VALUES (?, 'admin', ?, ?, ?, ?, 0)`)
       .bind(instId, String(b.principal_name || b.name_en).trim(), email, String(b.phone || '').trim(), passHash).run();
 
+    let promoTag = '';
     if (hasPayment) {
-      const baseAmount = b.billing_cycle === 'yearly' ? (plan?.price_yearly || 15000) : (plan?.price_monthly || 1500);
+      let baseAmount = b.billing_cycle === 'yearly' ? (plan?.price_yearly || 15000) : (plan?.price_monthly || 1500);
+      if (b.promo_code && String(b.promo_code).trim()) {
+        const pr = await validatePromoCode(db, b.promo_code, baseAmount);
+        if (pr.ok) {
+          baseAmount = pr.final_base;
+          promoTag = `[PROMO:${pr.code} -৳${pr.discount_amount}] `;
+          await db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').bind(pr.promo.id).run();
+        }
+      }
       const pct = await getOnlineChargePct(db);
       const calc = calcOnlineTotal(baseAmount, pct);
       const pRef = genPayRef('SUB');
       await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
-        .bind(pRef, instId, userRes.meta?.last_row_id || null, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), `Initial signup | Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount}`).run();
+        .bind(pRef, instId, userRes.meta?.last_row_id || null, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), `${promoTag}Initial signup | Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount}`).run();
       await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`)
-        .bind(instId, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', calc.total_amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), `Initial signup (+${calc.charge_percent}% online charge)`).run();
+        .bind(instId, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', calc.total_amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), `${promoTag}Initial signup (+${calc.charge_percent}% online charge)`).run();
     }
 
     const institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
     await logAudit(db, email, 'admin', 'SIGNUP_PENDING_FIRST_LOGIN', `Institute ${code}`, request);
     await sendOwnerAlert(db, 'New Institute Registration', `Institute: ${b.name_en} (${code})\nType: ${b.type || 'school'}\nPhone: ${b.phone || '-'} | Email: ${email}\nTrxID: ${b.trx_id || '14-Day Free Trial'}`);
     return jsonRes({ ok: true, pending_approval: true, institute_code: code, message: 'Registration submitted! Your first login is pending Super Admin approval.', institute }, 201);
+  }
+
+  if (path === '/api/public/promo-check' && method === 'GET') {
+    const code = url.searchParams.get('code') || '';
+    const amount = Number(url.searchParams.get('amount') || 0);
+    const res = await validatePromoCode(db, code, amount);
+    if (!res.ok) return jsonRes({ error: res.error }, 400);
+    const pct = await getOnlineChargePct(db);
+    const calc = calcOnlineTotal(res.final_base, pct);
+    return jsonRes({ ok: true, code: res.code, discount_type: res.discount_type, discount_value: res.discount_value, discount_amount: res.discount_amount, final_base: res.final_base, note: res.promo.note || '', ...calc });
   }
 
   if (path === '/api/public/inquiry' && method === 'POST') {
@@ -1710,6 +1756,13 @@ async function handleApi(request, env, url, path) {
       baseAmt = Number(b.base_amount || b.amount || 0);
       if (baseAmt <= 0) return jsonRes({ error: 'Valid base amount is required.' }, 400);
     }
+    if (b.promo_code && String(b.promo_code).trim()) {
+      const pr = await validatePromoCode(db, b.promo_code, baseAmt);
+      if (!pr.ok) return jsonRes({ error: pr.error }, 400);
+      baseAmt = pr.final_base;
+      noteStr = `[PROMO:${pr.code} -৳${pr.discount_amount}] ` + noteStr;
+      await db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').bind(pr.promo.id).run();
+    }
     const pct = await getOnlineChargePct(db);
     const calc = calcOnlinePayment(baseAmt, pct);
     const pRef = `PAY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
@@ -1966,7 +2019,20 @@ async function handleApi(request, env, url, path) {
       const auditLogs = (await db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 100').all()).results;
       const autoBackups = (await db.prepare('SELECT id, backup_date, summary_text, created_at FROM auto_backups ORDER BY id DESC LIMIT 14').all()).results;
       const unifiedPayments = (await db.prepare('SELECT p.*, i.name_en as institute_name, i.code as institute_code, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id LEFT JOIN students s ON p.student_id = s.id ORDER BY p.id DESC LIMIT 200').all()).results;
-      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups });
+      const rawPromos = (await db.prepare('SELECT * FROM promo_codes ORDER BY id DESC LIMIT 100').all()).results || [];
+      const partnerPayouts = (await db.prepare('SELECT * FROM partner_payouts ORDER BY id DESC LIMIT 100').all()).results || [];
+      const promoCodes = rawPromos.map(pc => {
+        const tag = `[PROMO:${String(pc.code || '').toUpperCase()} `;
+        const matched = unifiedPayments.filter(up => String(up.note || '').toUpperCase().includes(tag));
+        const approvedSales = matched.filter(up => ['approved', 'paid'].includes(String(up.status || '').toLowerCase())).reduce((s, x) => s + Number(x.base_amount || x.total_amount || 0), 0);
+        const pendingSales = matched.filter(up => ['pending', 'under_review'].includes(String(up.status || '').toLowerCase())).reduce((s, x) => s + Number(x.base_amount || x.total_amount || 0), 0);
+        const commPct = Math.min(50, Math.max(0, Number(pc.commission_percent || 0)));
+        const earnedCommission = Math.round((approvedSales * commPct) / 100);
+        const paidCommission = partnerPayouts.filter(pp => Number(pp.promo_id) === Number(pc.id)).reduce((s, x) => s + Number(x.amount || 0), 0);
+        const dueCommission = Math.max(0, earnedCommission - paidCommission);
+        return { ...pc, sales_count: matched.length, approved_sales: approvedSales, pending_sales: pendingSales, earned_commission: earnedCommission, paid_commission: paidCommission, due_commission: dueCommission };
+      });
+      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups, promoCodes, partnerPayouts });
     }
 
     if (path === '/api/superadmin/institute-action' && method === 'POST') {
@@ -2137,6 +2203,48 @@ async function handleApi(request, env, url, path) {
       const channels = await sendOwnerAlert(db, 'Test Notification', 'Your Institute360 Telegram / WhatsApp auto-alert integration is active!');
       if (!channels.length) return jsonRes({ error: 'Configure Telegram Bot Token + Chat ID or WhatsApp Webhook URL first, then Save.' }, 400);
       return jsonRes({ ok: true, channels });
+    }
+
+    if (path === '/api/superadmin/promo-codes' && method === 'POST') {
+      const b = await request.json();
+      const code = String(b.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      if (code.length < 3) return jsonRes({ error: 'Promo code must be at least 3 characters (letters/numbers).' }, 400);
+      const dType = b.discount_type === 'fixed' ? 'fixed' : 'percent';
+      const dVal = Math.max(1, Number(b.discount_value || 10));
+      const maxUses = Math.max(0, Number(b.max_uses || 0));
+      const exp = String(b.expires_at || '').trim();
+      const note = String(b.note || '').trim().slice(0, 160);
+      const partnerName = String(b.partner_name || '').trim().slice(0, 120);
+      const commPct = Math.min(50, Math.max(0, Number(b.commission_percent || 0)));
+      await db.prepare(`INSERT INTO promo_codes (code, discount_type, discount_value, max_uses, expires_at, note, partner_name, commission_percent, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_type=excluded.discount_type, discount_value=excluded.discount_value, max_uses=excluded.max_uses, expires_at=excluded.expires_at, note=excluded.note, partner_name=excluded.partner_name, commission_percent=excluded.commission_percent, is_active=1`)
+        .bind(code, dType, dVal, maxUses, exp, note, partnerName, commPct).run();
+      await logAudit(db, user.email, user.role, 'PROMO_CODE_SAVED', `${code} (${dType === 'fixed' ? '৳' + dVal : dVal + '%'})`, request);
+      return jsonRes({ ok: true, code });
+    }
+
+    if (path === '/api/superadmin/promo-codes/action' && method === 'POST') {
+      const b = await request.json();
+      const pid = Number(b.id);
+      if (b.action === 'delete') {
+        await db.prepare('DELETE FROM promo_codes WHERE id = ?').bind(pid).run();
+      } else if (b.action === 'toggle') {
+        await db.prepare('UPDATE promo_codes SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?').bind(pid).run();
+      }
+      return jsonRes({ ok: true });
+    }
+
+    if (path === '/api/superadmin/partner-payouts' && method === 'POST') {
+      const b = await request.json();
+      const promoId = Number(b.promo_id || 0);
+      const amt = Math.round(Number(b.amount || 0));
+      if (!promoId || amt <= 0) return jsonRes({ error: 'Valid promo code and payout amount required.' }, 400);
+      const pc = await db.prepare('SELECT * FROM promo_codes WHERE id = ?').bind(promoId).first();
+      if (!pc) return jsonRes({ error: 'Promo code not found.' }, 404);
+      const paidDate = String(b.paid_date || todayISO()).trim();
+      await db.prepare(`INSERT INTO partner_payouts (promo_id, promo_code, partner_name, amount, method, trx_id, note, paid_date, paid_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(pc.id, pc.code, pc.partner_name || 'Partner', amt, String(b.method || 'bKash').trim(), String(b.trx_id || '').trim(), String(b.note || '').trim().slice(0, 180), paidDate, user.email).run();
+      await logAudit(db, user.email, user.role, 'PARTNER_COMMISSION_PAID', `${pc.code} (${pc.partner_name || 'Partner'}) | ৳${amt} via ${b.method || 'bKash'}`, request);
+      return jsonRes({ ok: true });
     }
   }
 
@@ -2485,7 +2593,7 @@ async function handleApi(request, env, url, path) {
     await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
       .bind(pRef, instId, user.id, plan.id, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), noteStr).run();
     await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'under_review')`)
-      .bind(instId, plan.id, cycle, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), `Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount} | ${String(b.note || '')}`).run();
+      .bind(instId, plan.id, cycle, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), `${noteStr}Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount}`).run();
     await logAudit(db, user.email, user.role, 'SUBSCRIPTION_PAYMENT_SUBMITTED', `${pRef} | TrxID: ${trx} | ৳${calc.total_amount}`, request);
     await sendOwnerAlert(db, 'New Subscription Payment', `Ref: ${pRef}\nAmount: ৳${calc.total_amount} (${String(b.method || 'bKash')})\nTrxID: ${trx}\nBy: ${user.email}`);
     return jsonRes({ ok: true, payment_ref: pRef, ...calc });
