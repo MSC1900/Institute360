@@ -1568,10 +1568,10 @@
         } else if (state.view === 'superadmin') {
           bottomNav.className = 'mobile-bottom-nav active-bar';
           bottomNav.innerHTML = `
-            <button class="${state.tab==='saInstitutes'?'active':''}" onclick="state.tab='saInstitutes';render()"><span class="ico">${ico('building')}</span><span>Institutes</span></button>
-            <button class="${state.tab==='saPayments'?'active':''}" onclick="state.tab='saPayments';render()"><span class="ico">${ico('cash')}</span><span>Payments</span></button>
-            <button class="${state.tab==='saLeads'?'active':''}" onclick="state.tab='saLeads';render()"><span class="ico">${ico('inbox')}</span><span>Leads</span></button>
-            <button class="${state.tab==='saSettings'?'active':''}" onclick="state.tab='saSettings';render()"><span class="ico">${ico('settings')}</span><span>Settings</span></button>
+            <button class="${state.tab==='saInstitutes'?'active':''}" onclick="setTab('saInstitutes')"><span class="ico">${ico('building')}</span><span>Institutes</span></button>
+            <button class="${state.tab==='saPayments'?'active':''}" onclick="setTab('saPayments')"><span class="ico">${ico('cash')}</span><span>Payments</span></button>
+            <button class="${state.tab==='saLeads'?'active':''}" onclick="setTab('saLeads')"><span class="ico">${ico('inbox')}</span><span>Leads</span></button>
+            <button class="${state.tab==='saSettings'?'active':''}" onclick="setTab('saSettings')"><span class="ico">${ico('settings')}</span><span>Settings</span></button>
             <button onclick="toggleSidebar()"><span class="ico">${ico('menu')}</span><span>Menu</span></button>
           `;
         } else {
@@ -1601,6 +1601,7 @@
     }
 
     function render() {
+      toggleSidebar(false);
       renderTopbar();
       const root = document.getElementById('app');
       const fc = document.getElementById('floatingContact');
@@ -2186,12 +2187,12 @@
               <div class="sidebar-inst-name">Super Admin</div>
               <div class="sidebar-inst-meta"><span>Institute360 SaaS Owner</span></div>
             </div>
-            <button class="nav-item ${state.tab === 'saInstitutes' ? 'active' : ''}" onclick="state.tab='saInstitutes';render()">${ico('building')} ${t('saInstitutes')}</button>
-            <button class="nav-item ${state.tab === 'saPayments' ? 'active' : ''}" onclick="state.tab='saPayments';render()">${ico('cash')} ${t('saPayments')} ${pendingPay ? `<span class="badge badge-amber">${pendingPay}</span>` : ''}</button>
-            <button class="nav-item ${state.tab === 'saPlans' ? 'active' : ''}" onclick="state.tab='saPlans';render()">${ico('grid')} ${t('saPlans')}</button>
-            <button class="nav-item ${state.tab === 'saLeads' ? 'active' : ''}" onclick="state.tab='saLeads';render()">${ico('inbox')} ${t('saLeads')} ${(state.sa.leads||[]).filter(l=>l.status==='new').length ? `<span class="badge badge-amber">${(state.sa.leads||[]).filter(l=>l.status==='new').length}</span>` : ''}</button>
-            <button class="nav-item ${state.tab === 'saSecurity' ? 'active' : ''}" onclick="state.tab='saSecurity';render()">${ico('shield')} ${t('saSecurity')}</button>
-            <button class="nav-item ${state.tab === 'saSettings' ? 'active' : ''}" onclick="state.tab='saSettings';render()">${ico('settings')} ${t('saSettings')}</button>
+            <button class="nav-item ${state.tab === 'saInstitutes' ? 'active' : ''}" onclick="setTab('saInstitutes')">${ico('building')} ${t('saInstitutes')}</button>
+            <button class="nav-item ${state.tab === 'saPayments' ? 'active' : ''}" onclick="setTab('saPayments')">${ico('cash')} ${t('saPayments')} ${pendingPay ? `<span class="badge badge-amber">${pendingPay}</span>` : ''}</button>
+            <button class="nav-item ${state.tab === 'saPlans' ? 'active' : ''}" onclick="setTab('saPlans')">${ico('grid')} ${t('saPlans')}</button>
+            <button class="nav-item ${state.tab === 'saLeads' ? 'active' : ''}" onclick="setTab('saLeads')">${ico('inbox')} ${t('saLeads')} ${(state.sa.leads||[]).filter(l=>l.status==='new').length ? `<span class="badge badge-amber">${(state.sa.leads||[]).filter(l=>l.status==='new').length}</span>` : ''}</button>
+            <button class="nav-item ${state.tab === 'saSecurity' ? 'active' : ''}" onclick="setTab('saSecurity')">${ico('shield')} ${t('saSecurity')}</button>
+            <button class="nav-item ${state.tab === 'saSettings' ? 'active' : ''}" onclick="setTab('saSettings')">${ico('settings')} ${t('saSettings')}</button>
           </aside>
           <main class="main-content">${body}</main>
         </div>
