@@ -1,4 +1,4 @@
-// Institute360 v98 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v101 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -28,6 +28,8 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS lead_inquiries (id INTEGER PRIMARY KEY AUTOINCREMENT, inquiry_type TEXT NOT NULL DEFAULT 'demo', name TEXT NOT NULL, institute_name TEXT DEFAULT '', phone TEXT NOT NULL, division TEXT DEFAULT 'Chattogram', message TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'new', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor_email TEXT NOT NULL, actor_role TEXT DEFAULT '', action TEXT NOT NULL, target TEXT DEFAULT '', ip_address TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, fail_count INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS error_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT DEFAULT '', method TEXT DEFAULT '', message TEXT DEFAULT '', actor_email TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS boarding_rooms (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, room_no TEXT NOT NULL, building_name TEXT DEFAULT 'Main Boarding', capacity INTEGER DEFAULT 10, warden_name TEXT DEFAULT '', monthly_seat_fee INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS staff_activity_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, staff_uid TEXT DEFAULT '', actor_name TEXT DEFAULT '', actor_email TEXT NOT NULL, actor_role TEXT DEFAULT '', action TEXT NOT NULL, details TEXT DEFAULT '', ip_address TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS staff_leaves (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, user_id INTEGER NOT NULL, staff_uid TEXT DEFAULT '', staff_name TEXT NOT NULL, staff_role TEXT DEFAULT 'teacher', from_date TEXT NOT NULL, to_date TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT (datetime('now')))`,
@@ -61,26 +63,55 @@ function securityHeaders(isPublicWidget = false) {
     'X-XSS-Protection': '1; mode=block',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
-    'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=()'
+    'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'X-Permitted-Cross-Domain-Policies': 'none'
   };
   if (!isPublicWidget) h['X-Frame-Options'] = 'SAMEORIGIN';
   return h;
 }
 
-function jsonRes(data, status = 200, extraHeaders = {}, isPublicWidget = false) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Institute-Key',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'X-Robots-Tag': 'noindex, nofollow',
-      ...securityHeaders(isPublicWidget),
-      ...extraHeaders
-    }
+function parseCookies(request) {
+  const raw = request.headers.get('Cookie') || '';
+  const out = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+function makeSessionCookies(token, csrfToken, isHttps = true, maxAge = 86400) {
+  const sec = isHttps ? '; Secure' : '';
+  return [
+    `i360_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${sec}`,
+    `i360_csrf=${encodeURIComponent(csrfToken)}; Path=/; SameSite=Lax; Max-Age=${maxAge}${sec}`
+  ];
+}
+function clearSessionCookies(isHttps = true) {
+  const sec = isHttps ? '; Secure' : '';
+  return [
+    `i360_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${sec}`,
+    `i360_csrf=; Path=/; SameSite=Lax; Max-Age=0${sec}`
+  ];
+}
+
+function jsonRes(data, status = 200, extraOrCookies = {}, isPublicWidget = false) {
+  const isArr = Array.isArray(extraOrCookies);
+  const extraHeaders = isArr ? {} : (extraOrCookies || {});
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Institute-Key, X-CSRF-Token',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'X-Robots-Tag': 'noindex, nofollow',
+    ...securityHeaders(isPublicWidget),
+    ...extraHeaders
   });
+  if (isArr) {
+    for (const c of extraOrCookies) headers.append('Set-Cookie', c);
+  }
+  return new Response(JSON.stringify(data), { status, headers });
 }
 
 function padRoll(r) { const s = String(r ?? '').trim(); if (!s) return '01'; return /^\d+$/.test(s) ? s.padStart(2, '0') : s; }
@@ -405,6 +436,20 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE users ADD COLUMN assigned_class TEXT DEFAULT 'ALL'`
   ];
   for (const sql of alters) { try { await db.prepare(sql).run(); } catch {} }
+  const indexes = [
+    `CREATE INDEX IF NOT EXISTS idx_students_inst_cls ON students (institute_id, class_name, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_teachers_inst ON teachers (institute_id, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_attendance_inst_date ON attendance (institute_id, att_date, target_type)`,
+    `CREATE INDEX IF NOT EXISTS idx_fees_inst_stu ON fees (institute_id, student_id, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_payments_inst_st ON payments (institute_id, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_payments_trx ON payments (trx_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_payroll_inst_tc ON payroll (institute_id, teacher_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_marks_inst_ex_st ON marks (institute_id, exam_id, student_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_admissions_inst_st ON online_admissions (institute_id, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at)`
+  ];
+  for (const sql of indexes) { try { await db.prepare(sql).run(); } catch {} }
+  try { await db.prepare("INSERT OR IGNORE INTO schema_migrations (version) VALUES ('v101_enterprise_5phase')").run(); } catch {}
 
   const existingPlans = await db.prepare('SELECT COUNT(*) as c FROM plans').first();
   if (!existingPlans || existingPlans.c === 0) {
@@ -418,6 +463,7 @@ async function ensureDbInitialized(db, env = {}) {
       await db.prepare("UPDATE plans SET features_en = ?, features_bn = ?, max_students = 10000, max_teachers = 500 WHERE code = 'enterprise'").bind('Everything in Standard|Up to 10,000 Students|Up to 500 Teachers|Multi-branch Management|Advanced Analytics|Priority Support|API Integration', 'Standard-এর সব সুবিধা|সর্বোচ্চ ১০,০০০ শিক্ষার্থী (Up to 10,000 Students)|সর্বোচ্চ ৫০০ শিক্ষক (Up to 500 Teachers)|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (Multi-branch Management)|অ্যাডভান্সড অ্যানালিটিক্স (Advanced Analytics)|প্রায়োরিটি সাপোর্ট (Priority Support)|API ইন্টিগ্রেশন (API Integration)').run();
       await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('plans_v86_synced', '1')").run();
     }
+    await db.prepare("UPDATE settings SET value = '+8801935149079' WHERE key = 'support_whatsapp' AND (value = '+8801700000000' OR value = '01700000000' OR value = '')").run();
   } catch {}
   // Disable legacy shared demo accounts by default, including accounts seeded by older releases.
   if (env.DEMO_LOGIN_ENABLED === 'true') {
@@ -469,7 +515,7 @@ async function seedInitialData(db, env = {}) {
     ['nagad_number', '01800-000000 (Personal)'],
     ['rocket_number', '01900-000000'],
     ['bank_info', 'Islami Bank Bangladesh PLC — A/C: 2050-000000000'],
-    ['support_whatsapp', '+8801700000000'],
+    ['support_whatsapp', '+8801935149079'],
     ['support_email', 'support@institute360.com'],
     ['demo_video_url', ''],
     ['client_testimonial', ''],
@@ -566,12 +612,18 @@ async function seedInitialData(db, env = {}) {
 
 async function getAuthUser(request, env) {
   const authHeader = request.headers.get('Authorization') || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  let token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  let viaCookie = false;
+  if (!token) {
+    const cookies = parseCookies(request);
+    if (cookies.i360_session) { token = cookies.i360_session; viaCookie = true; }
+  }
   if (!token) return null;
   const payload = await verifyToken(token, env.JWT_SECRET);
   if (!payload || !payload.uid) return null;
   const user = await env.DB.prepare('SELECT id, institute_id, role, name, email, phone, staff_uid, designation, assigned_class, last_login_at, login_count, status FROM users WHERE id = ?').bind(payload.uid).first();
   if (!user || user.status !== 'active') return null;
+  user._viaCookie = viaCookie;
   return user;
 }
 
@@ -589,7 +641,12 @@ async function runAutomaticSnapshot(db, env = {}) {
   await db.prepare('INSERT INTO auto_backups (backup_date, summary_text, payload_json) VALUES (?, ?, ?)').bind(todayISO(), summary, payload).run();
   // Retain latest 14 daily snapshots to keep D1 fast & lean
   await db.prepare('DELETE FROM auto_backups WHERE id NOT IN (SELECT id FROM auto_backups ORDER BY id DESC LIMIT 14)').run();
-  return { backup_date: todayISO(), summary };
+  let expiredCount = 0;
+  try {
+    const expRes = await db.prepare("UPDATE institutes SET status = 'expired' WHERE status IN ('active', 'trial') AND subscription_end != '' AND subscription_end < ?").bind(todayISO()).run();
+    expiredCount = Number(expRes?.meta?.changes || 0);
+  } catch {}
+  return { backup_date: todayISO(), summary: `${summary} | Auto-Expired: ${expiredCount}`, expired_count: expiredCount };
 }
 
 export default {
@@ -614,6 +671,9 @@ export default {
         await ensureDbInitialized(env.DB, env);
         return await handleApi(request, env, url, path);
       } catch (err) {
+        try {
+          await env.DB.prepare("INSERT INTO error_logs (path, method, message) VALUES (?, ?, ?)").bind(path, request.method, String(err?.message || err).slice(0, 500)).run();
+        } catch {}
         return jsonRes({ error: err.message || 'Internal Server Error' }, 500);
       }
     }
@@ -1123,7 +1183,9 @@ async function handleApi(request, env, url, path) {
     const safeUser = { id: user.id, institute_id: user.institute_id, role: user.role, name: user.name, email: user.email, phone: user.phone, assigned_class: user.assigned_class || 'ALL' };
     const safeInstitute = { ...inst };
     delete safeInstitute.api_key; delete safeInstitute.sms_api_key;
-    return jsonRes({ token, user: safeUser, institute: safeInstitute });
+    const csrfTok = genApiKey('csrf_');
+    const isHttps = url.protocol === 'https:';
+    return jsonRes({ token, csrf_token: csrfTok, user: safeUser, institute: safeInstitute }, 200, makeSessionCookies(token, csrfTok, isHttps));
   }
 
   if (path === '/api/public/bootstrap' && method === 'GET') {
@@ -1211,7 +1273,9 @@ async function handleApi(request, env, url, path) {
     }
     await logAudit(db, user.email, user.role, 'LOGIN_SUCCESS', institute ? institute.code : 'SUPERADMIN', request);
     if (user.institute_id) await logStaffActivity(db, user.institute_id, user, 'LOGIN', `Logged in (${user.role})`, request);
-    return jsonRes({ token, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute });
+    const csrfTok = genApiKey('csrf_');
+    const isHttps = url.protocol === 'https:';
+    return jsonRes({ token, csrf_token: csrfTok, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute }, 200, makeSessionCookies(token, csrfTok, isHttps));
   }
 
   if (path === '/api/auth/signup-institute' && method === 'POST') {
@@ -1446,10 +1510,24 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, payment_ref: pmt.payment_ref, status: nextStatus });
   }
 
+  if (path === '/api/auth/logout' && method === 'POST') {
+    return jsonRes({ ok: true }, 200, clearSessionCookies(url.protocol === 'https:'));
+  }
+
   // --- AUTHENTICATED ROUTES ---
   if (typeof env.JWT_SECRET !== 'string' || env.JWT_SECRET.length < 32) return jsonRes({ error: 'Authentication is not configured. Set JWT_SECRET in Cloudflare Worker Secrets.' }, 503);
   const user = await getAuthUser(request, env);
   if (!user) return jsonRes({ error: 'Unauthorized. Please login again.' }, 401);
+
+  // CSRF Protection: Cookie-authenticated state-changing requests must send matching X-CSRF-Token header
+  if (user._viaCookie && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const cookies = parseCookies(request);
+    const csrfHdr = String(request.headers.get('X-CSRF-Token') || '').trim();
+    if (!cookies.i360_csrf || !csrfHdr || csrfHdr !== cookies.i360_csrf) {
+      await logAudit(db, user.email, user.role, 'CSRF_BLOCKED', `${method} ${path}`, request);
+      return jsonRes({ error: 'Security check failed (Invalid CSRF token). Please refresh and try again.' }, 403);
+    }
+  }
 
   if (path === '/api/auth/2fa/setup' && method === 'POST') {
     const secret = generateBase32Secret(20);
@@ -1526,7 +1604,7 @@ async function handleApi(request, env, url, path) {
         product_profile: 'non-physical-goods',
         cus_name: user.name || 'Customer',
         cus_email: user.email || 'billing@institute360.com',
-        cus_phone: user.phone || '01700000000',
+        cus_phone: user.phone || '01935149079',
         cus_add1: 'Bangladesh',
         cus_city: 'Chattogram',
         cus_country: 'Bangladesh',
@@ -1836,6 +1914,77 @@ async function handleApi(request, env, url, path) {
       return jsonRes({ backup_date: row.backup_date, data: JSON.parse(row.payload_json) });
     }
 
+    if (path === '/api/superadmin/restore-backup' && method === 'POST') {
+      const b = await request.json();
+      let payload = b.payload || b;
+      if (b.backup_id) {
+        const snap = await db.prepare('SELECT payload_json FROM auto_backups WHERE id = ?').bind(Number(b.backup_id)).first();
+        if (!snap) return jsonRes({ error: 'Backup snapshot not found.' }, 404);
+        payload = JSON.parse(snap.payload_json);
+      }
+      if (!payload || typeof payload !== 'object') return jsonRes({ error: 'Invalid backup payload.' }, 400);
+      let restoredPlans = 0, restoredSettings = 0, restoredInsts = 0;
+      if (Array.isArray(payload.plans)) {
+        for (const p of payload.plans) {
+          if (!p.code) continue;
+          await db.prepare('UPDATE plans SET price_monthly=?, price_yearly=?, max_students=?, max_teachers=?, features_en=?, features_bn=? WHERE code=?')
+            .bind(Number(p.price_monthly||0), Number(p.price_yearly||0), Number(p.max_students||250), Number(p.max_teachers||25), p.features_en||'', p.features_bn||'', String(p.code)).run();
+          restoredPlans++;
+        }
+      }
+      if (Array.isArray(payload.settings)) {
+        for (const s of payload.settings) {
+          if (!s.key) continue;
+          await db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(String(s.key), String(s.value||'')).run();
+          restoredSettings++;
+        }
+      }
+      if (Array.isArray(payload.institutes)) {
+        for (const inst of payload.institutes) {
+          if (!inst.id) continue;
+          await db.prepare('UPDATE institutes SET status=?, subscription_end=? WHERE id=?')
+            .bind(String(inst.status||'active'), String(inst.subscription_end||''), Number(inst.id)).run();
+          restoredInsts++;
+        }
+      }
+      await logAudit(db, user.email, user.role, 'SA_RESTORE_BACKUP', `Plans:${restoredPlans} Settings:${restoredSettings} Insts:${restoredInsts}`, request);
+      return jsonRes({ ok: true, restored: { plans: restoredPlans, settings: restoredSettings, institutes: restoredInsts } });
+    }
+
+    if (path === '/api/superadmin/integrity-check' && method === 'GET') {
+      const orphanStudents = (await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id NOT IN (SELECT id FROM institutes)').first())?.c || 0;
+      const orphanFees = (await db.prepare('SELECT COUNT(*) as c FROM fees WHERE student_id NOT IN (SELECT id FROM students)').first())?.c || 0;
+      const orphanPayments = (await db.prepare('SELECT COUNT(*) as c FROM payments WHERE institute_id IS NOT NULL AND institute_id NOT IN (SELECT id FROM institutes)').first())?.c || 0;
+      const negativeFees = (await db.prepare('SELECT COUNT(*) as c FROM fees WHERE amount < 0 OR paid_amount < 0 OR due_amount < 0').first())?.c || 0;
+      const expiredActive = (await db.prepare("SELECT COUNT(*) as c FROM institutes WHERE status IN ('active','trial') AND subscription_end != '' AND subscription_end < ?").bind(todayISO()).first())?.c || 0;
+      const dupTrx = (await db.prepare("SELECT COUNT(*) as c FROM (SELECT lower(trx_id) t FROM payments WHERE trx_id IS NOT NULL AND trx_id != '' GROUP BY lower(trx_id) HAVING COUNT(*) > 1)").first())?.c || 0;
+      const idxCount = (await db.prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'").first())?.c || 0;
+      const issues = Number(orphanStudents) + Number(orphanFees) + Number(orphanPayments) + Number(negativeFees) + Number(dupTrx);
+      return jsonRes({
+        ok: issues === 0,
+        issues_count: issues,
+        checks: { orphanStudents, orphanFees, orphanPayments, negativeFees, expiredActive, dupTrx, activeIndexes: idxCount }
+      });
+    }
+
+    if (path === '/api/superadmin/reconciliation' && method === 'GET') {
+      const payRows = (await db.prepare('SELECT payment_category, status, COUNT(*) as cnt, COALESCE(SUM(base_amount),0) as base_sum, COALESCE(SUM(charge_amount),0) as chg_sum, COALESCE(SUM(total_amount),0) as tot_sum FROM payments GROUP BY payment_category, status').all()).results;
+      const subRows = (await db.prepare('SELECT status, COUNT(*) as cnt, COALESCE(SUM(amount),0) as tot_sum FROM subscription_payments GROUP BY status').all()).results;
+      const feeSummary = await db.prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(paid_amount),0) as paid_sum, COALESCE(SUM(due_amount),0) as due_sum FROM fees').first();
+      const pendingReview = (await db.prepare("SELECT p.id, p.payment_ref, p.payment_category, p.total_amount, p.trx_id, p.status, i.code as institute_code FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id WHERE p.status IN ('pending','under_review') ORDER BY p.id DESC LIMIT 50").all()).results;
+      return jsonRes({ payments_breakdown: payRows, legacy_subscriptions: subRows, fees_summary: feeSummary, pending_review: pendingReview });
+    }
+
+    if (path === '/api/superadmin/system-health' && method === 'GET') {
+      const tCounts = {};
+      for (const tb of ['institutes','users','students','teachers','fees','payments','audit_logs','error_logs']) {
+        tCounts[tb] = (await db.prepare(`SELECT COUNT(*) as c FROM ${tb}`).first())?.c || 0;
+      }
+      const recentErrors = (await db.prepare('SELECT * FROM error_logs ORDER BY id DESC LIMIT 30').all()).results;
+      const migrations = (await db.prepare('SELECT * FROM schema_migrations ORDER BY applied_at DESC').all()).results;
+      return jsonRes({ status: 'healthy', timestamp: new Date().toISOString(), counts: tCounts, recent_errors: recentErrors, migrations });
+    }
+
     if (path === '/api/superadmin/lead-action' && method === 'POST') {
       const b = await request.json();
       if (b.action === 'delete') await db.prepare('DELETE FROM lead_inquiries WHERE id = ?').bind(Number(b.id)).run();
@@ -2008,7 +2157,7 @@ async function handleApi(request, env, url, path) {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
     await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, fee_charge_percent=?, fee_payment_mode=?, fee_payment_methods=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
-      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
+      .bind(b.name_en, b.name_bn, ['school','college','combined','alia','qawmi'].includes(b.type) ? b.type : 'school', b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2189,6 +2338,8 @@ async function handleApi(request, env, url, path) {
   if (path === '/api/tenant/fees' && method === 'POST') {
     if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
     const b = await request.json();
+    const stuOwn = await db.prepare('SELECT id FROM students WHERE id = ? AND institute_id = ?').bind(Number(b.student_id), instId).first();
+    if (!stuOwn) return jsonRes({ error: 'Student not found in your institute.' }, 404);
     const amount = Number(b.amount || 0);
     const paid = Number(b.paid_amount ?? amount);
     const due = Math.max(0, amount - paid);
@@ -2243,6 +2394,8 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/hifz' && method === 'POST') {
     const b = await request.json();
+    const stuOwn = await db.prepare('SELECT id FROM students WHERE id = ? AND institute_id = ?').bind(Number(b.student_id), instId).first();
+    if (!stuOwn) return jsonRes({ error: 'Student not found in your institute.' }, 404);
     await db.prepare(`INSERT INTO hifz_progress (institute_id, student_id, record_date, current_para, sabak, sabki, amokhta, quality, teacher_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(instId, Number(b.student_id), b.record_date || todayISO(), Number(b.current_para || 1), b.sabak || '', b.sabki || '', b.amokhta || '', b.quality || 'excellent', b.teacher_note || '').run();
     return jsonRes({ ok: true });
@@ -2279,12 +2432,14 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/tenant/notices' && method === 'POST') {
+    if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required to publish notices.' }, 403);
     const b = await request.json();
     await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, ?, ?, ?, ?, ?)`)
       .bind(instId, b.title, b.body, b.audience || 'all', b.notice_date || todayISO(), b.is_pinned ? 1 : 0).run();
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/notices/') && method === 'DELETE') {
+    if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required to delete notices.' }, 403);
     await db.prepare('DELETE FROM notices WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
     return jsonRes({ ok: true });
   }
@@ -2497,6 +2652,64 @@ async function handleApi(request, env, url, path) {
     }
     return jsonRes({ ok: true, imported });
   }
+  if (path === '/api/tenant/students' && method === 'GET') {
+    const limit = Math.min(500, Math.max(10, Number(url.searchParams.get('limit') || 100)));
+    const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+    const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    const cls = String(url.searchParams.get('class_name') || '').trim();
+    const conds = ['institute_id = ?'];
+    const binds = [instId];
+    if (cls) { conds.push('class_name = ?'); binds.push(cls); }
+    if (q) { conds.push('(lower(name) LIKE ? OR lower(student_uid) LIKE ? OR lower(roll_no) LIKE ?)'); binds.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+    const whereSql = conds.join(' AND ');
+    const total = (await db.prepare(`SELECT COUNT(*) as c FROM students WHERE ${whereSql}`).bind(...binds).first())?.c || 0;
+    const rows = (await db.prepare(`SELECT * FROM students WHERE ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()).results;
+    return jsonRes({ students: rows, total, limit, offset });
+  }
+
+  if (path === '/api/tenant/restore-backup' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required to restore backup.' }, 403);
+    const b = await request.json();
+    const tables = b.tables || b.data?.tables;
+    if (!tables || typeof tables !== 'object') return jsonRes({ error: 'Invalid Institute360 JSON backup file.' }, 400);
+    let restoredStudents = 0, restoredTeachers = 0, restoredFees = 0;
+    if (Array.isArray(tables.students)) {
+      for (const s of tables.students) {
+        if (!s.name || !s.student_uid) continue;
+        const ex = await db.prepare('SELECT id FROM students WHERE institute_id = ? AND student_uid = ?').bind(instId, String(s.student_uid)).first();
+        if (!ex) {
+          await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, guardian_phone, class_name, section, study_group, shift_name, roll_no, gender, dob, blood_group, boarding_type, address, monthly_fee, admission_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .bind(instId, String(s.student_uid), String(s.name), String(s.father_name||''), String(s.mother_name||''), String(s.guardian_phone||''), String(s.class_name||'Class 1'), String(s.section||'A'), String(s.study_group||'General'), String(s.shift_name||'Morning'), String(s.roll_no||'01'), String(s.gender||'Male'), String(s.dob||''), String(s.blood_group||''), String(s.boarding_type||'day'), String(s.address||''), Number(s.monthly_fee||0), String(s.admission_date||todayISO()), String(s.status||'active')).run();
+          restoredStudents++;
+        }
+      }
+    }
+    if (Array.isArray(tables.teachers)) {
+      for (const t of tables.teachers) {
+        if (!t.name || !t.emp_code) continue;
+        const ex = await db.prepare('SELECT id FROM teachers WHERE institute_id = ? AND emp_code = ?').bind(instId, String(t.emp_code)).first();
+        if (!ex) {
+          await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, email, basic_salary, joining_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .bind(instId, String(t.emp_code), String(t.name), String(t.designation||'Teacher'), String(t.subject||''), String(t.phone||''), String(t.email||''), Number(t.basic_salary||0), String(t.joining_date||todayISO()), String(t.status||'active')).run();
+          restoredTeachers++;
+        }
+      }
+    }
+    if (Array.isArray(tables.fees)) {
+      for (const f of tables.fees) {
+        if (!f.receipt_no) continue;
+        const ex = await db.prepare('SELECT id FROM fees WHERE institute_id = ? AND receipt_no = ?').bind(instId, String(f.receipt_no)).first();
+        if (!ex) {
+          await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .bind(instId, String(f.receipt_no), Number(f.student_id||0), String(f.fee_type||'tuition'), String(f.month_label||''), Number(f.amount||0), Number(f.paid_amount||0), Number(f.due_amount||0), String(f.method||'Cash'), String(f.status||'paid'), String(f.paid_date||todayISO()), String(f.note||'Restored')).run();
+          restoredFees++;
+        }
+      }
+    }
+    await logAudit(db, user.email, user.role, 'TENANT_BACKUP_RESTORED', `Students:${restoredStudents} Teachers:${restoredTeachers} Fees:${restoredFees}`, request);
+    return jsonRes({ ok: true, restored: { students: restoredStudents, teachers: restoredTeachers, fees: restoredFees } });
+  }
+
   if (path === '/api/tenant/export-backup' && method === 'GET') {
     if (user.role !== 'admin' && user.role !== 'superadmin') return jsonRes({ error: 'Admin access required.' }, 403);
     const inst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
@@ -2572,6 +2785,7 @@ async function handleApi(request, env, url, path) {
 
   // --- v18: BULK SMS GATEWAY (BulkSMSBD / GreenWeb) ---
   if (path === '/api/tenant/sms/send' && method === 'POST') {
+    if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required to send SMS.' }, 403);
     const b = await request.json();
     const inst = await db.prepare('SELECT sms_provider, sms_api_key, sms_sender_id, name_en FROM institutes WHERE id = ?').bind(instId).first();
     if (!inst?.sms_api_key) return jsonRes({ error: 'Configure SMS API Key in Branding & Subscription settings first.' }, 400);

@@ -48,3 +48,13 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
 ## ৪. v86 Security Update
 
 নতুন security changes, Cloudflare Secrets setup, deployment smoke test এবং এখনও pending থাকা কাজের জন্য [`SECURITY_UPGRADE_BN.md`](./SECURITY_UPGRADE_BN.md) দেখুন।
+
+
+---
+
+## ৫. Production Deployment, Backup & Rollback Strategy (v101)
+1. **Pre-Deploy Verification**: Run `node --check` on `worker.js`, `public/app.js`, and `public/sw.js` and verify `wrangler.jsonc` preserves D1 binding ID `9d8bbee3-d97e-4fc8-8f8a-8c4a1b321199`.
+2. **Pre-Deploy Backup**: Download a snapshot from **Super Admin → Security & Backups → Run Backup Snapshot Now** (or **Institute Settings → Download Full Backup JSON**).
+3. **Zero-Downtime Rollback**:
+   - **Code Rollback**: In Cloudflare Dashboard → Workers & Pages → `app` → **Deployments** → click **Rollback to previous deployment** (restores previous Worker + Assets in <5 seconds).
+   - **Data Rollback**: Use **Super Admin → Security & Backups → Restore** or **Institute Settings → Restore Backup (JSON)** to recover records without overwriting active tenants.
