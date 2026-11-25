@@ -444,6 +444,16 @@
     .portal-table th, .portal-table td { padding: 9px 8px; font-size: 0.88rem; white-space: normal; word-break: break-word; }
     .portal-table th:last-child, .portal-table td:last-child { text-align: right; white-space: nowrap; }
     .portal-section { padding-top: max(22px, env(safe-area-inset-top)) !important; }
+      .mob-stu-list { display: none; flex-direction: column; gap: 10px; }
+    .mob-stu-card { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(10,38,71,0.05); }
+    .mob-stu-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .mob-stu-badges { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
+    .mob-stu-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+    .mob-stu-actions .btn { min-height: 34px !important; padding: 5px 10px; font-size: 0.78rem; }
+    @media (max-width: 768px) {
+      .desk-stu-table { display: none !important; }
+      .mob-stu-list { display: flex !important; }
+    }
   </style>
 </head>
 <body>
@@ -2748,13 +2758,13 @@
               ${[...new Set((d.students||[]).map(x=>x.section||'A'))].map(sec => `<option value="${esc(sec)}" ${state.stuSection===sec?'selected':''}>Sec: ${esc(sec)}</option>`).join('')}
             </select>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap desk-stu-table">
             <table>
               <thead><tr><th>ID / Roll</th><th>${t('studentName')}</th><th>${t('className')}</th><th>${t('guardianPhone')}</th><th>${t('monthlyFee')}</th><th>${t('actions')}</th></tr></thead>
               <tbody>
                 ${list.map(s => `
                   <tr>
-                    <td><strong>${esc(s.student_uid)}</strong><br><small>Roll: ${esc(formatRoll(s.roll_no))}</small></td>
+                    <td style="white-space:nowrap;"><strong>${esc(s.student_uid)}</strong><br><small>Roll: ${esc(formatRoll(s.roll_no))}</small></td>
                     <td><strong>${esc(s.name)}</strong><br><small style="color:var(--muted)">${esc(s.father_name)}</small></td>
                     <td>${esc(s.class_name)} (${esc(s.section || 'A')})<br><span class="badge badge-blue">${esc(s.study_group || 'General')}</span> <span class="badge badge-amber">${esc(s.shift_name || 'Morning')}</span> <span class="badge ${s.boarding_type === 'residential' ? 'badge-purple' : 'badge-slate'}">${s.boarding_type === 'residential' ? t('residential') : t('dayScholar')}</span></td>
                     <td>${esc(s.guardian_phone || s.phone)}</td>
@@ -2770,6 +2780,42 @@
                 `).join('') || `<tr><td colspan="6">${t('noData')}</td></tr>`}
               </tbody>
             </table>
+          </div>
+          <div class="mob-stu-list">
+            ${list.map(s => {
+              const sd = d.fees.filter(f => f.student_id === s.id && f.status !== 'rejected').reduce((a,b)=>a+Number(b.due_amount||0),0);
+              return `
+              <div class="mob-stu-card">
+                <div class="mob-stu-top">
+                  <div>
+                    <div style="font-weight:800;font-size:0.96rem;color:var(--navy);">${esc(s.name)}</div>
+                    <div style="font-size:0.78rem;color:var(--muted);">${esc(s.father_name || '')}</div>
+                  </div>
+                  <div style="text-align:right;white-space:nowrap;">
+                    <div style="font-weight:700;font-size:0.8rem;color:var(--navy);">${esc(s.student_uid)}</div>
+                    <span class="badge badge-blue">Roll: ${esc(formatRoll(s.roll_no))}</span>
+                  </div>
+                </div>
+                <div class="mob-stu-badges">
+                  <span class="badge badge-slate">${esc(s.class_name)} (${esc(s.section || 'A')})</span>
+                  <span class="badge badge-blue">${esc(s.study_group || 'General')}</span>
+                  <span class="badge badge-amber">${esc(s.shift_name || 'Morning')}</span>
+                  <span class="badge ${s.boarding_type === 'residential' ? 'badge-purple' : 'badge-slate'}">${s.boarding_type === 'residential' ? t('residential') : t('dayScholar')}</span>
+                  ${sd > 0 ? `<span class="badge badge-rose">Due: ৳${sd.toLocaleString()}</span>` : `<span class="badge badge-green">No Due</span>`}
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;color:var(--muted);margin-bottom:8px;">
+                  <a href="tel:${esc(s.guardian_phone || s.phone || '')}" style="color:var(--navy);font-weight:600;text-decoration:none;">${ico('phone')} ${esc(s.guardian_phone || s.phone || '-')}</a>
+                  <span>${t('monthlyFee')}: <strong>${t('bdt')}${Number(s.monthly_fee || 0).toLocaleString()}</strong></span>
+                </div>
+                <div class="mob-stu-actions">
+                  <button class="btn btn-outline btn-sm" onclick="printIdCard(${s.id})">${ico('idcard')} ID</button>
+                  <button class="btn btn-outline btn-sm" onclick="printAdmitCard(${s.id})">${ico('exam')} Admit</button>
+                  <button class="btn btn-outline btn-sm" onclick="printCertificateModal(${s.id})">TC</button>
+                  <button class="btn btn-outline btn-sm" onclick="openStudentModal(state.tenant.students.find(x=>x.id===${s.id}))">${ico('edit')} Edit</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('students',${s.id})">${ico('trash')}</button>
+                </div>
+              </div>`;
+            }).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${t('noData')}</div>`}
           </div>
         `;
       } else if (state.tab === 'teachers') {
@@ -2969,7 +3015,7 @@
               <button class="btn btn-primary btn-sm" onclick="openFeeModal()">+ ${t('add')}</button>
             </div>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap desk-stu-table">
             <table>
               <thead><tr><th>Receipt</th><th>Student</th><th>Type &amp; Month</th><th>Amount / Paid / Due</th><th>Method</th><th>${t('status')}</th><th>${t('actions')}</th></tr></thead>
               <tbody>
@@ -2995,6 +3041,36 @@
                 }).join('') || `<tr><td colspan="7">${t('noData')}</td></tr>`}
               </tbody>
             </table>
+          </div>
+          <div class="mob-stu-list">
+            ${d.fees.map(f => {
+              const st = d.students.find(s => s.id === f.student_id);
+              return `
+              <div class="mob-stu-card">
+                <div class="mob-stu-top">
+                  <div>
+                    <div style="font-weight:800;font-size:0.94rem;color:var(--navy);">${esc(st?.name || ('Student #' + f.student_id))}</div>
+                    <div style="font-size:0.78rem;color:var(--muted);">${esc(st?.class_name || '')} • ${esc(f.month_label || f.fee_type)}</div>
+                  </div>
+                  <div style="text-align:right;white-space:nowrap;">
+                    <div style="font-weight:700;font-size:0.8rem;color:var(--navy);">${esc(f.receipt_no)}</div>
+                    <span class="badge ${f.status === 'paid' ? 'badge-green' : f.status === 'partial' || f.status === 'pending_verify' ? 'badge-amber' : 'badge-rose'}">${esc(f.status)}</span>
+                  </div>
+                </div>
+                <div class="mob-stu-badges" style="font-size:0.82rem;">
+                  <span class="badge badge-slate">Total: ${t('bdt')}${f.amount}</span>
+                  <span class="badge badge-green">Paid: ${t('bdt')}${f.paid_amount}</span>
+                  ${Number(f.due_amount || 0) > 0 ? `<span class="badge badge-rose">Due: ${t('bdt')}${f.due_amount}</span>` : ''}
+                  <span class="badge badge-blue">${esc(f.method || 'Cash')}</span>
+                </div>
+                ${f.note ? `<div style="font-size:0.76rem;color:var(--teal);margin-bottom:6px;word-break:break-word;">${esc(f.note)}</div>` : ''}
+                <div class="mob-stu-actions">
+                  ${f.status === 'pending_verify' ? `<button class="btn btn-success btn-sm" onclick="verifyStudentFee(${f.id},'approve')">✓ Approve</button><button class="btn btn-danger btn-sm" onclick="verifyStudentFee(${f.id},'reject')">✕ Reject</button>` : ''}
+                  <button class="btn btn-outline btn-sm" onclick="printFeeReceipt(${f.id})">${ico('print')} ${state.lang==='bn'?'রসিদ':'Receipt'}</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('fees',${f.id})">${ico('trash')}</button>
+                </div>
+              </div>`;
+            }).join('') || `<div class="card" style="text-align:center;color:var(--muted);">${t('noData')}</div>`}
           </div>
         `;
       } else if (state.tab === 'donations') {
@@ -3943,6 +4019,20 @@
     async function saveStudent(e) {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target));
+      fd.roll_no = formatRoll(fd.roll_no);
+      const dup = (state.tenant?.students || []).find(s =>
+        Number(s.id) !== Number(fd.id || 0) &&
+        s.class_name === fd.class_name &&
+        String(s.section || 'A').toLowerCase() === String(fd.section || 'A').toLowerCase() &&
+        String(s.shift_name || 'Morning') === String(fd.shift_name || 'Morning') &&
+        formatRoll(s.roll_no) === fd.roll_no
+      );
+      if (dup) {
+        const msg = state.lang === 'bn'
+          ? `সতর্কতা: ${fd.class_name} (${fd.section || 'A'}, ${fd.shift_name || 'Morning'})-এ রোল ${fd.roll_no} আগেই "${dup.name}"-এর নামে আছে! তবুও কি সেভ করবেন?`
+          : `Warning: Roll ${fd.roll_no} in ${fd.class_name} (${fd.section || 'A'}, ${fd.shift_name || 'Morning'}) already belongs to "${dup.name}". Save anyway?`;
+        if (!confirm(msg)) return;
+      }
       fd.photo_data = window._tempStudentPhoto || '';
       if (!fd.id) delete fd.id;
       await api('/api/tenant/students', { method: 'POST', body: JSON.stringify(fd) });
