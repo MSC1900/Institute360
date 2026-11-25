@@ -2319,7 +2319,7 @@
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${inst.code !== 'SCH101' ? `<button class="btn btn-sm" style="background:#fff;color:#0A2647;font-weight:700;" onclick="startLiveDemo('school')">${state.lang === 'bn' ? 'স্কুল ডেমো' : 'School Demo'}</button>` : ''}
             ${inst.code !== 'QWM303' ? `<button class="btn btn-sm" style="background:#fff;color:#1B8A2F;font-weight:700;" onclick="startLiveDemo('qawmi')">${state.lang === 'bn' ? 'হিফজ মাদরাসা ডেমো' : 'Hifz Demo'}</button>` : ''}
-            <button class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.35);" onclick="copyDirectDemoLink(inst.code==='QWM303'?'hifz':(inst.code==='ALI202'?'alia':'school'))">${state.lang === 'bn' ? 'ডেমো লিংক কপি' : 'Copy Demo Link'}</button>
+            <button class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.35);" onclick="copyDirectDemoLink('${inst.code==='QWM303'?'hifz':(inst.code==='ALI202'?'alia':'school')}')">${state.lang === 'bn' ? 'ডেমো লিংক কপি' : 'Copy Demo Link'}</button>
             <button class="btn btn-sm btn-amber" onclick="exitDemoToSignup()">${state.lang === 'bn' ? 'ফ্রি ট্রায়াল খুলুন' : 'Start Free Trial'}</button>
           </div>
         </div>
