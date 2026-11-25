@@ -102,7 +102,7 @@ function jsonRes(data, status = 200, extraOrCookies = {}, isPublicWidget = false
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Institute-Key, X-CSRF-Token',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Institute-Key, X-CSRF-Token, X-Delete-Reason',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'X-Robots-Tag': 'noindex, nofollow',
     ...securityHeaders(isPublicWidget),
@@ -362,7 +362,42 @@ function checkLicenseActive(inst) {
   if (Number(inst.integration_enabled) === 0) {
     return { ok: false, reason: 'External server integration disabled by Institute360 Administrator.' };
   }
+  const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(inst.plan_id || 1)).first();
+  const planCode = String(plan?.code || 'starter').toLowerCase();
+  if (inst.status !== 'trial' && planCode !== 'enterprise') {
+    return { ok: false, reason: 'API Integration requires Unlimited Pro plan. Please upgrade your subscription.' };
+  }
   return { ok: true };
+}
+
+async function getInstitutePlan(db, inst) {
+  const p = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(inst?.plan_id || 1)).first();
+  return p || { id: 1, code: 'starter', name_en: 'Starter', max_students: 250, max_teachers: 25 };
+}
+
+async function checkPlanFeature(db, inst, featureKey, userRole = '') {
+  if (userRole === 'superadmin') return { ok: true };
+  if (!inst) return { ok: false, error: 'Institute not found.' };
+  const plan = await getInstitutePlan(db, inst);
+  const code = String(plan.code || 'starter').toLowerCase();
+  if (inst.status === 'trial') return { ok: true, plan };
+  if (code === 'enterprise') return { ok: true, plan };
+  if (code === 'standard') {
+    if (featureKey === 'integration') {
+      return { ok: false, error: 'API Integration & Custom Domain requires the Unlimited Pro plan. Please upgrade your plan.', required_plan: 'Unlimited Pro', upgrade_required: true };
+    }
+    return { ok: true, plan };
+  }
+  const restricted = {
+    payroll: 'Accounting & Bulk Payroll requires the Standard or Unlimited Pro plan. Please upgrade your plan.',
+    admission: 'Online Admission requires the Standard or Unlimited Pro plan. Please upgrade your plan.',
+    sms: 'SMS & WhatsApp Integration requires the Standard or Unlimited Pro plan. Please upgrade your plan.',
+    integration: 'API Integration requires the Unlimited Pro plan. Please upgrade your plan.'
+  };
+  if (restricted[featureKey]) {
+    return { ok: false, error: restricted[featureKey], required_plan: featureKey === 'integration' ? 'Unlimited Pro' : 'Standard', upgrade_required: true };
+  }
+  return { ok: true, plan };
 }
 
 async function logStaffActivity(db, instituteId, userObj, action, details, request) {
@@ -446,7 +481,9 @@ async function ensureDbInitialized(db, env = {}) {
     `CREATE INDEX IF NOT EXISTS idx_payroll_inst_tc ON payroll (institute_id, teacher_id)`,
     `CREATE INDEX IF NOT EXISTS idx_marks_inst_ex_st ON marks (institute_id, exam_id, student_id)`,
     `CREATE INDEX IF NOT EXISTS idx_admissions_inst_st ON online_admissions (institute_id, status)`,
-    `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at)`
+    `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at)`,
+    `CREATE TABLE IF NOT EXISTS trash_bin (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, entity_type TEXT NOT NULL, record_id INTEGER NOT NULL, title TEXT DEFAULT '', record_json TEXT NOT NULL, delete_reason TEXT DEFAULT '', deleted_by_email TEXT DEFAULT '', deleted_by_name TEXT DEFAULT '', deleted_at TEXT DEFAULT (datetime('now')), expires_at TEXT NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_trash_inst ON trash_bin (institute_id, expires_at DESC)`
   ];
   for (const sql of indexes) { try { await db.prepare(sql).run(); } catch {} }
   try { await db.prepare("INSERT OR IGNORE INTO schema_migrations (version) VALUES ('v101_enterprise_5phase')").run(); } catch {}
@@ -641,6 +678,7 @@ async function runAutomaticSnapshot(db, env = {}) {
   await db.prepare('INSERT INTO auto_backups (backup_date, summary_text, payload_json) VALUES (?, ?, ?)').bind(todayISO(), summary, payload).run();
   // Retain latest 14 daily snapshots to keep D1 fast & lean
   await db.prepare('DELETE FROM auto_backups WHERE id NOT IN (SELECT id FROM auto_backups ORDER BY id DESC LIMIT 14)').run();
+  try { await db.prepare('DELETE FROM trash_bin WHERE expires_at < ?').bind(todayISO()).run(); } catch {}
   let expiredCount = 0;
   try {
     const expRes = await db.prepare("UPDATE institutes SET status = 'expired' WHERE status IN ('active', 'trial') AND subscription_end != '' AND subscription_end < ?").bind(todayISO()).run();
@@ -993,6 +1031,43 @@ async function handleApi(request, env, url, path) {
   const method = request.method;
 
   // =========================================================================
+  // STANDALONE BIOMETRIC / FACE / RFID TERMINAL PUSH WEBHOOK (ZERO MOBILE)
+  // =========================================================================
+  if (path === '/api/integration/biometric-push' && method === 'POST') {
+    const apiKey = String(request.headers.get('X-API-Key') || url.searchParams.get('api_key') || '').trim();
+    const body = await request.json().catch(() => ({}));
+    const key = apiKey || String(body.api_key || '').trim();
+    if (!key) return jsonRes({ error: 'Missing X-API-Key.' }, 401);
+    const inst = await db.prepare('SELECT * FROM institutes WHERE api_key = ?').bind(key).first();
+    const chk = await checkIntegrationAllowed(db, inst);
+    if (!chk.ok) return jsonRes({ error: chk.reason }, 403);
+    const records = Array.isArray(body.records) ? body.records : [body];
+    let processed = 0, duplicates = 0, unmatched = 0;
+    const deviceId = String(body.device_id || 'Gate-Terminal').trim();
+    for (const rec of records.slice(0, 200)) {
+      const rawCode = String(rec.uid || rec.card_no || rec.student_uid || rec.emp_code || '').trim();
+      const clean = rawCode.includes('|') ? rawCode.split('|').pop().trim() : rawCode;
+      if (!clean) { unmatched++; continue; }
+      const punchDate = String(rec.punch_time || rec.att_date || todayISO()).slice(0, 10);
+      const mode = String(rec.mode || 'biometric').trim().toUpperCase();
+      let targetType = 'student', targetId = 0, clsName = '';
+      const stu = await db.prepare('SELECT id, class_name FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR upper(roll_no) = upper(?)) LIMIT 1').bind(inst.id, clean, clean).first();
+      if (stu) { targetId = stu.id; clsName = stu.class_name || ''; }
+      else {
+        const tch = await db.prepare('SELECT id, designation FROM teachers WHERE institute_id = ? AND upper(emp_code) = upper(?) LIMIT 1').bind(inst.id, clean).first();
+        if (tch) { targetType = 'teacher'; targetId = tch.id; clsName = tch.designation || 'Teacher'; }
+      }
+      if (!targetId) { unmatched++; continue; }
+      const ex = await db.prepare('SELECT id FROM attendance WHERE institute_id = ? AND target_type = ? AND target_id = ? AND att_date = ?').bind(inst.id, targetType, targetId, punchDate).first();
+      if (ex) { duplicates++; continue; }
+      await db.prepare('INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(inst.id, targetType, targetId, clsName, punchDate, 'present', `${mode} Terminal (${deviceId})`).run();
+      processed++;
+    }
+    return jsonRes({ ok: true, processed, duplicates, unmatched });
+  }
+
+  // =========================================================================
   // PARTIAL OWN-SERVER INTEGRATION & WIDGET API (CENTRAL LICENSE ENFORCED!)
   // =========================================================================
   if (path.startsWith('/api/v1/widget/')) {
@@ -1085,6 +1160,8 @@ async function handleApi(request, env, url, path) {
     const inst = await db.prepare('SELECT id, code, name_en, name_bn, status, fee_charge_percent FROM institutes WHERE upper(code) = ?').bind(code).first();
     if (!inst) return jsonRes({ error: 'Institution not found.' }, 404);
     if (inst.status === 'suspended') return jsonRes({ error: 'Online admission is currently closed for this institution.' }, 403);
+    const admGate = await checkPlanFeature(db, inst, 'admission');
+    if (!admGate.ok) return jsonRes({ error: admGate.error, upgrade_required: true }, 403);
     const b = await request.json();
     const appName = String(b.applicant_name || '').trim();
     const gPhone = String(b.guardian_phone || '').trim();
@@ -1298,7 +1375,8 @@ async function handleApi(request, env, url, path) {
     const subEnd = hasPayment ? addDaysISO(today, 3) : addDaysISO(today, 14);
     const apiKey = genApiKey();
 
-    const instRes = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', 1)`)
+    const intEnabled = (String(plan?.code || '').toLowerCase() === 'enterprise' || status === 'trial') ? 1 : 0;
+    const instRes = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', ${intEnabled})`)
       .bind(code, String(b.name_en).trim(), String(b.name_bn || b.name_en).trim(), instType, String(b.eiin || '').trim(), String(b.phone || '').trim(), email, String(b.address || '').trim(), String(b.division || 'Chattogram').trim(), String(b.principal_name || 'Admin').trim(), instType === 'qawmi' ? 'Muhtamim (মুহতামিম)' : (instType === 'alia' || instType === 'college' || instType === 'combined') ? 'Principal (অধ্যক্ষ)' : 'Headmaster / Principal', plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', status, today, subEnd, apiKey).run();
     const instId = instRes.meta.last_row_id;
 
@@ -1884,11 +1962,15 @@ async function handleApi(request, env, url, path) {
       await db.prepare('UPDATE payments SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE lower(trx_id) = lower(?)').bind(newStatus === 'approved' ? 'paid' : (newStatus === 'refunded' ? 'refunded' : 'failed'), user.email, todayISO(), pay.trx_id || '').run();
       await logAudit(db, user.email, user.role, 'SA_PAYMENT_' + newStatus.toUpperCase(), `SubPay #${payId} | TrxID: ${pay.trx_id} | ৳${pay.amount}`, request);
       if (newStatus === 'approved') {
+        const isProrated = String(pay.note || '').includes('[PRORATED');
         const days = pay.billing_cycle === 'yearly' ? 365 : 30;
         const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(pay.institute_id).first();
         const base = inst?.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
-        await db.prepare('UPDATE institutes SET status = "active", plan_id = ?, billing_cycle = ?, subscription_end = ? WHERE id = ?')
-          .bind(pay.plan_id, pay.billing_cycle, addDaysISO(base, days), pay.institute_id).run();
+        const nextEnd = (isProrated && inst?.subscription_end && inst.subscription_end > todayISO()) ? inst.subscription_end : addDaysISO(base, days);
+        const apPlan = await db.prepare('SELECT code FROM plans WHERE id = ?').bind(pay.plan_id).first();
+        const apInt = String(apPlan?.code || '').toLowerCase() === 'enterprise' ? 1 : 0;
+        await db.prepare('UPDATE institutes SET status = "active", plan_id = ?, billing_cycle = ?, subscription_end = ?, integration_enabled = ? WHERE id = ?')
+          .bind(pay.plan_id, pay.billing_cycle, nextEnd, apInt, pay.institute_id).run();
       }
       return jsonRes({ ok: true });
     }
@@ -2028,10 +2110,64 @@ async function handleApi(request, env, url, path) {
     }
   }
 
+  // --- STRICT ADMIN-ONLY DELETE LOCK + MANDATORY DELETE REASON ---
+  let deleteReasonNote = '';
+  if (method === 'DELETE' && path.startsWith('/api/tenant/')) {
+    if (!['admin', 'superadmin'].includes(user.role)) {
+      return jsonRes({ error: 'Only Institute Admin can delete records.' }, 403);
+    }
+    let rawReason = String(request.headers.get('X-Delete-Reason') || '').trim();
+    try { rawReason = decodeURIComponent(rawReason); } catch {}
+    if (rawReason.length < 3) {
+      return jsonRes({ error: 'Delete reason/note (min 3 characters) is required before deleting any record.' }, 400);
+    }
+    deleteReasonNote = rawReason.slice(0, 300);
+    await logAudit(db, user.email, user.role, 'TENANT_RECORD_DELETE', `${path} | Reason: ${deleteReasonNote}`, request);
+  }
+
+
+  const TRASH_TABLE_MAP = {
+    students: 'students',
+    teachers: 'teachers',
+    fees: 'fees',
+    donations: 'donations',
+    exams: 'exams',
+    hifz: 'hifz_progress',
+    payroll: 'payroll',
+    expenses: 'expenses',
+    notices: 'notices',
+    routines: 'routines',
+    'boarding-rooms': 'boarding_rooms',
+    library: 'library_books',
+    transport: 'transport_routes',
+    homework: 'homework',
+    admissions: 'online_admissions',
+    staff_leaves: 'staff_leaves',
+    'staff-users': 'users'
+  };
+
+  async function softDeleteToTrash(entityType, recordId, titleHint, reasonStr) {
+    const tbl = TRASH_TABLE_MAP[entityType];
+    if (!tbl) return;
+    const row = await db.prepare(`SELECT * FROM ${tbl} WHERE id = ? AND institute_id = ?`).bind(recordId, instId).first();
+    if (!row) return;
+    const payload = { ...row };
+    if (entityType === 'exams') {
+      payload._marks = (await db.prepare('SELECT * FROM marks WHERE exam_id = ? AND institute_id = ?').bind(recordId, instId).all()).results || [];
+    }
+    const label = titleHint || row.name || row.title_en || row.title || row.receipt_no || row.applicant_name || row.route_name || row.room_no || row.subject || `${entityType} #${recordId}`;
+    const expDate = addDaysISO(todayISO(), 30);
+    await db.prepare(`INSERT INTO trash_bin (institute_id, entity_type, record_id, title, record_json, delete_reason, deleted_by_email, deleted_by_name, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(instId, entityType, Number(recordId), String(label).slice(0, 160), JSON.stringify(payload), String(reasonStr || '').slice(0, 300), user.email, user.name || user.email, expDate).run();
+  }
+
   // --- AUTO-LOG TENANT STAFF ACTIONS ---
   if (method !== 'GET' && path.startsWith('/api/tenant/')) {
     const cleanAct = path.replace('/api/tenant/', '').toUpperCase().replace(/[^A-Z0-9_]/g, '_');
-    await logStaffActivity(db, instId, user, `${method}_${cleanAct}`, `Performed by ${user.name} (${user.role})`, request);
+    const actDetail = deleteReasonNote
+      ? `Performed by ${user.name} (${user.role}) | Reason: ${deleteReasonNote}`
+      : `Performed by ${user.name} (${user.role})`;
+    await logStaffActivity(db, instId, user, `${method}_${cleanAct}`, actDetail, request);
   }
 
   if (path === '/api/tenant/bootstrap' && method === 'GET') {
@@ -2094,7 +2230,49 @@ async function handleApi(request, env, url, path) {
     let unifiedPayments = (await db.prepare('SELECT p.*, s.name as student_name, s.roll_no as student_roll, s.class_name as student_class FROM payments p LEFT JOIN students s ON p.student_id = s.id WHERE p.institute_id = ? ORDER BY p.id DESC LIMIT 200').bind(instId).all()).results;
     // Financial transaction details are limited to institute administrators.
     if (!['admin', 'superadmin', 'accountant'].includes(user.role)) { payments = []; unifiedPayments = []; }
-    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments });
+    if (['admin', 'superadmin'].includes(user.role)) {
+      try { await db.prepare('DELETE FROM trash_bin WHERE institute_id = ? AND expires_at < ?').bind(instId, todayISO()).run(); } catch {}
+    }
+    const trash = ['admin', 'superadmin'].includes(user.role)
+      ? (await db.prepare('SELECT id, entity_type, record_id, title, delete_reason, deleted_by_name, deleted_at, expires_at FROM trash_bin WHERE institute_id = ? AND expires_at >= ? ORDER BY id DESC LIMIT 100').bind(instId, todayISO()).all()).results
+      : [];
+    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash });
+  }
+
+  if (path === '/api/tenant/trash/restore' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Only Institute Admin can restore records.' }, 403);
+    const b = await request.json();
+    const tid = Number(b.id);
+    const item = await db.prepare('SELECT * FROM trash_bin WHERE id = ? AND institute_id = ?').bind(tid, instId).first();
+    if (!item) return jsonRes({ error: 'Trash item not found or expired.' }, 404);
+    const tbl = TRASH_TABLE_MAP[item.entity_type];
+    if (!tbl) return jsonRes({ error: 'Unsupported entity type.' }, 400);
+    const rec = JSON.parse(item.record_json || '{}');
+    const savedMarks = Array.isArray(rec._marks) ? rec._marks : [];
+    delete rec._marks;
+    const cols = Object.keys(rec).filter(k => /^[a-zA-Z0-9_]+$/.test(k));
+    if (!cols.length) return jsonRes({ error: 'Empty record payload.' }, 400);
+    const placeholders = cols.map(() => '?').join(', ');
+    const vals = cols.map(k => rec[k]);
+    await db.prepare(`INSERT OR REPLACE INTO ${tbl} (${cols.join(', ')}) VALUES (${placeholders})`).bind(...vals).run();
+    if (item.entity_type === 'exams' && savedMarks.length) {
+      for (const mk of savedMarks) {
+        const mCols = Object.keys(mk).filter(k => /^[a-zA-Z0-9_]+$/.test(k));
+        if (mCols.length) {
+          await db.prepare(`INSERT OR REPLACE INTO marks (${mCols.join(', ')}) VALUES (${mCols.map(() => '?').join(', ')})`).bind(...mCols.map(k => mk[k])).run();
+        }
+      }
+    }
+    await db.prepare('DELETE FROM trash_bin WHERE id = ? AND institute_id = ?').bind(tid, instId).run();
+    await logAudit(db, user.email, user.role, 'TRASH_RESTORED', `${item.entity_type} #${item.record_id} (${item.title})`, request);
+    return jsonRes({ ok: true, restored: item.title });
+  }
+  if (path.startsWith('/api/tenant/trash/') && method === 'DELETE') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Only Institute Admin can purge trash.' }, 403);
+    const tid = Number(path.split('/').pop());
+    await db.prepare('DELETE FROM trash_bin WHERE id = ? AND institute_id = ?').bind(tid, instId).run();
+    await logAudit(db, user.email, user.role, 'TRASH_PURGED', `Trash #${tid} | Reason: ${deleteReasonNote}`, request);
+    return jsonRes({ ok: true });
   }
 
   if (path === '/api/tenant/fees/bulk-bill' && method === 'POST') {
@@ -2163,6 +2341,8 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/integration-settings' && method === 'POST') {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
+    const intGate = await checkPlanFeature(db, inst, 'integration', user.role);
+    if (!intGate.ok) return jsonRes({ error: intGate.error, upgrade_required: true }, 403);
     const b = await request.json();
     await db.prepare(`UPDATE institutes SET allowed_domains=?, custom_domain=? WHERE id=?`)
       .bind(String(b.allowed_domains || '*').trim(), String(b.custom_domain || '').trim(), instId).run();
@@ -2201,7 +2381,13 @@ async function handleApi(request, env, url, path) {
     } else if (b.action === 'reject') {
       await db.prepare('UPDATE online_admissions SET status = "rejected" WHERE id = ?').bind(adm.id).run();
     } else if (b.action === 'delete') {
+      if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Only Institute Admin can delete records.' }, 403);
+      let delReason = String(b.reason || request.headers.get('X-Delete-Reason') || '').trim();
+      try { delReason = decodeURIComponent(delReason); } catch {}
+      if (delReason.length < 3) return jsonRes({ error: 'Delete reason/note (min 3 characters) is required.' }, 400);
+      await softDeleteToTrash('admissions', adm.id, adm.applicant_name, delReason);
       await db.prepare('DELETE FROM online_admissions WHERE id = ? AND institute_id = ?').bind(adm.id, instId).run();
+      await logAudit(db, user.email, user.role, 'ADMISSION_DELETED', `Admission #${adm.id} | Reason: ${delReason.slice(0, 300)}`, request);
     }
     return jsonRes({ ok: true });
   }
@@ -2214,12 +2400,25 @@ async function handleApi(request, env, url, path) {
     const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id)).first();
     if (!plan) return jsonRes({ error: 'Plan not found.' }, 404);
     const cycle = b.billing_cycle === 'yearly' ? 'yearly' : 'monthly';
-    const baseAmt = cycle === 'yearly' ? Number(plan.price_yearly) : Number(plan.price_monthly);
+    let baseAmt = cycle === 'yearly' ? Number(plan.price_yearly) : Number(plan.price_monthly);
+    let noteStr = String(b.note || '');
+    if (b.upgrade_mode === 'prorated' && inst && inst.status === 'active' && inst.subscription_end && inst.subscription_end > todayISO()) {
+      const curPlan = await getInstitutePlan(db, inst);
+      const curPrice = (inst.billing_cycle === 'yearly') ? Number(curPlan.price_yearly || 0) : Number(curPlan.price_monthly || 0);
+      const curDays = (inst.billing_cycle === 'yearly') ? 365 : 30;
+      const newDays = cycle === 'yearly' ? 365 : 30;
+      const remDays = Math.max(1, Math.ceil((new Date(inst.subscription_end) - new Date(todayISO())) / 86400000));
+      const diff = Math.round(((baseAmt / newDays) - (curPrice / curDays)) * remDays);
+      if (diff > 0 && Number(plan.id) !== Number(curPlan.id)) {
+        baseAmt = Math.max(100, diff);
+        noteStr = `[PRORATED ${remDays}d] ` + noteStr;
+      }
+    }
     const pct = await getOnlineChargePct(db);
     const calc = calcOnlinePayment(baseAmt, pct);
     const pRef = `PAY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
     await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
-      .bind(pRef, instId, user.id, plan.id, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), String(b.note || '')).run();
+      .bind(pRef, instId, user.id, plan.id, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), noteStr).run();
     await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'under_review')`)
       .bind(instId, plan.id, cycle, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), `Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount} | ${String(b.note || '')}`).run();
     await logAudit(db, user.email, user.role, 'SUBSCRIPTION_PAYMENT_SUBMITTED', `${pRef} | TrxID: ${trx} | ৳${calc.total_amount}`, request);
@@ -2235,6 +2434,13 @@ async function handleApi(request, env, url, path) {
         .bind(b.name, b.father_name || '', b.mother_name || '', b.phone || '', b.guardian_phone || '', b.class_name, b.section || 'A', b.study_group || 'General', b.shift_name || 'Morning', padRoll(b.roll_no), b.gender || 'Male', b.dob || '', b.blood_group || '', b.address || '', Number(b.monthly_fee || 0), b.boarding_type || 'day', b.status || 'active', b.photo_data || '', Number(b.id), instId).run();
       return jsonRes({ ok: true });
     }
+    if (user.role !== 'superadmin') {
+      const plan = await getInstitutePlan(db, inst);
+      const cnt = (await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id = ?').bind(instId).first())?.c || 0;
+      if (cnt >= Number(plan.max_students || 250)) {
+        return jsonRes({ error: `Student limit (${plan.max_students}) reached for ${plan.name_en} plan. Please upgrade your plan.`, upgrade_required: true }, 403);
+      }
+    }
     const uid = b.student_uid || `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
     await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, phone, guardian_phone, class_name, section, study_group, shift_name, roll_no, gender, dob, blood_group, address, admission_date, monthly_fee, boarding_type, status, photo_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`)
       .bind(instId, uid, b.name, b.father_name || '', b.mother_name || '', b.phone || '', b.guardian_phone || '', b.class_name, b.section || 'A', b.study_group || 'General', b.shift_name || 'Morning', padRoll(b.roll_no), b.gender || 'Male', b.dob || '', b.blood_group || '', b.address || '', b.admission_date || todayISO(), Number(b.monthly_fee || 0), b.boarding_type || 'day', b.photo_data || '').run();
@@ -2242,7 +2448,9 @@ async function handleApi(request, env, url, path) {
   }
   if (path.startsWith('/api/tenant/students/') && method === 'DELETE') {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
-    await db.prepare('DELETE FROM students WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('students', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM students WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2254,6 +2462,13 @@ async function handleApi(request, env, url, path) {
         .bind(b.name, b.designation || '', b.subject || '', b.phone || '', b.email || '', b.qualification || '', b.joining_date || '', Number(b.basic_salary || 0), b.status || 'active', String(b.photo_data || '').slice(0, 350000), Number(b.id), instId).run();
       return jsonRes({ ok: true });
     }
+    if (user.role !== 'superadmin') {
+      const plan = await getInstitutePlan(db, inst);
+      const cnt = (await db.prepare('SELECT COUNT(*) as c FROM teachers WHERE institute_id = ?').bind(instId).first())?.c || 0;
+      if (cnt >= Number(plan.max_teachers || 25)) {
+        return jsonRes({ error: `Teacher limit (${plan.max_teachers}) reached for ${plan.name_en} plan. Please upgrade your plan.`, upgrade_required: true }, 403);
+      }
+    }
     const code = b.emp_code || `EMP-${Math.floor(100 + Math.random() * 900)}`;
     await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, email, qualification, joining_date, basic_salary, photo_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(instId, code, b.name, b.designation || 'Teacher', b.subject || '', b.phone || '', b.email || '', b.qualification || '', b.joining_date || todayISO(), Number(b.basic_salary || 0), String(b.photo_data || '').slice(0, 350000)).run();
@@ -2261,7 +2476,9 @@ async function handleApi(request, env, url, path) {
   }
   if (path.startsWith('/api/tenant/teachers/') && method === 'DELETE') {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
-    await db.prepare('DELETE FROM teachers WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('teachers', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM teachers WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2324,6 +2541,40 @@ async function handleApi(request, env, url, path) {
     await logAudit(db, user.email, user.role, 'FACE_UNLOCK_ATTENDANCE', `${targetType} #${targetId} | ${attDate} | Match ${score}%`, request);
     return jsonRes({ ok: true, already_marked: false, match_score: score });
   }
+  if (path === '/api/tenant/attendance/kiosk-checkin' && method === 'POST') {
+    const b = await request.json();
+    const raw = String(b.code || '').trim();
+    const clean = raw.includes('|') ? raw.split('|').pop().trim() : raw;
+    const attDate = String(b.att_date || todayISO()).trim();
+    const mode = String(b.mode || 'kiosk').trim().toUpperCase();
+    if (!clean) return jsonRes({ error: 'ID / QR / RFID code required.' }, 400);
+    let targetType = 'student', person = await db.prepare('SELECT id, name, student_uid as code, class_name as sub, photo_data FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR upper(roll_no) = upper(?)) LIMIT 1').bind(instId, clean, clean).first();
+    if (!person) {
+      person = await db.prepare('SELECT id, name, emp_code as code, designation as sub, photo_data FROM teachers WHERE institute_id = ? AND upper(emp_code) = upper(?) LIMIT 1').bind(instId, clean).first();
+      if (person) targetType = 'teacher';
+    }
+    if (!person) return jsonRes({ error: `ID not found: ${clean}` }, 404);
+    const existing = await db.prepare('SELECT id FROM attendance WHERE institute_id = ? AND target_type = ? AND target_id = ? AND att_date = ?').bind(instId, targetType, person.id, attDate).first();
+    if (existing) {
+      return jsonRes({ ok: true, already_marked: true, target_type: targetType, target_id: person.id, name: person.name, code: person.code, sub: person.sub, photo_data: person.photo_data || '' });
+    }
+    await db.prepare('INSERT INTO attendance (institute_id, target_type, target_id, class_name, att_date, status, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(instId, targetType, person.id, person.sub || '', attDate, 'present', `Gate Kiosk (${mode})`).run();
+    return jsonRes({ ok: true, already_marked: false, target_type: targetType, target_id: person.id, name: person.name, code: person.code, sub: person.sub, photo_data: person.photo_data || '' });
+  }
+  if (path === '/api/tenant/face-enroll' && method === 'POST') {
+    if (!['admin', 'manager', 'teacher', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Staff access required.' }, 403);
+    const b = await request.json();
+    const targetType = b.target_type === 'teacher' ? 'teacher' : 'student';
+    const targetId = Number(b.target_id || 0);
+    const photo = String(b.photo_data || '').trim();
+    if (!targetId || !/^data:image\/(jpeg|png|webp);base64,/.test(photo) || photo.length > 350000) {
+      return jsonRes({ error: 'Valid live face snapshot (under 250 KB) required.' }, 400);
+    }
+    const tbl = targetType === 'teacher' ? 'teachers' : 'students';
+    await db.prepare(`UPDATE ${tbl} SET photo_data = ? WHERE id = ? AND institute_id = ?`).bind(photo, targetId, instId).run();
+    return jsonRes({ ok: true });
+  }
   if (path === '/api/tenant/attendance/bulk' && method === 'POST') {
     const b = await request.json();
     const attDate = b.att_date || todayISO();
@@ -2351,7 +2602,9 @@ async function handleApi(request, env, url, path) {
   }
   if (path.startsWith('/api/tenant/fees/') && method === 'DELETE') {
     if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
-    await db.prepare('DELETE FROM fees WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('fees', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM fees WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2364,7 +2617,9 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, receipt_no: rcp });
   }
   if (path.startsWith('/api/tenant/donations/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM donations WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('donations', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM donations WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2376,6 +2631,7 @@ async function handleApi(request, env, url, path) {
   }
   if (path.startsWith('/api/tenant/exams/') && method === 'DELETE') {
     const id = Number(path.split('/').pop());
+    await softDeleteToTrash('exams', id, '', deleteReasonNote);
     await db.prepare('DELETE FROM exams WHERE id = ? AND institute_id = ?').bind(id, instId).run();
     await db.prepare('DELETE FROM marks WHERE exam_id = ? AND institute_id = ?').bind(id, instId).run();
     return jsonRes({ ok: true });
@@ -2401,12 +2657,16 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/hifz/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM hifz_progress WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('hifz', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM hifz_progress WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
   if (path === '/api/tenant/payroll' && method === 'POST') {
     if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
+    const pg = await checkPlanFeature(db, inst, 'payroll', user.role);
+    if (!pg.ok) return jsonRes({ error: pg.error, upgrade_required: true }, 403);
     const b = await request.json();
     const basic = Number(b.basic_salary || 0), bonus = Number(b.bonus || 0), ded = Number(b.deduction || 0);
     await db.prepare(`INSERT INTO payroll (institute_id, teacher_id, month_label, basic_salary, bonus, deduction, net_salary, status, paid_date, method, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -2415,19 +2675,25 @@ async function handleApi(request, env, url, path) {
   }
   if (path.startsWith('/api/tenant/payroll/') && method === 'DELETE') {
     if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
-    await db.prepare('DELETE FROM payroll WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('payroll', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM payroll WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
   if (path === '/api/tenant/expenses' && method === 'POST') {
     if (!['admin', 'accountant', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
+    const eg = await checkPlanFeature(db, inst, 'payroll', user.role);
+    if (!eg.ok) return jsonRes({ error: eg.error, upgrade_required: true }, 403);
     const b = await request.json();
     await db.prepare(`INSERT INTO expenses (institute_id, category, title, amount, expense_date, method, note) VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .bind(instId, b.category || 'General', b.title, Number(b.amount || 0), b.expense_date || todayISO(), b.method || 'Cash', b.note || '').run();
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/expenses/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM expenses WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('expenses', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM expenses WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2440,7 +2706,9 @@ async function handleApi(request, env, url, path) {
   }
   if (path.startsWith('/api/tenant/notices/') && method === 'DELETE') {
     if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required to delete notices.' }, 403);
-    await db.prepare('DELETE FROM notices WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('notices', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM notices WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2451,7 +2719,9 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/routines/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM routines WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('routines', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM routines WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2467,7 +2737,15 @@ async function handleApi(request, env, url, path) {
   if (path === '/api/tenant/leaves/action' && method === 'POST') {
     if (user.role !== 'admin') return jsonRes({ error: 'Only Admin can approve/reject leave.' }, 403);
     const b = await request.json();
-    if (b.action === 'delete') await db.prepare('DELETE FROM staff_leaves WHERE id = ? AND institute_id = ?').bind(Number(b.id), instId).run();
+    if (b.action === 'delete') {
+      if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Only Institute Admin can delete records.' }, 403);
+      let delReason = String(b.reason || request.headers.get('X-Delete-Reason') || '').trim();
+      try { delReason = decodeURIComponent(delReason); } catch {}
+      if (delReason.length < 3) return jsonRes({ error: 'Delete reason/note (min 3 characters) is required.' }, 400);
+      await softDeleteToTrash('staff_leaves', Number(b.id), '', delReason);
+      await db.prepare('DELETE FROM staff_leaves WHERE id = ? AND institute_id = ?').bind(Number(b.id), instId).run();
+      await logAudit(db, user.email, user.role, 'STAFF_LEAVE_DELETED', `Leave #${b.id} | Reason: ${delReason.slice(0, 300)}`, request);
+    }
     else await db.prepare('UPDATE staff_leaves SET status = ? WHERE id = ? AND institute_id = ?').bind(b.action === 'approve' ? 'approved' : 'rejected', Number(b.id), instId).run();
     return jsonRes({ ok: true });
   }
@@ -2512,6 +2790,7 @@ async function handleApi(request, env, url, path) {
     if (user.role !== 'admin') return jsonRes({ error: 'Admin only' }, 403);
     const id = Number(path.split('/').pop());
     if (id === user.id) return jsonRes({ error: 'Cannot delete your own admin account.' }, 400);
+    await softDeleteToTrash('staff-users', id, '', deleteReasonNote);
     await db.prepare('DELETE FROM users WHERE id = ? AND institute_id = ?').bind(id, instId).run();
     return jsonRes({ ok: true });
   }
@@ -2757,12 +3036,34 @@ async function handleApi(request, env, url, path) {
     const fromCls = String(b.from_class || '').trim();
     const toCls = String(b.to_class || '').trim();
     if (!fromCls || !toCls) return jsonRes({ error: 'Select both From Class and To Class.' }, 400);
-    if (toCls === 'ALUMNI') {
-      await db.prepare('UPDATE students SET status = "alumni" WHERE institute_id = ? AND class_name = ? AND status = "active"').bind(instId, fromCls).run();
+    const selIds = Array.isArray(b.student_ids) ? b.student_ids.map(x => Number(x)).filter(x => x > 0) : null;
+    const rollMap = (b.roll_updates && typeof b.roll_updates === 'object') ? b.roll_updates : {};
+    let promotedCount = 0;
+    if (selIds) {
+      for (const sid of selIds) {
+        const newRoll = rollMap[String(sid)] !== undefined ? padRoll(rollMap[String(sid)]) : null;
+        if (toCls === 'ALUMNI') {
+          const r = await db.prepare('UPDATE students SET status = "alumni" WHERE id = ? AND institute_id = ? AND class_name = ? AND status = "active"').bind(sid, instId, fromCls).run();
+          promotedCount += Number(r?.meta?.changes || 0);
+        } else if (newRoll) {
+          const r = await db.prepare('UPDATE students SET class_name = ?, roll_no = ? WHERE id = ? AND institute_id = ? AND class_name = ? AND status = "active"').bind(toCls, newRoll, sid, instId, fromCls).run();
+          promotedCount += Number(r?.meta?.changes || 0);
+        } else {
+          const r = await db.prepare('UPDATE students SET class_name = ? WHERE id = ? AND institute_id = ? AND class_name = ? AND status = "active"').bind(toCls, sid, instId, fromCls).run();
+          promotedCount += Number(r?.meta?.changes || 0);
+        }
+      }
     } else {
-      await db.prepare('UPDATE students SET class_name = ? WHERE institute_id = ? AND class_name = ? AND status = "active"').bind(toCls, instId, fromCls).run();
+      if (toCls === 'ALUMNI') {
+        const r = await db.prepare('UPDATE students SET status = "alumni" WHERE institute_id = ? AND class_name = ? AND status = "active"').bind(instId, fromCls).run();
+        promotedCount = Number(r?.meta?.changes || 0);
+      } else {
+        const r = await db.prepare('UPDATE students SET class_name = ? WHERE institute_id = ? AND class_name = ? AND status = "active"').bind(toCls, instId, fromCls).run();
+        promotedCount = Number(r?.meta?.changes || 0);
+      }
     }
-    return jsonRes({ ok: true });
+    await logAudit(db, user.email, user.role, 'CLASS_PROMOTION', `${fromCls} -> ${toCls} (${promotedCount} students)`, request);
+    return jsonRes({ ok: true, promoted_count: promotedCount });
   }
   if (path === '/api/tenant/students/assign-room' && method === 'POST') {
     const b = await request.json();
@@ -2779,13 +3080,17 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/boarding-rooms/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM boarding_rooms WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('boarding-rooms', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM boarding_rooms WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
   // --- v18: BULK SMS GATEWAY (BulkSMSBD / GreenWeb) ---
   if (path === '/api/tenant/sms/send' && method === 'POST') {
     if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required to send SMS.' }, 403);
+    const sg = await checkPlanFeature(db, inst, 'sms', user.role);
+    if (!sg.ok) return jsonRes({ error: sg.error, upgrade_required: true }, 403);
     const b = await request.json();
     const inst = await db.prepare('SELECT sms_provider, sms_api_key, sms_sender_id, name_en FROM institutes WHERE id = ?').bind(instId).first();
     if (!inst?.sms_api_key) return jsonRes({ error: 'Configure SMS API Key in Branding & Subscription settings first.' }, 400);
@@ -2818,7 +3123,9 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true }, 201);
   }
   if (path.startsWith('/api/tenant/library/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM library_books WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('library', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM library_books WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
   if (path === '/api/tenant/transport' && method === 'POST') {
@@ -2828,7 +3135,9 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true }, 201);
   }
   if (path.startsWith('/api/tenant/transport/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM transport_routes WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('transport', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM transport_routes WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -2839,7 +3148,9 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true });
   }
   if (path.startsWith('/api/tenant/homework/') && method === 'DELETE') {
-    await db.prepare('DELETE FROM homework WHERE id = ? AND institute_id = ?').bind(Number(path.split('/').pop()), instId).run();
+    const delId = Number(path.split('/').pop());
+    await softDeleteToTrash('homework', delId, '', deleteReasonNote);
+    await db.prepare('DELETE FROM homework WHERE id = ? AND institute_id = ?').bind(delId, instId).run();
     return jsonRes({ ok: true });
   }
 
