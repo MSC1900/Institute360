@@ -1646,7 +1646,7 @@
       if (fc) {
         if (state.view === 'landing' || state.view === 'microsite') {
           const rawWa = (state.pub.settings?.support_whatsapp || '+8801935149079').replace(/[^0-9]/g, '');
-          const waMsg = encodeURIComponent('Assalamu Alaikum, I want to know about Institute360 School & Madrasha Management Software.');
+          const waMsg = encodeURIComponent('Assalamu Alaikum, I want to know about Institute360 School, College & Madrasha Management Software.');
           fc.innerHTML = `
             <button id="pwaInstallBtn" class="float-btn float-call hidden" style="border:none;cursor:pointer;" onclick="triggerPwaInstall()">${ico('download')} Install App</button>
             <a class="float-btn float-wa" target="_blank" rel="noopener" href="https://wa.me/${formatBdWaPhone(rawWa)}?text=${waMsg}" aria-label="WhatsApp Support"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2zm5.8 14.08c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.83-.11-.42-.14-.97-.32-1.66-.62-2.92-1.26-4.82-4.21-4.97-4.41-.14-.2-1.19-1.58-1.19-3.02 0-1.44.75-2.15 1.02-2.44.27-.29.59-.36.79-.36h.57c.18 0 .43-.07.67.51.24.59.84 2.04.91 2.19.07.15.12.32.02.52-.1.2-.15.32-.29.49-.15.17-.31.38-.44.51-.15.15-.3.31-.13.61.17.29.76 1.25 1.63 2.02 1.12 1 2.06 1.31 2.36 1.46.29.15.46.12.63-.07.17-.2.74-.86.94-1.16.2-.29.39-.24.66-.15.27.1 1.72.81 2.01.96.29.15.49.22.56.34.07.12.07.7-.17 1.38z"/></svg><span class="wa-txt"> WhatsApp</span></a>
@@ -1880,8 +1880,8 @@
 
         <section class="section" id="modulesSec" style="padding-top:10px;">
           <div class="section-head">
-            <h2>${state.lang === 'bn' ? 'Institute360-এর ১৫+ শক্তিশালী মডিউল' : '15+ Complete School & Madrasha Modules'}</h2>
-            <p>${state.lang === 'bn' ? 'স্কুল, আলিয়া ও কওমি/হিফজ মাদরাসার ভর্তি থেকে রেজাল্ট ও হিসাব—সব সমাধান এক প্ল্যাটফর্মে।' : 'Everything from paperless online admission to 10-second fee receipts, seat plans, Hifz tracking, and parent portal.'}</p>
+            <h2>${state.lang === 'bn' ? 'Institute360-এর ১৫+ শক্তিশালী মডিউল' : '15+ Complete School, College & Madrasha Modules'}</h2>
+            <p>${state.lang === 'bn' ? 'স্কুল, কলেজ, আলিয়া ও কওমি/হিফজ মাদরাসার ভর্তি থেকে রেজাল্ট ও হিসাব—সব সমাধান এক প্ল্যাটফর্মে।' : 'Everything from paperless online admission to 10-second fee receipts, seat plans, Hifz tracking, and parent portal.'}</p>
           </div>
           <div class="grid-3">
             ${[
@@ -1922,7 +1922,7 @@
             <div style="max-width:680px;">
               <span class="badge badge-amber" style="margin-bottom:8px;">${state.lang === 'bn' ? 'উদ্যোক্তা ও পার্টনার প্রোগ্রাম' : 'Reseller & Partner Program'}</span>
               <h2 style="color:#fff;font-size:1.45rem;margin-bottom:6px;">${state.lang === 'bn' ? 'আপনি কি নিজস্ব এলাকায় Institute360 পার্টনার হয়ে আয় করতে চান?' : 'Become an Institute360 Local Partner or Request a Live Demo'}</h2>
-              <p style="color:#CBD5E1;">${state.lang === 'bn' ? 'আইটি প্রতিষ্ঠান বা স্থানীয় উদ্যোক্তা হিসেবে স্কুল-মাদরাসায় সফটওয়্যার সরবরাহ করুন অথবা আপনার প্রতিষ্ঠানের জন্য ফ্রি ডেমো রিকোয়েস্ট করুন।' : 'Request a guided onboarding demo for your institution or partner with Institute360 in your district.'}</p>
+              <p style="color:#CBD5E1;">${state.lang === 'bn' ? 'আইটি প্রতিষ্ঠান বা স্থানীয় উদ্যোক্তা হিসেবে স্কুল, কলেজ ও মাদরাসায় সফটওয়্যার সরবরাহ করুন অথবা আপনার প্রতিষ্ঠানের জন্য ফ্রি ডেমো রিকোয়েস্ট করুন।' : 'Request a guided onboarding demo for your institution or partner with Institute360 in your district.'}</p>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               <button class="btn btn-amber" onclick="openInquiryModal('demo')">${ico('phone')} ${state.lang === 'bn' ? 'ডেমো রিকোয়েস্ট করুন' : 'Request Demo'}</button>
@@ -1938,7 +1938,7 @@
           <div style="max-width:840px;margin:0 auto;">
             <details class="faq-item" open>
               <summary>${state.lang === 'bn' ? '১. স্কুল, কলেজ, আলিয়া ও কওমি/হিফজ—সব প্রতিষ্ঠানই কি এটি ব্যবহার করতে পারবে?' : '1. Does Institute360 support Schools, Colleges, Alia & Qawmi/Hifz Madrashas?'}</summary>
-              <p>${state.lang === 'bn' ? 'হ্যাঁ! রেজিস্ট্রেশনের সময় প্রতিষ্ঠানের ধরন সিলেক্ট করলেই শ্রেণি/জামাত, NCTB GPA রেজাল্ট, হিফজ পারা-সবক ট্র্যাকার এবং লিল্লাহ/যাকাত ফান্ড মডিউল অটোমেটিক সেট হয়ে যাবে।' : 'Yes! Simply select General School, Alia Madrasha, or Qawmi/Hifz Madrasha at signup—classes, GPA grading, Hifz tracker, and Lillah/Zakat funds adapt automatically.'}</p>
+              <p>${state.lang === 'bn' ? 'হ্যাঁ! রেজিস্ট্রেশনের সময় প্রতিষ্ঠানের ধরন সিলেক্ট করলেই শ্রেণি/জামাত, NCTB GPA রেজাল্ট, হিফজ পারা-সবক ট্র্যাকার এবং লিল্লাহ/যাকাত ফান্ড মডিউল অটোমেটিক সেট হয়ে যাবে।' : 'Yes! Simply select School, College, Combined School & College, Alia Madrasha, or Qawmi/Hifz Madrasha at signup—classes, GPA grading, Hifz tracker, and Lillah/Zakat funds adapt automatically.'}</p>
             </details>
             <details class="faq-item">
               <summary>${state.lang === 'bn' ? '২. প্রতিটি প্রতিষ্ঠান কি তাদের নিজস্ব ওয়েবসাইট বা সার্ভারে যুক্ত করতে পারবে?' : '2. Can each institution partially integrate Institute360 into their own website/server?'}</summary>
@@ -2013,7 +2013,7 @@
             <div class="kpi-card"><div class="kpi-label">${state.lang === 'bn' ? 'মোট সাবস্ক্রিপশন আয়' : 'Total SaaS Revenue'}</div><div class="kpi-val" style="color:var(--emerald);">${t('bdt')}${totalRev.toLocaleString()}</div></div>
           </div>
           ${renderBarChart(state.lang==='bn' ? 'প্ল্যাটফর্ম অ্যানালিটিক্স (প্রতিষ্ঠানের ধরন ও আয়)' : 'SaaS Analytics (Institution Mix & Revenue)', [
-            { label: 'General Schools', value: institutes.filter(x=>x.type==='school').length, display: institutes.filter(x=>x.type==='school').length + ' Schools', color: '#1D4ED8' },
+            { label: 'Schools & Colleges', value: institutes.filter(x=>['school','college','combined'].includes(x.type)).length, display: institutes.filter(x=>['school','college','combined'].includes(x.type)).length + ' Schools/Colleges', color: '#1D4ED8' },
             { label: 'Alia Madrashas', value: institutes.filter(x=>x.type==='alia').length, display: institutes.filter(x=>x.type==='alia').length + ' Alia', color: '#1B8A2F' },
             { label: 'Qawmi / Hifz Madrashas', value: institutes.filter(x=>x.type==='qawmi').length, display: institutes.filter(x=>x.type==='qawmi').length + ' Qawmi/Hifz', color: '#F59E0B' }
           ])}
