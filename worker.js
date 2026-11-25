@@ -1331,6 +1331,22 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, created: createdCount });
   }
 
+  if (path === '/api/tenant/fees/pay-all-due' && method === 'POST') {
+    const b = await request.json();
+    const stuId = Number(b.student_id || 0);
+    const payMethod = String(b.method || 'Cash').trim();
+    const dues = (await db.prepare('SELECT id, receipt_no, month_label, amount, due_amount FROM fees WHERE institute_id = ? AND student_id = ? AND status IN ("due","unpaid","partial","pending_verify") AND due_amount > 0').bind(instId, stuId).all()).results;
+    if (!dues.length) return jsonRes({ error: 'No unpaid/due fees found for this student.' }, 404);
+    const totalPaid = dues.reduce((a, x) => a + Number(x.due_amount || 0), 0);
+    const months = dues.map(x => x.month_label || 'Fee').join(', ');
+    const dt = todayISO();
+    for (const df of dues) {
+      await db.prepare('UPDATE fees SET paid_amount = amount, due_amount = 0, method = ?, status = "paid", paid_date = ?, note = ? WHERE id = ? AND institute_id = ?')
+        .bind(payMethod, dt, `Office Bulk Settlement (${payMethod})`, df.id, instId).run();
+    }
+    return jsonRes({ ok: true, count: dues.length, total_paid: totalPaid, months, receipt_no: dues[0].receipt_no, paid_date: dt, method: payMethod });
+  }
+
   if (path === '/api/tenant/fees/verify' && method === 'POST') {
     const b = await request.json();
     const fee = await db.prepare('SELECT * FROM fees WHERE id = ? AND institute_id = ?').bind(Number(b.id), instId).first();
