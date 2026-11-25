@@ -192,9 +192,9 @@
     }
 
     /* ===== PRICING ===== */
-    .billing-toggle { display: inline-flex; background: #E2E8F0; border-radius: 12px; padding: 4px; }
+    .billing-toggle { display: inline-flex; align-items: center; background: #E2E8F0; border-radius: 12px; padding: 4px; max-width: 100%; }
     .billing-toggle button {
-      border: none; background: transparent; padding: 8px 18px; border-radius: 9px; font-weight: 600; cursor: pointer; color: var(--muted);
+      border: none; background: transparent; padding: 8px 14px; border-radius: 9px; font-weight: 600; cursor: pointer; color: var(--muted); white-space: nowrap; font-size: 0.88rem;
     }
     .billing-toggle button.active { background: #fff; color: var(--navy); box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
     .plan-card { display: flex; flex-direction: column; justify-content: space-between; }
@@ -456,9 +456,10 @@
     }
   
     @media (max-width: 768px) {
-      .floating-contact { bottom: 16px !important; right: 14px !important; gap: 8px !important; }
-      .float-wa { width: 48px; height: 48px; padding: 0 !important; border-radius: 50% !important; justify-content: center; box-shadow: 0 6px 18px rgba(27, 138, 47, 0.35); }
+      .float-contact { bottom: 14px !important; right: 12px !important; gap: 8px !important; }
+      .float-wa { width: 44px; height: 44px; padding: 0 !important; border-radius: 50% !important; justify-content: center; box-shadow: 0 6px 18px rgba(27, 138, 47, 0.35); }
       .float-wa .wa-txt { display: none; }
+      .footer { padding-bottom: 76px !important; }
     }
   </style>
 </head>
