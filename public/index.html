@@ -1977,9 +1977,21 @@
       render();
     }
 
-    async function quickDemoLogin(email, password, adminGate = '') {
+    async function quickDemoLogin(email, password, adminGate = '', totpCode = '') {
       try {
-        const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, admin_gate: adminGate }) });
+        const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, admin_gate: adminGate, totp_code: totpCode }) });
+        if (res && res.requires_2fa) {
+          window._pending2fa = { email, password, adminGate };
+          const bn = state.lang === 'bn';
+          showModal(bn ? 'টু-ফ্যাক্টর ভেরিফিকেশন (2FA)' : 'Two-Factor Authentication (2FA)', `
+            <form onsubmit="submit2faLogin(event)" style="display:flex;flex-direction:column;gap:12px;text-align:center;">
+              <p style="font-size:0.86rem;color:var(--muted);margin:0;">${bn ? 'Google Authenticator-এর ৬ ডিজিটের কোড অথবা একটি ব্যাকআপ রিকভারি কোড লিখুন:' : 'Enter the 6-digit code from your Google Authenticator or Authy app:'}</p>
+              <input class="input" name="totp_code" required maxlength="12" autocomplete="one-time-code" placeholder="123456 / XXXX-XXXX" style="text-align:center;font-size:1.4rem;letter-spacing:0.35em;font-weight:700;" autofocus />
+              <button class="btn btn-primary">${ico('shield')} ${bn ? 'যাচাই ও লগইন করুন' : 'Verify & Login'}</button>
+            </form>
+          `);
+          return;
+        }
         state.token = res.token;
         state.user = res.user;
         localStorage.setItem('i360_token', res.token);
@@ -2104,6 +2116,7 @@
         el.innerHTML = `
           ${langBtn}
           <span class="badge badge-blue hide-mobile">${esc(state.user.name)}</span>
+          <button class="btn btn-ghost btn-sm" title="Two-Factor Authentication (2FA)" onclick="open2faModal()">${ico('shield')} ${state.user.totp_enabled ? '2FA ✓' : '2FA'}</button>
           <button class="btn btn-ghost btn-sm" title="Change Password" onclick="openChangePasswordModal()">${ico('lock')}</button>
           <button class="btn btn-danger btn-sm" onclick="logout()">${t('logout')}</button>
         `;
@@ -2464,9 +2477,10 @@
                     <td><button class="btn btn-outline btn-sm" style="padding:3px 7px;min-height:26px;font-size:0.78rem;" title="Click to set exact date" onclick="editInstExpiry(${i.id},'${esc(i.subscription_end || '')}')">${esc(i.subscription_end || '-')}</button></td>
                     <td><span class="badge ${i.status === 'active' ? 'badge-green' : i.status === 'trial' ? 'badge-blue' : i.status === 'pending' ? 'badge-amber' : 'badge-rose'}">${esc(i.status)}</span></td>
                     <td style="min-width:190px;">
-                      <button class="btn btn-success btn-sm" onclick="saInstAction(${i.id},'extend',30)">+30d</button>
+                      ${Number(i.pending_login_count || 0) > 0 ? `<button class="btn btn-primary btn-sm" onclick="saInstAction(${i.id},'approve_login')">${ico('check')} ${state.lang==='bn'?'লগইন অনুমোদন':'Approve Login'}</button> ` : ''}<button class="btn btn-success btn-sm" onclick="saInstAction(${i.id},'extend',30)">+30d</button>
                       <button class="btn btn-outline btn-sm" onclick="saInstAction(${i.id},'extend',365)">+1yr</button>
                       <button class="btn btn-amber btn-sm" onclick="saInstAction(${i.id},'status','${i.status === 'suspended' ? 'active' : 'suspended'}')">${i.status === 'suspended' ? 'Activate' : 'Suspend'}</button>
+                      <button class="btn btn-outline btn-sm" title="Reset Institute Admin 2FA" onclick="if(confirm('Reset 2FA for this institute admin?'))saInstAction(${i.id},'reset_2fa')">2FA Reset</button>
                       <button class="btn ${Number(i.integration_enabled) === 0 ? 'btn-danger' : 'btn-outline'} btn-sm" title="Toggle Own-Server Integration" onclick="saInstAction(${i.id},'toggle_integration')">${ico('plug')} ${Number(i.integration_enabled) === 0 ? 'OFF' : 'ON'}</button>
                       <button class="btn btn-outline btn-sm" title="Rotate API Key" onclick="saInstAction(${i.id},'rotate_key')">${ico('key')}</button>
                       <button class="btn btn-danger btn-sm" onclick="saInstAction(${i.id},'delete')" title="Delete">${ico('trash')}</button>
@@ -2807,8 +2821,10 @@
                           <button class="btn btn-outline btn-sm" onclick="openStaffProfileModal(${u.id})">Profile</button>
                           <button class="btn btn-outline btn-sm" onclick="printStaffIdCard(${u.id})">${ico('idcard')} ID</button>
                           ${u.id !== state.user?.id ? `
+                            ${Number(u.login_approved ?? 1) === 0 ? `<button class="btn btn-success btn-sm" onclick="staffUserAction(${u.id},'approve_login')">${ico('check')} ${state.lang==='bn'?'লগইন অনুমোদন':'Approve Login'}</button>` : ''}
                             <button class="btn btn-amber btn-sm" onclick="staffUserAction(${u.id},'toggle_status')">${u.status==='active'?'Suspend':'Activate'}</button>
                             <button class="btn btn-outline btn-sm" onclick="resetStaffPass(${u.id})">${ico('key')}</button>
+                            ${Number(u.totp_enabled || 0) === 1 ? `<button class="btn btn-outline btn-sm" title="Reset 2FA" onclick="if(confirm(state.lang==='bn'?'এই স্টাফের 2FA রিসেট করবেন?':'Reset 2FA for this staff member?'))staffUserAction(${u.id},'reset_2fa')">${ico('shield')} ${state.lang==='bn'?'2FA রিসেট':'Reset 2FA'}</button>` : ''}
                             <button class="btn btn-danger btn-sm" onclick="deleteStaffUser(${u.id})">${ico('trash')}</button>
                           ` : '<small style="color:var(--muted)">Admin</small>'}
                         </td>
@@ -3637,6 +3653,116 @@
     }
     function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
 
+    async function submit2faLogin(e) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      const p = window._pending2fa || {};
+      closeModal();
+      await quickDemoLogin(p.email, p.password, p.adminGate || '', String(fd.totp_code || '').trim());
+    }
+
+    function open2faModal() {
+      const bn = state.lang === 'bn';
+      const enabled = Number(state.user?.totp_enabled || 0) === 1;
+      if (enabled) {
+        showModal(bn ? '2FA নিরাপত্তা (সক্রিয়)' : 'Two-Factor Auth (Active)', `
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="background:#ECFDF5;border:1px solid #A7F3D0;color:#15803D;padding:12px;border-radius:10px;font-weight:700;text-align:center;">
+              ✓ ${bn ? 'আপনার অ্যাকাউন্টে Google Authenticator 2FA চালু আছে' : 'Google Authenticator 2FA is ACTIVE on your account'}
+            </div>
+            <form onsubmit="submitDisable2fa(event)" style="display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--border);padding-top:12px;">
+              <div style="font-size:0.84rem;color:var(--muted);">${bn ? '2FA বন্ধ করতে বর্তমান পাসওয়ার্ড ও ৬ ডিজিটের কোড দিন:' : 'To disable 2FA, enter your current password and 6-digit code:'}</div>
+              <div class="field"><label>${t('password')}</label><input class="input" type="password" name="password" required /></div>
+              <div class="field"><label>${bn ? '৬ ডিজিটের 2FA কোড' : '6-Digit 2FA Code'}</label><input class="input" name="code" required inputmode="numeric" maxlength="6" placeholder="123456" /></div>
+              <button class="btn btn-danger btn-sm">${bn ? '2FA বন্ধ করুন' : 'Disable 2FA'}</button>
+            </form>
+          </div>
+        `);
+      } else {
+        showModal(bn ? 'টু-ফ্যাক্টর সিকিউরিটি (2FA) সেটআপ' : 'Setup Two-Factor Authentication (2FA)', `
+          <div id="twofaSetupBox" style="display:flex;flex-direction:column;gap:12px;text-align:center;">
+            <p style="font-size:0.86rem;color:var(--muted);margin:0;">${bn ? 'Google Authenticator বা Authy অ্যাপ দিয়ে আপনার অ্যাকাউন্টে অতিরিক্ত নিরাপত্তা যুক্ত করুন।' : 'Protect your account with Google Authenticator or Authy 6-digit TOTP codes.'}</p>
+            <button class="btn btn-primary" onclick="start2faSetup()">${ico('shield')} ${bn ? '2FA QR কোড তৈরি করুন' : 'Generate 2FA QR Code'}</button>
+          </div>
+        `);
+      }
+    }
+
+    async function start2faSetup() {
+      const bn = state.lang === 'bn';
+      try {
+        const res = await api('/api/auth/2fa/setup', { method: 'POST' });
+        const box = document.getElementById('twofaSetupBox');
+        if (!box) return;
+        box.innerHTML = `
+          <p style="font-size:0.84rem;color:var(--navy);margin:0;font-weight:600;">${bn ? '১. Google Authenticator অ্যাপ দিয়ে নিচের QR কোডটি স্ক্যান করুন:' : '1. Scan this QR code in Google Authenticator or Authy:'}</p>
+          <img src="${makeQrDataUri(res.otpauth_uri)}" alt="2FA QR Code" style="width:170px;height:170px;margin:0 auto;border:2px solid var(--navy);border-radius:10px;padding:6px;background:#fff;" />
+          <div style="font-size:0.78rem;color:var(--muted);word-break:break-all;background:#F8FAFC;padding:8px;border-radius:8px;border:1px solid var(--border);">
+            <strong>${bn ? 'ম্যানুয়াল কি (Secret):' : 'Manual Key:'}</strong><br><code style="font-size:0.86rem;color:var(--navy);">${esc(res.secret)}</code>
+          </div>
+          <form onsubmit="confirmEnable2fa(event)" style="display:flex;flex-direction:column;gap:10px;margin-top:4px;">
+            <label style="font-size:0.84rem;font-weight:600;">${bn ? '২. অ্যাপে দেখানো ৬ ডিজিটের কোডটি লিখে কনফার্ম করুন:' : '2. Enter the 6-digit code from your app to activate:'}</label>
+            <input class="input" name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" style="text-align:center;font-size:1.3rem;letter-spacing:0.3em;font-weight:700;" />
+            <button class="btn btn-success">${ico('check')} ${bn ? '2FA চালু করুন' : 'Verify & Activate 2FA'}</button>
+          </form>
+        `;
+      } catch (e) { toast(e.message); }
+    }
+
+    async function confirmEnable2fa(e) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      try {
+        const res = await api('/api/auth/2fa/verify-enable', { method: 'POST', body: JSON.stringify({ code: fd.code }) });
+        state.user.totp_enabled = 1;
+        localStorage.setItem('i360_user', JSON.stringify(state.user));
+        renderTopbar();
+        const codes = res.recovery_codes || [];
+        window._lastRecoveryCodes = codes;
+        const bn = state.lang === 'bn';
+        showModal(bn ? '2FA সক্রিয় — ব্যাকআপ রিকভারি কোড সংরক্ষণ করুন' : '2FA Active — Save Your Backup Recovery Codes', `
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="background:#FEF3C7;border:1px solid #FDE68A;color:#92400E;padding:10px 12px;border-radius:10px;font-size:0.83rem;">
+              ${bn ? 'ফোন হারিয়ে গেলে লগইন করতে এই ৬টি কোড নিরাপদে সংরক্ষণ করুন (প্রতিটি কোড একবার ব্যবহার করা যাবে)।' : 'Save these 6 one-time codes safely in case you lose your phone. They will not be shown again.'}
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              ${codes.map(c => `<div style="background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:8px;text-align:center;font-family:monospace;font-size:1rem;font-weight:800;color:var(--navy);">${esc(c)}</div>`).join('')}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+              <button class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText((window._lastRecoveryCodes||[]).join('\n'));toast('${bn?'কোড কপি হয়েছে!':'Codes copied!'}')">${bn ? 'সব কপি করুন' : 'Copy All'}</button>
+              <button class="btn btn-primary btn-sm" onclick="downloadRecoveryCodesTxt()">${ico('download')} ${bn ? 'ডাউনলোড (.txt)' : 'Download (.txt)'}</button>
+              <button class="btn btn-success btn-sm" onclick="closeModal()">${bn ? 'সংরক্ষণ করেছি' : 'Done'}</button>
+            </div>
+          </div>
+        `);
+        toast(bn ? '2FA সফলভাবে চালু হয়েছে!' : '2FA activated successfully!');
+      } catch (err) { toast(err.message); }
+    }
+
+    function downloadRecoveryCodesTxt() {
+      const codes = window._lastRecoveryCodes || [];
+      if (!codes.length) return;
+      const txt = `Institute360 2FA Backup Recovery Codes\nAccount: ${state.user?.email || ''}\nGenerated: ${new Date().toISOString().slice(0,10)}\n\n` + codes.join('\n') + '\n\nKeep these one-time codes in a safe place.\n';
+      const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'Institute360_2FA_Recovery_Codes.txt';
+      a.click();
+    }
+
+    async function submitDisable2fa(e) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      try {
+        await api('/api/auth/2fa/disable', { method: 'POST', body: JSON.stringify(fd) });
+        state.user.totp_enabled = 0;
+        localStorage.setItem('i360_user', JSON.stringify(state.user));
+        closeModal();
+        renderTopbar();
+        toast(state.lang === 'bn' ? '2FA বন্ধ করা হয়েছে।' : '2FA has been disabled.');
+      } catch (err) { toast(err.message); }
+    }
+
     function openLoginModal() {
       showModal(`${t('login')}`, `
         <form onsubmit="submitLogin(event)" style="display:flex;flex-direction:column;gap:12px;">
@@ -3710,6 +3836,11 @@
       try {
         const fd = Object.fromEntries(new FormData(e.target));
         const res = await api('/api/auth/signup-institute', { method: 'POST', body: JSON.stringify(fd) });
+        if (res.pending_approval) {
+          closeModal();
+          toast(state.lang === 'bn' ? `রেজিস্ট্রেশন সফল (কোড: ${res.institute_code})! প্রথম লগইনের জন্য Super Admin অনুমোদন করলে লগইন করতে পারবেন।` : `Registered (Code: ${res.institute_code})! First login is pending Super Admin approval.`);
+          return;
+        }
         closeModal();
         state.token = res.token;
         state.user = res.user;
