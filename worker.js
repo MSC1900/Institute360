@@ -1,4 +1,4 @@
-// Institute360 v95 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v96 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -1008,10 +1008,11 @@ async function handleApi(request, env, url, path) {
   const pubAdmInfoMatch = path.match(/^\/api\/public\/admission-info\/([^/]+)$/);
   if (pubAdmInfoMatch && method === 'GET') {
     const code = decodeURIComponent(pubAdmInfoMatch[1]).trim().toUpperCase();
-    const inst = await db.prepare('SELECT id, code, name_en, name_bn, type, eiin, phone, address, logo_data, principal_name, principal_title, status FROM institutes WHERE upper(code) = ?').bind(code).first();
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn, type, eiin, phone, address, logo_data, principal_name, principal_title, status, fee_charge_percent, fee_payment_info FROM institutes WHERE upper(code) = ?').bind(code).first();
     if (!inst) return jsonRes({ error: 'Institution not found.' }, 404);
     if (inst.status === 'suspended') return jsonRes({ error: 'Online admission is currently closed for this institution.' }, 403);
-    return jsonRes({ institute: inst });
+    const chargePct = (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db);
+    return jsonRes({ institute: { ...inst, online_charge_percent: chargePct } });
   }
   const pubAdmSubmitMatch = path.match(/^\/api\/public\/admission\/([^/]+)$/);
   if (pubAdmSubmitMatch && method === 'POST') {
@@ -1020,17 +1021,26 @@ async function handleApi(request, env, url, path) {
       return jsonRes({ error: 'Too many admission submissions. Please try again later.' }, 429);
     }
     const code = decodeURIComponent(pubAdmSubmitMatch[1]).trim().toUpperCase();
-    const inst = await db.prepare('SELECT id, code, name_en, name_bn, status FROM institutes WHERE upper(code) = ?').bind(code).first();
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn, status, fee_charge_percent FROM institutes WHERE upper(code) = ?').bind(code).first();
     if (!inst) return jsonRes({ error: 'Institution not found.' }, 404);
     if (inst.status === 'suspended') return jsonRes({ error: 'Online admission is currently closed for this institution.' }, 403);
     const b = await request.json();
     const appName = String(b.applicant_name || '').trim();
     const gPhone = String(b.guardian_phone || '').trim();
     const clsName = String(b.class_name || '').trim();
-    if (!appName || !gPhone || !clsName) return jsonRes({ error: 'Student name, guardian phone, and class are required.' }, 400);
+    const dob = String(b.dob || '').trim();
+    const brn = String(b.birth_reg_no || '').trim();
+    const religion = String(b.religion || '').trim();
+    const fatherName = String(b.father_name || '').trim();
+    const motherName = String(b.mother_name || '').trim();
+    const gNid = String(b.guardian_nid || '').trim();
+    const addr = String(b.address || '').trim();
     let photoData = String(b.photo_data || '').trim();
-    if (photoData && (photoData.length > 350000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photoData))) {
-      photoData = '';
+    if (!appName || !gPhone || !clsName || !dob || !brn || !religion || !fatherName || !motherName || !gNid || !addr) {
+      return jsonRes({ error: 'Required fields missing: Name, DOB, Birth Reg/NID, Religion, Father/Mother Name, Guardian Phone, Guardian NID, Class & Address are mandatory.' }, 400);
+    }
+    if (!photoData || photoData.length > 350000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photoData)) {
+      return jsonRes({ error: 'A valid student passport photo (JPEG/PNG under 250 KB) is mandatory.' }, 400);
     }
     const ins = await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, mother_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status, dob, birth_reg_no, gender, blood_group, religion, guardian_nid, guardian_occupation, permanent_address, shift_name, study_group, previous_class, previous_result, lillah_orphan, photo_data, admission_fee_method, admission_fee_trx, admission_fee_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(
@@ -1047,7 +1057,19 @@ async function handleApi(request, env, url, path) {
       ).run();
     const appId = ins.meta?.last_row_id || 0;
     const refNo = `ADM-${inst.code}-${appId}`;
-    return jsonRes({ ok: true, application_id: appId, ref_no: refNo, institute_name: inst.name_en });
+    const admFeeBase = Math.max(0, Number(b.admission_fee_amount || 0));
+    const admFeeTrx = String(b.admission_fee_trx || '').trim();
+    const admFeeMethod = String(b.admission_fee_method || '').trim();
+    let chargeBreakdown = null;
+    if (admFeeTrx && admFeeBase > 0 && admFeeMethod) {
+      if (await isDuplicateTrxId(db, admFeeTrx)) return jsonRes({ error: 'This Transaction ID has already been used.' }, 409);
+      const pct = (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db);
+      chargeBreakdown = calcOnlineTotal(admFeeBase, pct);
+      const pRef = genPayRef('ADM');
+      await db.prepare(`INSERT INTO payments (payment_ref, institute_id, payment_category, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, 'admission_fee', ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
+        .bind(pRef, inst.id, chargeBreakdown.base_amount, chargeBreakdown.charge_percent, chargeBreakdown.charge_amount, chargeBreakdown.total_amount, admFeeMethod, admFeeTrx, gPhone, `Admission ${refNo} (${appName}) | Base ৳${chargeBreakdown.base_amount} + ${chargeBreakdown.charge_percent}% (৳${chargeBreakdown.charge_amount}) = ৳${chargeBreakdown.total_amount}`).run();
+    }
+    return jsonRes({ ok: true, application_id: appId, ref_no: refNo, institute_name: inst.name_en, charge_breakdown: chargeBreakdown });
   }
   const pubAdmStatusMatch = path.match(/^\/api\/public\/admission-status\/([^/]+)$/);
   if (pubAdmStatusMatch && method === 'POST') {
@@ -1197,16 +1219,20 @@ async function handleApi(request, env, url, path) {
     if (exists) return jsonRes({ error: 'This email is already registered.' }, 409);
 
     const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id) || 1).first();
-    const prefix = b.type === 'alia' ? 'ALI' : b.type === 'qawmi' ? 'QWM' : 'SCH';
+    const validTypes = ['school', 'college', 'combined', 'alia', 'qawmi'];
+    const instType = validTypes.includes(b.type) ? b.type : 'school';
+    const prefixMap = { school: 'SCH', college: 'CLG', combined: 'CMB', alia: 'ALI', qawmi: 'QWM' };
+    const prefix = prefixMap[instType] || 'SCH';
     const code = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
     const today = todayISO();
     const hasPayment = Boolean(b.trx_id && String(b.trx_id).trim());
+    if (hasPayment && await isDuplicateTrxId(db, b.trx_id)) return jsonRes({ error: 'This Transaction ID has already been used.' }, 409);
     const status = hasPayment ? 'pending' : 'trial';
     const subEnd = hasPayment ? addDaysISO(today, 3) : addDaysISO(today, 14);
     const apiKey = genApiKey();
 
     const instRes = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', 1)`)
-      .bind(code, String(b.name_en).trim(), String(b.name_bn || b.name_en).trim(), ['school', 'alia', 'qawmi'].includes(b.type) ? b.type : 'school', String(b.eiin || '').trim(), String(b.phone || '').trim(), email, String(b.address || '').trim(), String(b.division || 'Chattogram').trim(), String(b.principal_name || 'Admin').trim(), b.type === 'qawmi' ? 'Muhtamim (মুহতামিম)' : b.type === 'alia' ? 'Principal (অধ্যক্ষ)' : 'Headmaster / Principal', plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', status, today, subEnd, apiKey).run();
+      .bind(code, String(b.name_en).trim(), String(b.name_bn || b.name_en).trim(), instType, String(b.eiin || '').trim(), String(b.phone || '').trim(), email, String(b.address || '').trim(), String(b.division || 'Chattogram').trim(), String(b.principal_name || 'Admin').trim(), instType === 'qawmi' ? 'Muhtamim (মুহতামিম)' : (instType === 'alia' || instType === 'college' || instType === 'combined') ? 'Principal (অধ্যক্ষ)' : 'Headmaster / Principal', plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', status, today, subEnd, apiKey).run();
     const instId = instRes.meta.last_row_id;
 
     const passHash = await hashPassword(b.password);
@@ -1214,9 +1240,14 @@ async function handleApi(request, env, url, path) {
       .bind(instId, String(b.principal_name || b.name_en).trim(), email, String(b.phone || '').trim(), passHash).run();
 
     if (hasPayment) {
-      const amount = b.billing_cycle === 'yearly' ? (plan?.price_yearly || 15000) : (plan?.price_monthly || 1500);
+      const baseAmount = b.billing_cycle === 'yearly' ? (plan?.price_yearly || 15000) : (plan?.price_monthly || 1500);
+      const pct = await getOnlineChargePct(db);
+      const calc = calcOnlineTotal(baseAmount, pct);
+      const pRef = genPayRef('SUB');
+      await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
+        .bind(pRef, instId, userRes.meta?.last_row_id || null, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), `Initial signup | Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount}`).run();
       await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`)
-        .bind(instId, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), 'Initial signup subscription').run();
+        .bind(instId, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', calc.total_amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), `Initial signup (+${calc.charge_percent}% online charge)`).run();
     }
 
     const institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
