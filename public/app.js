@@ -395,7 +395,7 @@
           nagad_number: '01800-000000 (Personal)',
           rocket_number: '01900-000000',
           bank_info: 'Islami Bank Bangladesh PLC — A/C: 2050-000000000',
-          support_whatsapp: '+8801700000000',
+          support_whatsapp: '+8801935149079',
           support_email: 'support@institute360.com',
           trial_days: '14'
         },
@@ -498,8 +498,11 @@
       if (state.mode === 'cloud') {
         try {
           const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-          if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-          const res = await fetch(path, { ...options, headers });
+          if (state.token && state.token !== 'cookie_session') headers['Authorization'] = 'Bearer ' + state.token;
+          const csrfMatch = document.cookie.match(/(?:^|;\s*)i360_csrf=([^;]+)/);
+          const csrfTok = csrfMatch ? decodeURIComponent(csrfMatch[1]) : (state.csrfToken || '');
+          if (csrfTok) headers['X-CSRF-Token'] = csrfTok;
+          const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
           const contentType = res.headers.get('content-type') || '';
           if (!contentType.includes('application/json')) throw new Error('NON_JSON');
           const data = await res.json();
@@ -1460,7 +1463,11 @@
     }
 
     function logout() {
+      if (state.mode === 'cloud') {
+        try { fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); } catch {}
+      }
       state.token = '';
+      state.csrfToken = '';
       state.user = null;
       state.tenant = null;
       state.view = 'landing';
@@ -1484,9 +1491,11 @@
           `);
           return;
         }
-        state.token = res.token;
+        state.csrfToken = res.csrf_token || '';
+        state.token = res.csrf_token ? 'cookie_session' : res.token;
         state.user = res.user;
-        localStorage.setItem('i360_token', res.token);
+        if (!res.csrf_token) localStorage.setItem('i360_token', res.token);
+        else localStorage.setItem('i360_token', 'cookie_session');
         localStorage.setItem('i360_user', JSON.stringify(res.user));
         if (res.user.role === 'superadmin') {
           state.view = 'superadmin';
@@ -1629,7 +1638,7 @@
       const fc = document.getElementById('floatingContact');
       if (fc) {
         if (state.view === 'landing' || state.view === 'microsite') {
-          const rawWa = (state.pub.settings?.support_whatsapp || '+8801700000000').replace(/[^0-9]/g, '');
+          const rawWa = (state.pub.settings?.support_whatsapp || '+8801935149079').replace(/[^0-9]/g, '');
           const waMsg = encodeURIComponent('Assalamu Alaikum, I want to know about Institute360 School & Madrasha Management Software.');
           fc.innerHTML = `
             <button id="pwaInstallBtn" class="float-btn float-call hidden" style="border:none;cursor:pointer;" onclick="triggerPwaInstall()">${ico('download')} Install App</button>
@@ -1960,7 +1969,7 @@
             <div>
               <h4>${state.lang === 'bn' ? 'সাপোর্ট ও যোগাযোগ' : 'Contact & Support'}</h4>
               <ul>
-                <li>WhatsApp: <a href="https://wa.me/${formatBdWaPhone(state.pub.settings?.support_whatsapp || '+8801700000000')}" target="_blank" rel="noopener" style="color:#4ADE80;text-decoration:underline;font-weight:600;">${esc(state.pub.settings?.support_whatsapp || '+8801700000000')}</a> &middot; <a href="tel:${esc(String(state.pub.settings?.support_whatsapp || '').replace(/[^0-9+]/g,''))}" style="color:#CBD5E1;text-decoration:underline;">${state.lang==='bn'?'কল করুন':'Call'}</a></li>
+                <li>WhatsApp: <a href="https://wa.me/${formatBdWaPhone(state.pub.settings?.support_whatsapp || '+8801935149079')}" target="_blank" rel="noopener" style="color:#4ADE80;text-decoration:underline;font-weight:600;">${esc(state.pub.settings?.support_whatsapp || '+8801935149079')}</a> &middot; <a href="tel:${esc(String(state.pub.settings?.support_whatsapp || '').replace(/[^0-9+]/g,''))}" style="color:#CBD5E1;text-decoration:underline;">${state.lang==='bn'?'কল করুন':'Call'}</a></li>
                 <li>Email: <a href="mailto:${esc(state.pub.settings?.support_email || 'support@institute360.com')}" style="color:#CBD5E1;text-decoration:underline;">${esc(state.pub.settings?.support_email || 'support@institute360.com')}</a></li>
                 <li>bKash: ${esc(state.pub.settings?.bkash_number || '')}</li>
               </ul>
@@ -2063,6 +2072,7 @@
           <div class="panel-header" style="gap:10px;flex-wrap:wrap;">
             <h2>${t('saPayments')} (+${pctNow}% Online Charge)</h2>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="openSaReconciliationModal()">${ico('chart')} ${state.lang==='bn'?'পেমেন্ট রিকনসিলিয়েশন':'Reconciliation Report'}</button>
               ${fInstId ? `<button class="btn btn-navy btn-sm" onclick="openEntityPaymentDetails('institute',${Number(fInstId)})">${ico('cash')} ${state.lang==='bn'?'প্রতিষ্ঠানের বিস্তারিত':'Institute Ledger'} (#${esc(fInstId)})</button>` : ''}
               ${fStuId ? `<button class="btn btn-teal btn-sm" style="background:var(--teal);color:#fff;" onclick="openEntityPaymentDetails('student',${Number(fStuId)})">${ico('cash')} ${state.lang==='bn'?'শিক্ষার্থীর বিস্তারিত':'Student Ledger'} (#${esc(fStuId)})</button>` : ''}
             </div>
@@ -2123,6 +2133,7 @@
                     <td style="white-space:nowrap;">
                       ${(p.status === 'pending' || p.status === 'under_review') ? `<button class="btn btn-success btn-sm" onclick="adminUnifiedPayAction(${p.id},'approve')">✓ Approve</button> <button class="btn btn-danger btn-sm" onclick="adminUnifiedPayAction(${p.id},'reject')">✕ Reject</button>` : ''}
                       ${p.status === 'paid' ? `<button class="btn btn-amber btn-sm" onclick="adminUnifiedPayAction(${p.id},'refund')">↺ Refund</button>` : ''}
+                      <button class="btn btn-outline btn-sm" onclick="printSaasInvoice(${p.id})" title="Print Official Invoice">${ico('printer')} INV</button>
                     </td>
                   </tr>
                 `).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--muted);">${t('noData')}</td></tr>`}
@@ -2178,6 +2189,8 @@
           <div class="panel-header">
             <h2>${ico('shield')} ${t('saSecurity')} &amp; Auto Backups</h2>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="runSaIntegrityCheck()">${ico('check')} DB Integrity Check</button>
+              <button class="btn btn-outline btn-sm" onclick="openSaSystemHealthModal()">${ico('shield')} System Health &amp; Errors</button>
               <button class="btn btn-navy btn-sm" onclick="runSaBackupNow()">${ico('download')} Run Backup Snapshot Now</button>
               <button class="btn btn-primary btn-sm" onclick="openChangePasswordModal()">${ico('lock')} Change Password</button>
             </div>
@@ -2186,7 +2199,7 @@
             <h3 style="margin-bottom:8px;">Automatic Daily Cloud Backups (Cron: Daily 2:00 AM BD Time • Last 14 Days)</h3>
             <div class="table-wrap" style="box-shadow:none;">
               <table><thead><tr><th>Date</th><th>Summary</th><th>Download</th></tr></thead><tbody>
-                ${(state.sa.autoBackups || []).map(bk => `<tr><td><strong>${esc(bk.backup_date)}</strong><br><small>${esc(bk.created_at)}</small></td><td><small>${esc(bk.summary_text)}</small></td><td><button class="btn btn-outline btn-sm" onclick="downloadSaBackup(${bk.id})">${ico('download')} JSON</button></td></tr>`).join('') || '<tr><td colspan="3">No snapshots yet — click "Run Backup Snapshot Now" or wait for the scheduled automatic Cron run.</td></tr>'}
+                ${(state.sa.autoBackups || []).map(bk => `<tr><td><strong>${esc(bk.backup_date)}</strong><br><small>${esc(bk.created_at)}</small></td><td><small>${esc(bk.summary_text)}</small></td><td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" onclick="downloadSaBackup(${bk.id})">${ico('download')} JSON</button> <button class="btn btn-amber btn-sm" onclick="restoreSaBackupById(${bk.id})">↺ Restore</button></td></tr>`).join('') || '<tr><td colspan="3">No snapshots yet — click "Run Backup Snapshot Now" or wait for the scheduled automatic Cron run.</td></tr>'}
               </tbody></table>
             </div>
           </div>
@@ -3246,6 +3259,7 @@
             <p style="margin:0 0 12px;font-size:0.86rem;color:var(--muted);">${state.lang==='bn'?'এক ক্লিকে আপনার প্রতিষ্ঠানের সকল শিক্ষার্থী, শিক্ষক, ফি, অনলাইন পেমেন্ট, রেজাল্ট ও বেতনের নিরাপদ ব্যাকআপ ডাউনলোড করুন।':'Download a complete backup snapshot of all students, teachers, fees, online payments, results, and payroll in 1 click.'}</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-success btn-sm" onclick="downloadTenantJsonBackup()">${ico('download')} ${state.lang==='bn'?'সম্পূর্ণ ব্যাকআপ ডাউনলোড (JSON)':'Download Full Backup (JSON)'}</button>
+              <button type="button" class="btn btn-amber btn-sm" onclick="openTenantRestoreModal()">${ico('inbox')} ${state.lang==='bn'?'ব্যাকআপ রিস্টোর (JSON)':'Restore Backup (JSON)'}</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="exportStudentsCsv()">${ico('download')} Students (Excel CSV)</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="exportFeesCsv()">${ico('download')} Fees (Excel CSV)</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="exportTeachersCsv()">${ico('download')} Teachers (Excel CSV)</button>
@@ -4876,7 +4890,7 @@
                 <div><strong>${isBn ? 'শিক্ষার্থীর নাম' : 'Student Name'}:</strong> ${esc(rcp.applicant_name)} (${esc(rcp.gender || 'Male')})</div>
                 ${rcp.dob ? `<div><strong>${isBn ? 'জন্ম তারিখ / নিবন্ধন' : 'DOB / Birth Reg'}:</strong> ${esc(rcp.dob)}${rcp.birth_reg_no ? ' • ' + esc(rcp.birth_reg_no) : ''}</div>` : ''}
                 <div><strong>${isBn ? 'শ্রেণি / শিফট / বিভাগ' : 'Class / Shift / Group'}:</strong> ${esc(rcp.class_name)} • ${esc(rcp.shift_name || 'Morning')} • ${esc(rcp.study_group || 'General')}</div>
-                <div><strong>${isBn ? 'অভিভাবকের ফোন' : 'Guardian Phone'}:</strong> ${esc(rcp.guardian_phone)}</div>
+                ${rcp.guardian_name ? `<div><strong>${isBn ? 'অভিভাবকের নাম' : 'Guardian Name'}:</strong> ${esc(rcp.guardian_name)}</div>` : ''}<div><strong>${isBn ? 'অভিভাবকের ফোন' : 'Guardian Phone'}:</strong> ${esc(rcp.guardian_phone)}</div>
                 ${rcp.admission_fee_trx ? `<div><strong>${isBn ? 'ভর্তি ফর্ম ফি TrxID' : 'Form Fee TrxID'}:</strong> ${esc(rcp.admission_fee_method || '')} • <code>${esc(rcp.admission_fee_trx)}</code></div>` : ''}
               </div>
               <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px;">
@@ -4997,12 +5011,12 @@
       const code = d.institute?.code || 'INST';
       const list = d.admissions || [];
       downloadCsv(`Institute360_${code}_Admissions_${todayISO()}.csv`,
-        ['RefNo', 'ApplicantName', 'FatherName', 'MotherName', 'DOB', 'BirthRegNo', 'Gender', 'BloodGroup', 'Religion', 'Class', 'Shift', 'Group', 'Boarding', 'LillahOrphan', 'GuardianPhone', 'GuardianNID', 'Occupation', 'PresentAddress', 'PermanentAddress', 'PreviousSchool', 'PreviousResult', 'FeeMethod', 'FeeTrxID', 'Status', 'CreatedAt'],
+        ['RefNo', 'ApplicantName', 'FatherName', 'MotherName', 'DOB', 'BirthRegNo', 'Gender', 'BloodGroup', 'Religion', 'Class', 'Shift', 'Group', 'Boarding', 'LillahOrphan', 'GuardianName', 'GuardianPhone', 'GuardianNID', 'Occupation', 'PresentAddress', 'PermanentAddress', 'PreviousSchool', 'PreviousResult', 'FeeMethod', 'FeeTrxID', 'Status', 'CreatedAt'],
         list.map(x => [
           `ADM-${code}-${x.id}`, x.applicant_name, x.father_name || '', x.mother_name || '',
           x.dob || '', x.birth_reg_no || '', x.gender || '', x.blood_group || '', x.religion || '',
           x.class_name || '', x.shift_name || 'Morning', x.study_group || 'General',
-          x.boarding_type || 'day', x.lillah_orphan || 'no', x.guardian_phone || '',
+          x.boarding_type || 'day', x.lillah_orphan || 'no', x.guardian_name || '', x.guardian_phone || '',
           x.guardian_nid || '', x.guardian_occupation || '', x.address || '',
           x.permanent_address || '', x.previous_school || '', x.previous_result || '',
           x.admission_fee_method || '', x.admission_fee_trx || '', x.status || 'pending', x.created_at || ''
@@ -5055,7 +5069,7 @@
               <div><strong>Father / Mother:</strong> ${esc(rcp.father_name || '-')} / ${esc(rcp.mother_name || '-')}</div>
               <div><strong>Applying Class:</strong> ${esc(rcp.class_name)} • <strong>Shift:</strong> ${esc(rcp.shift_name || 'Morning')} • <strong>Group:</strong> ${esc(rcp.study_group || 'General')}</div>
               <div><strong>DOB / Birth Reg:</strong> ${esc(rcp.dob || '-')} ${rcp.birth_reg_no ? ' • BRN: ' + esc(rcp.birth_reg_no) : ''}</div>
-              <div><strong>Guardian Phone:</strong> ${esc(rcp.guardian_phone)} • <strong>Boarding:</strong> ${esc(rcp.boarding_type || 'day')}</div>
+              <div><strong>Guardian:</strong> ${esc(rcp.guardian_name || rcp.father_name || '-')} (${esc(rcp.guardian_phone)}) • <strong>Boarding:</strong> ${esc(rcp.boarding_type || 'day')}</div>
             </div>
             <div class="photo-col">
               ${rcp.photo_data ? `<img class="stu" src="${rcp.photo_data}" alt="Photo" />` : `<div style="width:84px;height:98px;border:1.5px dashed #94A3B8;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#64748B;margin:0 auto 6px;">PHOTO</div>`}
@@ -7114,6 +7128,169 @@ $inst = $data['institute'];
       </body></html>`);
       win.document.close();
       setTimeout(() => { try { win.print(); } catch {} }, 350);
+    }
+
+    function printSaasInvoice(paymentId) {
+      const p = (state.sa?.unifiedPayments || state.saPayServerResults?.payments || state.tenant?.unifiedPayments || []).find(x => Number(x.id) === Number(paymentId));
+      if (!p) return toast('Payment record not found.');
+      const qrUri = typeof makeQrDataUri === 'function' ? makeQrDataUri(`${window.location.origin}/?verify_inv=${encodeURIComponent(p.payment_ref || p.id)}`) : '';
+      const win = window.open('', '_blank', 'width=850,height=1000');
+      if (!win) return toast('Please allow popups to print Invoice.');
+      win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Invoice INV-I360-${p.id}</title>
+        <style>
+          @page { size: A4 portrait; margin: 16mm; }
+          body { font-family: 'Segoe UI', Arial, sans-serif; color: #0F172A; margin: 0; font-size: 12.5px; line-height: 1.5; }
+          .hdr { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:3px solid #0A2647; padding-bottom:12px; margin-bottom:18px; }
+          .hdr h1 { margin:0; font-size:22px; color:#0A2647; }
+          .inv-tag { background:#0A2647; color:#fff; padding:5px 14px; border-radius:6px; font-weight:800; font-size:13px; display:inline-block; }
+          .box { display:flex; justify-content:space-between; gap:16px; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:8px; padding:14px; margin-bottom:18px; }
+          table { width:100%; border-collapse:collapse; margin-bottom:18px; }
+          th, td { border:1px solid #CBD5E1; padding:9px 10px; text-align:left; }
+          th { background:#0A2647; color:#fff; }
+          .tot-row td { font-weight:800; font-size:14px; background:#F0FDF4; color:#15803D; }
+          .ftr { display:flex; justify-content:space-between; align-items:center; margin-top:34px; border-top:1px solid #CBD5E1; padding-top:14px; font-size:11px; color:#475569; }
+          .no-print { text-align:right; margin-bottom:10px; }
+          @media print { .no-print { display:none; } }
+        </style>
+      </head><body>
+        <div class="no-print"><button onclick="window.print()" style="background:#0A2647;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:700;">Print / Save Invoice (PDF)</button></div>
+        <div class="hdr">
+          <div>
+            <h1>Institute360 Cloud SaaS</h1>
+            <div>School, College &amp; Madrasha Management Platform</div>
+            <div style="color:#475569;font-size:11.5px;">Support WhatsApp: +880 1935-149079 • https://app.inst360.workers.dev</div>
+          </div>
+          <div style="text-align:right;">
+            <span class="inv-tag">OFFICIAL INVOICE</span>
+            <div style="margin-top:6px;"><strong>Invoice No:</strong> INV-I360-${p.id}</div>
+            <div><strong>Ref:</strong> ${esc(p.payment_ref)}</div>
+            <div><strong>Date:</strong> ${esc(String(p.created_at || '').slice(0, 10))}</div>
+          </div>
+        </div>
+        <div class="box">
+          <div>
+            <div style="font-size:11px;color:#64748B;text-transform:uppercase;font-weight:700;">Billed To</div>
+            <strong>${esc(p.institute_name || ('Institute #' + (p.institute_id || '-')))}</strong> ${p.institute_code ? '(' + esc(p.institute_code) + ')' : ''}<br>
+            ${p.student_name ? `Student: ${esc(p.student_name)} (STU #${p.student_id})<br>` : ''}
+            Sender Phone: ${esc(p.sender_phone || '-')}
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:11px;color:#64748B;text-transform:uppercase;font-weight:700;">Payment Status</div>
+            <strong style="font-size:15px;color:${p.status==='paid'?'#1B8A2F':'#B45309'};">${esc(String(p.status).toUpperCase())}</strong><br>
+            Method: ${esc(p.method)} • TrxID: <code>${esc(p.trx_id || '-')}</code>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>Description</th><th>Category</th><th style="text-align:right;">Amount (BDT)</th></tr></thead>
+          <tbody>
+            <tr><td>${esc(p.note || ('Institute360 ' + p.payment_category))}</td><td>${esc(p.payment_category)}</td><td style="text-align:right;">৳${Number(p.base_amount||0).toLocaleString()}</td></tr>
+            <tr><td>Online Payment Gateway Charge (${Number(p.charge_percent||1.5)}%)</td><td>Service Fee</td><td style="text-align:right;">৳${Number(p.charge_amount||0).toLocaleString()}</td></tr>
+            <tr class="tot-row"><td colspan="2">Grand Total Payable / Paid</td><td style="text-align:right;">৳${Number(p.total_amount||0).toLocaleString()}</td></tr>
+          </tbody>
+        </table>
+        <div class="ftr">
+          <div>Thank you for choosing <strong>Institute360</strong>.<br>Computer-generated official SaaS invoice.</div>
+          ${qrUri ? `<img src="${qrUri}" style="width:68px;height:68px;border:1px solid #CBD5E1;padding:3px;border-radius:4px;" />` : ''}
+        </div>
+      </body></html>`);
+      win.document.close();
+      setTimeout(() => { try { win.print(); } catch {} }, 350);
+    }
+
+    async function openSaReconciliationModal() {
+      try {
+        const res = await api('/api/superadmin/reconciliation');
+        const rows = res.payments_breakdown || [];
+        const pend = res.pending_review || [];
+        showModal('Payment Reconciliation & Audit Report', `
+          <div class="grid-2" style="margin-bottom:14px;">
+            <div class="kpi-card" style="padding:10px;"><div class="kpi-label">Total Fees Collected</div><div class="kpi-val" style="color:var(--emerald);">৳${Number(res.fees_summary?.paid_sum||0).toLocaleString()}</div><small>Due: ৳${Number(res.fees_summary?.due_sum||0).toLocaleString()}</small></div>
+            <div class="kpi-card" style="padding:10px;"><div class="kpi-label">Pending / Under Review</div><div class="kpi-val" style="color:var(--amber);">${pend.length}</div></div>
+          </div>
+          <h4 style="margin:0 0 8px;">Unified Payments Breakdown</h4>
+          <div class="table-wrap" style="margin-bottom:14px;box-shadow:none;border:1px solid #E2E8F0;">
+            <table><thead><tr><th>Category</th><th>Status</th><th>Count</th><th>Base</th><th>Charge</th><th>Total</th></tr></thead>
+            <tbody>${rows.map(r => `<tr><td>${esc(r.payment_category)}</td><td><span class="badge badge-slate">${esc(r.status)}</span></td><td>${r.cnt}</td><td>৳${Number(r.base_sum).toLocaleString()}</td><td>৳${Number(r.chg_sum).toLocaleString()}</td><td><strong>৳${Number(r.tot_sum).toLocaleString()}</strong></td></tr>`).join('') || '<tr><td colspan="6">No records</td></tr>'}</tbody></table>
+          </div>
+          ${pend.length ? `<h4 style="margin:0 0 8px;">Pending Verification Queue</h4><div class="table-wrap" style="max-height:180px;overflow:auto;box-shadow:none;border:1px solid #E2E8F0;"><table><thead><tr><th>Ref</th><th>Inst</th><th>Amount</th><th>TrxID</th><th>Status</th></tr></thead><tbody>${pend.map(x => `<tr><td>${esc(x.payment_ref)}</td><td>${esc(x.institute_code||'-')}</td><td>৳${Number(x.total_amount).toLocaleString()}</td><td><code>${esc(x.trx_id||'-')}</code></td><td>${esc(x.status)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        `);
+      } catch (e) { toast(e.message || 'Failed to load reconciliation'); }
+    }
+
+    async function runSaIntegrityCheck() {
+      try {
+        const res = await api('/api/superadmin/integrity-check');
+        const c = res.checks || {};
+        showModal('Database Integrity & Index Check', `
+          <div style="padding:12px;border-radius:10px;background:${res.ok?'#ECFDF5':'#FEF2F2'};border:1px solid ${res.ok?'#BBF7D0':'#FECACA'};color:${res.ok?'#15803D':'#991B1B'};font-weight:700;margin-bottom:12px;">
+            ${res.ok ? '✓ All Integrity Checks Passed (0 Issues)' : `⚠ ${res.issues_count} Integrity Issue(s) Detected`}
+          </div>
+          <div class="table-wrap" style="box-shadow:none;border:1px solid #E2E8F0;">
+            <table><tbody>
+              <tr><td>Active D1 Performance Indexes</td><td><strong style="color:var(--emerald);">${c.activeIndexes}</strong></td></tr>
+              <tr><td>Orphan Students</td><td><strong>${c.orphanStudents}</strong></td></tr>
+              <tr><td>Orphan Fees</td><td><strong>${c.orphanFees}</strong></td></tr>
+              <tr><td>Orphan Payments</td><td><strong>${c.orphanPayments}</strong></td></tr>
+              <tr><td>Negative Fee Balances</td><td><strong>${c.negativeFees}</strong></td></tr>
+              <tr><td>Duplicate Transaction IDs</td><td><strong>${c.dupTrx}</strong></td></tr>
+              <tr><td>Overdue Active/Trial Subscriptions</td><td><strong>${c.expiredActive}</strong></td></tr>
+            </tbody></table>
+          </div>
+        `);
+      } catch (e) { toast(e.message || 'Integrity check failed'); }
+    }
+
+    async function openSaSystemHealthModal() {
+      try {
+        const res = await api('/api/superadmin/system-health');
+        const cts = res.counts || {};
+        const errs = res.recent_errors || [];
+        showModal('System Health, Migrations & Error Monitor', `
+          <div class="grid-3" style="margin-bottom:14px;">
+            ${Object.entries(cts).map(([k, v]) => `<div class="kpi-card" style="padding:8px;"><div class="kpi-label">${esc(k)}</div><div class="kpi-val" style="font-size:1.05rem;">${Number(v).toLocaleString()}</div></div>`).join('')}
+          </div>
+          <h4 style="margin:0 0 8px;">Recent Server Errors (${errs.length})</h4>
+          <div class="table-wrap" style="max-height:220px;overflow:auto;box-shadow:none;border:1px solid #E2E8F0;">
+            <table><thead><tr><th>Time</th><th>Route</th><th>Message</th></tr></thead>
+            <tbody>${errs.map(er => `<tr><td><small>${esc(er.created_at)}</small></td><td><code>${esc(er.method)} ${esc(er.path)}</code></td><td><small>${esc(er.message)}</small></td></tr>`).join('') || '<tr><td colspan="3" style="text-align:center;color:var(--emerald);">No server errors recorded!</td></tr>'}</tbody></table>
+          </div>
+        `);
+      } catch (e) { toast(e.message || 'Failed to load system health'); }
+    }
+
+    async function restoreSaBackupById(backupId) {
+      if (!confirm('Restore plans, settings, and institute statuses from this snapshot?')) return;
+      try {
+        const res = await api('/api/superadmin/restore-backup', { method: 'POST', body: JSON.stringify({ backup_id: backupId }) });
+        await loadSuperAdmin();
+        toast(`Restored! Plans:${res.restored?.plans||0}, Settings:${res.restored?.settings||0}, Institutes:${res.restored?.institutes||0}`);
+      } catch (e) { toast(e.message || 'Restore failed'); }
+    }
+
+    function openTenantRestoreModal() {
+      const isBn = state.lang === 'bn';
+      showModal(isBn ? 'প্রতিষ্ঠানের ব্যাকআপ রিস্টোর (JSON)' : 'Restore Institute Backup (JSON)', `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <p style="font-size:0.86rem;color:var(--muted);margin:0;">${isBn ? 'আগে ডাউনলোড করা Institute360 JSON ব্যাকআপ ফাইলটি আপলোড করুন। অনুপস্থিত শিক্ষার্থী, শিক্ষক ও ফি রসিদ নিরাপদে যুক্ত হয়ে যাবে।' : 'Upload a previously exported Institute360 JSON backup file. Missing students, teachers, and fee receipts will be safely restored without duplicating existing records.'}</p>
+          <input type="file" accept=".json,application/json" class="input" id="tenantRestoreFileInp" />
+          <button class="btn btn-primary" onclick="processTenantRestoreJson()">${ico('check')} ${isBn ? 'ব্যাকআপ রিস্টোর করুন' : 'Restore Backup Now'}</button>
+        </div>
+      `);
+    }
+    function processTenantRestoreJson() {
+      const f = document.getElementById('tenantRestoreFileInp')?.files?.[0];
+      if (!f) return toast('Please choose a JSON backup file.');
+      const reader = new FileReader();
+      reader.onload = async e => {
+        try {
+          const parsed = JSON.parse(String(e.target.result || '{}'));
+          const res = await api('/api/tenant/restore-backup', { method: 'POST', body: JSON.stringify(parsed) });
+          closeModal();
+          await loadTenant();
+          toast(`Restored Students:${res.restored?.students||0}, Teachers:${res.restored?.teachers||0}, Fees:${res.restored?.fees||0}`);
+        } catch (err) { toast(err.message || 'Invalid JSON backup file'); }
+      };
+      reader.readAsText(f);
     }
 
     function openPromoteModal() {
