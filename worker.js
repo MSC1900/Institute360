@@ -1,4 +1,4 @@
-// Institute360 v96 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v98 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -377,6 +377,7 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE online_admissions ADD COLUMN blood_group TEXT DEFAULT ''`,
     `ALTER TABLE online_admissions ADD COLUMN religion TEXT DEFAULT 'Islam'`,
     `ALTER TABLE online_admissions ADD COLUMN guardian_nid TEXT DEFAULT ''`,
+    `ALTER TABLE online_admissions ADD COLUMN guardian_name TEXT DEFAULT ''`,
     `ALTER TABLE online_admissions ADD COLUMN guardian_occupation TEXT DEFAULT ''`,
     `ALTER TABLE online_admissions ADD COLUMN permanent_address TEXT DEFAULT ''`,
     `ALTER TABLE online_admissions ADD COLUMN shift_name TEXT DEFAULT 'Morning'`,
@@ -1033,23 +1034,25 @@ async function handleApi(request, env, url, path) {
     const religion = String(b.religion || '').trim();
     const fatherName = String(b.father_name || '').trim();
     const motherName = String(b.mother_name || '').trim();
+    const gName = String(b.guardian_name || '').trim();
     const gNid = String(b.guardian_nid || '').trim();
     const addr = String(b.address || '').trim();
+    const permAddr = String(b.permanent_address || '').trim();
     let photoData = String(b.photo_data || '').trim();
-    if (!appName || !gPhone || !clsName || !dob || !brn || !religion || !fatherName || !motherName || !gNid || !addr) {
-      return jsonRes({ error: 'Required fields missing: Name, DOB, Birth Reg/NID, Religion, Father/Mother Name, Guardian Phone, Guardian NID, Class & Address are mandatory.' }, 400);
+    if (!appName || !gName || !gPhone || !clsName || !dob || !brn || !religion || !fatherName || !motherName || !gNid || !addr || !permAddr) {
+      return jsonRes({ error: 'Required fields missing: Name, DOB, Birth Reg/NID, Religion, Father/Mother/Guardian Name, Guardian Phone, Guardian NID, Present & Permanent Address are mandatory.' }, 400);
     }
     if (!photoData || photoData.length > 350000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photoData)) {
       return jsonRes({ error: 'A valid student passport photo (JPEG/PNG under 250 KB) is mandatory.' }, 400);
     }
-    const ins = await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, mother_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status, dob, birth_reg_no, gender, blood_group, religion, guardian_nid, guardian_occupation, permanent_address, shift_name, study_group, previous_class, previous_result, lillah_orphan, photo_data, admission_fee_method, admission_fee_trx, admission_fee_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    const ins = await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, mother_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status, dob, birth_reg_no, gender, blood_group, religion, guardian_name, guardian_nid, guardian_occupation, permanent_address, shift_name, study_group, previous_class, previous_result, lillah_orphan, photo_data, admission_fee_method, admission_fee_trx, admission_fee_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(
         inst.id, appName, String(b.father_name || '').trim(), String(b.mother_name || '').trim(), gPhone, clsName,
         b.boarding_type === 'residential' ? 'residential' : 'day', String(b.previous_school || '').trim(),
         String(b.address || '').trim(), String(b.source_domain || 'Public School Link').trim(),
         String(b.dob || '').trim(), String(b.birth_reg_no || '').trim(), String(b.gender || 'Male').trim(),
         String(b.blood_group || '').trim(), String(b.religion || 'Islam').trim(),
-        String(b.guardian_nid || '').trim(), String(b.guardian_occupation || '').trim(),
+        gName, String(b.guardian_nid || '').trim(), String(b.guardian_occupation || '').trim(),
         String(b.permanent_address || '').trim(), String(b.shift_name || 'Morning').trim(),
         String(b.study_group || 'General').trim(), String(b.previous_class || '').trim(),
         String(b.previous_result || '').trim(), String(b.lillah_orphan || 'no').trim(),
