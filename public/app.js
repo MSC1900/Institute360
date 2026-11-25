@@ -1633,7 +1633,7 @@
           const waMsg = encodeURIComponent('Assalamu Alaikum, I want to know about Institute360 School & Madrasha Management Software.');
           fc.innerHTML = `
             <button id="pwaInstallBtn" class="float-btn float-call hidden" style="border:none;cursor:pointer;" onclick="triggerPwaInstall()">${ico('download')} Install App</button>
-            <a class="float-btn float-wa" target="_blank" rel="noopener" href="https://wa.me/${formatBdWaPhone(rawWa)}?text=${waMsg}">${ico('phone')} WhatsApp</a>
+            <a class="float-btn float-wa" target="_blank" rel="noopener" href="https://wa.me/${formatBdWaPhone(rawWa)}?text=${waMsg}" aria-label="WhatsApp Support">${ico('phone')}<span class="wa-txt"> WhatsApp</span></a>
           `;
         } else {
           fc.innerHTML = '';
@@ -1768,7 +1768,7 @@
             <div style="margin-top:18px;">
               <div class="billing-toggle">
                 <button class="${state.billingCycle === 'monthly' ? 'active' : ''}" onclick="state.billingCycle='monthly';render()">${t('monthly')}</button>
-                <button class="${state.billingCycle === 'yearly' ? 'active' : ''}" onclick="state.billingCycle='yearly';render()">${t('yearly')} <span style="background:#1B8A2F;color:#fff;font-size:0.7rem;padding:2px 7px;border-radius:999px;margin-left:5px;font-weight:700;">${state.lang==='bn'?'২ মাস ফ্রি':'2 Mo Free'}</span></button>
+                <button class="${state.billingCycle === 'yearly' ? 'active' : ''}" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;" onclick="state.billingCycle='yearly';render()"><span>${state.lang==='bn'?'বার্ষিক':'Yearly'}</span><span style="display:inline-block;white-space:nowrap;background:#1B8A2F;color:#fff;font-size:0.72rem;padding:2px 8px;border-radius:999px;font-weight:700;">${state.lang==='bn'?'২ মাস ফ্রি':'2 Mo Free'}</span></button>
               </div>
             </div>
           </div>
@@ -4804,9 +4804,10 @@
             <form onsubmit="submitOnlineAdmission(event, '${esc(inst.code)}', '${esc(inst.api_key || '')}')" style="margin-top:14px;display:flex;flex-direction:column;gap:12px;">
               <div class="form-grid">
                 <div class="field"><label>${t('studentName')} *</label><input class="input" name="applicant_name" required /></div>
-                <div class="field"><label>${t('fatherName')} *</label><input class="input" name="father_name" required /></div>
-                <div class="field"><label>${t('guardianPhone')} *</label><input class="input" name="guardian_phone" required placeholder="017XXXXXXXX" /></div>
-                <div class="field"><label>${t('className')} *</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+                <div class="field"><label>${isBn ? 'পিতার নাম *' : 'Father\'s Name *'} </label><input class="input" name="father_name" required /></div>
+                <div class="field"><label>${isBn ? 'অভিভাবকের নাম *' : 'Guardian Name *'} </label><input class="input" name="guardian_name" required placeholder="${isBn ? 'পিতা / মাতা / স্থানীয় অভিভাবকের নাম' : 'Father / Mother / Local Guardian Name'}" /></div>
+                    <div class="field"><label>${isBn ? 'অভিভাবকের মোবাইল *' : 'Guardian Mobile *'} </label><input class="input" name="guardian_phone" required placeholder="017XXXXXXXX" /></div>
+                <div class="field"><label>${clsLabel}</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
                 <div class="field"><label>${t('boardingType')}</label><select class="select" name="boarding_type"><option value="day">${t('dayScholar')}</option><option value="residential">${t('residential')}</option></select></div>
                 <div class="field"><label>${t('address')}</label><input class="input" name="address" /></div>
               </div>
@@ -4835,6 +4836,13 @@
       const isBn = state.lang === 'bn';
       const classes = CLASS_PRESETS[inst.type] || CLASS_PRESETS.school;
       const isMadrasha = inst.type === 'qawmi' || inst.type === 'alia';
+      const isCollege = inst.type === 'college';
+      const isCombined = inst.type === 'combined';
+      const clsLabel = isMadrasha ? (isBn ? 'জামাত / শ্রেণি *' : 'Jamaat / Class *') : isCollege ? (isBn ? 'বর্ষ (Year) *' : 'Year (HSC) *') : isCombined ? (isBn ? 'শ্রেণি / বর্ষ *' : 'Class / Year *') : (isBn ? 'শ্রেণি (Class) *' : 'Class *');
+      const prevInstLabel = isMadrasha ? (isBn ? 'পূর্ববর্তী মাদ্রাসা / স্কুল' : 'Previous Madrasha / School') : isCollege ? (isBn ? 'পূর্ববর্তী স্কুল / কলেজ' : 'Previous School / College') : (isBn ? 'পূর্ববর্তী স্কুল' : 'Previous School');
+      const prevResLabel = isMadrasha ? (isBn ? 'পূর্বের জামাত ও পারা / ফলাফল' : 'Previous Jamaat & Para / Result') : isCollege ? (isBn ? 'এসএসসি / পূর্ববর্তী ফলাফল (GPA)' : 'SSC / Previous Result (GPA)') : (isBn ? 'পূর্বের শ্রেণি ও ফলাফল' : 'Previous Class & Result');
+      const prevResPh = isMadrasha ? (isBn ? 'যেমন: নাযেরা সম্পন্ন / ৫ পারা' : 'e.g. Nazera / 5 Para') : isCollege ? 'e.g. SSC GPA 5.00' : 'e.g. Class 5, GPA 5.00';
+      const grpOpts = isMadrasha ? ['General', 'Hifz', 'Nazera', 'Noorani', 'Kitab', 'Dakhil General', 'Dakhil Science'] : isCollege ? ['Science', 'Business Studies', 'Humanities'] : ['General', 'Science', 'Business Studies', 'Humanities'];
       const rcp = state.publicAdmReceipt;
       const stRes = state.publicAdmStatusResult;
       window._tempPubAdmPhoto = window._tempPubAdmPhoto || '';
@@ -4883,7 +4891,7 @@
               <p style="margin:0 0 16px;color:var(--muted);font-size:0.86rem;">${isBn ? 'জন্ম নিবন্ধন ও অভিভাবকের NID অনুযায়ী সঠিক তথ্য পূরণ করুন। অনুমোদনের সাথে সাথে আইডি কার্ড ও হাজিরায় তথ্য যুক্ত হয়ে যাবে।' : 'Fill in details per Birth Certificate & Guardian NID. Approved profiles flow directly into ID Cards & Attendance.'}</p>
               <form onsubmit="submitPublicAdmissionForm(event, '${esc(inst.code)}')" style="display:flex;flex-direction:column;gap:16px;">
                 <div>
-                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">১. ${isBn ? 'শিক্ষার্থীর পরিচয় ও ছবি' : 'Student Identity & Photo'}</h4>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">${isBn ? '১. শিক্ষার্থীর পরিচয় ও ছবি' : '1. Student Identity & Photo'}</h4>
                   <div class="form-grid">
                     <div class="field"><label>${t('studentName')} *</label><input class="input" name="applicant_name" required placeholder="${isBn?'শিক্ষার্থীর পূর্ণ নাম':'Full Student Name'}" /></div>
                     <div class="field"><label>${isBn ? 'জন্ম তারিখ (DOB) *' : 'Date of Birth *'} </label><input class="input" type="date" name="dob" required /></div>
@@ -4899,31 +4907,31 @@
                   </div>
                 </div>
                 <div>
-                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">২. ${isBn ? 'একাডেমিক ও আবাসিক তথ্য' : 'Academic & Boarding Details'}</h4>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">${isBn ? '২. একাডেমিক ও আবাসিক তথ্য' : '2. Academic & Boarding Details'}</h4>
                   <div class="form-grid">
                     <div class="field"><label>${t('className')} *</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
                     <div class="field"><label>${isBn ? 'শিফট (Shift)' : 'Shift'}</label><select class="select" name="shift_name"><option>Morning</option><option>Day</option><option>Evening</option><option>Residential</option></select></div>
-                    <div class="field"><label>${isBn ? 'বিভাগ / গ্রুপ (Group)' : 'Group / Department'}</label><select class="select" name="study_group"><option>General</option><option>Science</option><option>Business Studies</option><option>Humanities</option><option>Hifz</option><option>Nazera</option><option>Noorani</option><option>Kitab</option><option>Dakhil General</option><option>Dakhil Science</option></select></div>
+                    <div class="field"><label>${isBn ? 'বিভাগ / গ্রুপ' : 'Group / Department'}</label><select class="select" name="study_group">${grpOpts.map(g => `<option>${esc(g)}</option>`).join('')}</select></div>
                     <div class="field"><label>${t('boardingType')}</label><select class="select" name="boarding_type"><option value="day">${t('dayScholar')}</option><option value="residential">${t('residential')}</option></select></div>
-                    <div class="field"><label>${isBn ? 'পূর্ববর্তী প্রতিষ্ঠান' : 'Previous School / Madrasha'}</label><input class="input" name="previous_school" /></div>
-                    <div class="field"><label>${isBn ? 'পূর্বের শ্রেণি ও ফলাফল / পারা' : 'Previous Class & Result / Para'}</label><input class="input" name="previous_result" placeholder="${isMadrasha?'যেমন: নাযেরা সম্পন্ন / ৫ পারা':'e.g. Class 5, GPA 5.00'}" /></div>
+                    <div class="field"><label>${prevInstLabel}</label><input class="input" name="previous_school" /></div>
+                    <div class="field"><label>${prevResLabel}</label><input class="input" name="previous_result" placeholder="${esc(prevResPh)}" /></div>
                     ${isMadrasha ? `<div class="field"><label>${isBn ? 'বোর্ডিং ক্যাটাগরি (লিল্লাহ / এতিম)' : 'Boarding Category (Lillah / Orphan)'}</label><select class="select" name="lillah_orphan"><option value="no">${isBn?'সাধারণ (General)':'General'}</option><option value="lillah">${isBn?'লিল্লাহ বোর্ডিং (Lillah)':'Lillah Boarding'}</option><option value="orphan">${isBn?'এতিম (Orphan)':'Orphan / Yateem'}</option></select></div>` : ''}
                   </div>
                 </div>
                 <div>
-                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">৩. ${isBn ? 'অভিভাবকের তথ্য ও ঠিকানা' : 'Guardian Information & Address'}</h4>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">${isBn ? '৩. অভিভাবকের তথ্য ও ঠিকানা' : '3. Guardian Information & Address'}</h4>
                   <div class="form-grid">
                     <div class="field"><label>${t('fatherName')}</label><input class="input" name="father_name" /></div>
                     <div class="field"><label>${isBn ? 'মাতার নাম *' : 'Mother Name *'} </label><input class="input" name="mother_name" required /></div>
                     <div class="field"><label>${t('guardianPhone')} *</label><input class="input" name="guardian_phone" required placeholder="017XXXXXXXX" /></div>
                     <div class="field"><label>${isBn ? 'অভিভাবকের NID নম্বর *' : 'Guardian NID Number *'} </label><input class="input" name="guardian_nid" required placeholder="10 or 17 digit NID" /></div>
                     <div class="field"><label>${isBn ? 'অভিভাবকের পেশা' : 'Guardian Occupation'}</label><input class="input" name="guardian_occupation" placeholder="${isBn?'চাকরি / ব্যবসা / প্রবাসী':'Service / Business'}" /></div>
-                    <div class="field"><label>${isBn ? 'বর্তমান ঠিকানা *' : 'Present Address *'} </label><input class="input" name="address" required /></div>
-                    <div class="field"><label>${isBn ? 'স্থায়ী ঠিকানা' : 'Permanent Address'}</label><input class="input" name="permanent_address" /></div>
+                    <div class="field"><label>${isBn ? 'বর্তমান ঠিকানা *' : 'Present Address *'} </label><input class="input" id="pubAdmPresAddr" name="address" required oninput="if(document.getElementById('sameAddrChk')?.checked){const pa=document.getElementById('pubAdmPermAddr');if(pa)pa.value=this.value;}" /></div>
+                    <div class="field"><label style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"><span>${isBn ? 'স্থায়ী ঠিকানা *' : 'Permanent Address *'}</span><label style="font-weight:600;font-size:0.78rem;color:var(--teal);display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin:0;"><input type="checkbox" id="sameAddrChk" onchange="if(this.checked){const pa=document.getElementById('pubAdmPermAddr');const pr=document.getElementById('pubAdmPresAddr');if(pa&&pr)pa.value=pr.value;}" /> ${isBn ? 'বর্তমান ঠিকানার মতোই' : 'Same as Present'}</label></label><input class="input" id="pubAdmPermAddr" name="permanent_address" required /></div>
                   </div>
                 </div>
                 <div>
-                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">৪. ${isBn ? 'ভর্তি ফর্ম ফি (ঐচ্ছিক — প্রযোজ্য হলে)' : 'Admission Form Fee (Optional)'}</h4>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">${isBn ? '৪. ভর্তি ফর্ম ফি (ঐচ্ছিক — প্রযোজ্য হলে)' : '4. Admission Form Fee (Optional)'}</h4>
                   <div class="form-grid">
                     <div class="field"><label>${isBn ? 'পেমেন্ট মাধ্যম' : 'Payment Method'}</label><select class="select" name="admission_fee_method"><option value="">${isBn?'অফিসে নগদ / প্রযোজ্য নয়':'Pay at Office / N/A'}</option><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
                     <div class="field"><label>${isBn ? 'ভর্তি ফর্ম ফি (৳ — ঐচ্ছিক)' : 'Form Fee Amount ৳ (Optional)'}</label><input class="input" type="number" min="0" name="admission_fee_amount" id="pubAdmFeeAmt" placeholder="e.g. 500" oninput="updatePubAdmChargePreview()" /></div>
@@ -7500,16 +7508,28 @@ $inst = $data['institute'];
 
     (async function init() {
       document.documentElement.lang = state.lang;
+      const qpInit = new URLSearchParams(window.location.search);
+      const isDirectSubRoute = Boolean(qpInit.get('admission') || qpInit.get('apply') || qpInit.get('site') || qpInit.get('admin') || qpInit.get('verify') || qpInit.get('verify_result') || qpInit.get('verify_cert') || qpInit.get('demo'));
       try {
-        await loadPublic();
-      } catch (e) {
+        const cachedPub = JSON.parse(localStorage.getItem('i360_pub_cache') || 'null');
+        if (cachedPub && Array.isArray(cachedPub.plans) && cachedPub.plans.length) {
+          state.pub = cachedPub;
+          if (!isDirectSubRoute && !state.user) render();
+        }
+      } catch {}
+      const bootPromise = loadPublic().then(() => {
+        if (state.pub && Array.isArray(state.pub.plans)) {
+          try { localStorage.setItem('i360_pub_cache', JSON.stringify(state.pub)); } catch {}
+          if (state.view === 'landing') render();
+        }
+      }).catch(e => {
         console.error('Bootstrap error:', e);
-        state.pub = {
-          plans: getLocalDb().plans,
-          settings: getLocalDb().settings,
-          stats: { institutes: 3, students: 4 }
-        };
-      }
+        if (!state.pub?.plans?.length) {
+          state.pub = { plans: getLocalDb().plans, settings: getLocalDb().settings, stats: { institutes: 3, students: 4 } };
+          if (state.view === 'landing') render();
+        }
+      });
+      if (!isDirectSubRoute && !state.pub?.plans?.length) await bootPromise;
       const qp = new URLSearchParams(window.location.search);
       const demoParam = (qp.get('demo') || '').toLowerCase();
       if (['school', 'general', 'hifz', 'qawmi', 'alia'].includes(demoParam)) {
