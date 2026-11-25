@@ -3352,14 +3352,15 @@
             <div class="form-grid">
               <div class="field"><label>${t('instNameEn')}</label><input class="input" name="name_en" required value="${esc(inst.name_en)}" /></div>
               <div class="field"><label>${t('instNameBn')}</label><input class="input" name="name_bn" value="${esc(inst.name_bn)}" /></div>
-              <div class="field"><label>${t('instType')}</label>
-                <select class="select" name="type">
+              <div class="field"><label>${t('instType')} ${(inst.status === 'active' && state.user?.role !== 'superadmin') ? `<span class="badge" style="background:#FEF3C7;color:#92400E;margin-left:6px;">${state.lang==='bn'?'লকড':'Locked'}</span>` : ''}</label>
+                <select class="select" name="type" ${(inst.status === 'active' && state.user?.role !== 'superadmin') ? 'disabled style="background:#F1F5F9;cursor:not-allowed;"' : ''}>
                   <option value="school" ${inst.type === 'school' ? 'selected' : ''}>School (Class 1–10)</option>
                   <option value="college" ${inst.type === 'college' ? 'selected' : ''}>College (1st Year &amp; 2nd Year)</option>
                   <option value="combined" ${inst.type === 'combined' ? 'selected' : ''}>School &amp; College (Combined: Class 1–10 + 1st &amp; 2nd Year)</option>
                   <option value="alia" ${inst.type === 'alia' ? 'selected' : ''}>Alia Madrasha (Ebtedayee – Fazil)</option>
                   <option value="qawmi" ${inst.type === 'qawmi' ? 'selected' : ''}>Qawmi / Hifz Madrasha</option>
                 </select>
+                ${(inst.status === 'active' && state.user?.role !== 'superadmin') ? `<input type="hidden" name="type" value="${esc(inst.type)}" /><small style="color:var(--muted);">${state.lang==='bn'?'প্যাকেজ সাবস্ক্রিপশনের পর প্রতিষ্ঠানের ধরন পরিবর্তন করা যাবে না।':'Locked after subscribing to a package.'}</small>` : ''}
               </div>
               <div class="field"><label>${t('eiin')}</label><input class="input" name="eiin" value="${esc(inst.eiin)}" /></div>
               <div class="field"><label>${t('phone')}</label><input class="input" name="phone" value="${esc(inst.phone)}" /></div>
