@@ -1516,7 +1516,100 @@
       } catch (e) { toast(e.message); }
     }
 
-    async function startLiveDemo(type = 'school') {
+    function hasDemoLeadAccess() {
+      if (state.user?.role === 'superadmin') return true;
+      try { return Boolean(JSON.parse(localStorage.getItem('i360_demo_visitor') || 'null')?.phone); } catch { return false; }
+    }
+
+    function openDemoLeadModal(targetType = 'school', onProceed = null) {
+      window._pendingDemoLead = { targetType, onProceed };
+      const isBn = state.lang === 'bn';
+      showModal(isBn ? 'লাইভ ডেমো দেখতে সংক্ষিপ্ত তথ্য দিন' : 'Quick Info to Launch Live Demo', `
+        <form onsubmit="submitDemoLeadForm(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <p style="font-size:0.85rem;color:var(--muted);margin:0;">
+            ${isBn
+              ? 'ফ্রি লাইভ ডেমো ওপেন করতে নিচের সংক্ষিপ্ত তথ্য দিন (একবার দিলেই সব ডেমো দেখতে পারবেন)।'
+              : 'Enter your details once to unlock instant access to all live demos (School, Alia, Hifz & Parent Portal).'}
+          </p>
+          <div class="form-grid">
+            <div class="field">
+              <label>${isBn ? 'আপনার নাম *' : 'Your Name *'}</label>
+              <input class="input" name="name" required minlength="2" placeholder="${isBn ? 'যেমন: মাওলানা আব্দুল করিম / মো. কামরুল' : 'e.g. Md. Kamrul Hasan'}" />
+            </div>
+            <div class="field">
+              <label>${isBn ? 'মোবাইল / WhatsApp নম্বর *' : 'Mobile / WhatsApp *'}</label>
+              <input class="input" name="phone" required minlength="10" placeholder="01XXXXXXXXX" />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>${isBn ? 'প্রতিষ্ঠানের নাম *' : 'Institute Name *'}</label>
+              <input class="input" name="institute_name" required minlength="2" placeholder="${isBn ? 'যেমন: দারুল কুরআন মাদরাসা / আইডিয়াল স্কুল' : 'e.g. Ideal Model School & College'}" />
+            </div>
+            <div class="field">
+              <label>${isBn ? 'ইমেইল ঠিকানা' : 'Email Address'}</label>
+              <input class="input" type="email" name="email" placeholder="e.g. principal@institute.edu.bd" />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>${isBn ? 'প্রতিষ্ঠানের ধরন' : 'Institute Type'}</label>
+              <select class="select" name="inst_type">
+                <option value="School">School (স্কুল)</option>
+                <option value="College">College (কলেজ)</option>
+                <option value="School & College">School &amp; College</option>
+                <option value="Alia Madrasha" ${targetType === 'alia' ? 'selected' : ''}>Alia Madrasha (আলিয়া)</option>
+                <option value="Qawmi / Hifz Madrasha" ${(targetType === 'qawmi' || targetType === 'hifz') ? 'selected' : ''}>Qawmi / Hifz Madrasha (কওমি/হিফজ)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>${isBn ? 'বিভাগ' : 'Division'}</label>
+              <select class="select" name="division">${DIVISIONS.map(dv => `<option value="${dv}">${dv}</option>`).join('')}</select>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary">${isBn ? 'তথ্য জমা দিয়ে ডেমো দেখুন →' : 'Submit &amp; Open Live Demo →'}</button>
+        </form>
+      `);
+    }
+
+    async function submitDemoLeadForm(e) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      const pending = window._pendingDemoLead || { targetType: 'school', onProceed: null };
+      try {
+        await api('/api/public/inquiry', {
+          method: 'POST',
+          body: JSON.stringify({
+            inquiry_type: 'demo_access',
+            name: String(fd.name || '').trim(),
+            phone: String(fd.phone || '').trim(),
+            institute_name: String(fd.institute_name || '').trim(),
+            division: fd.division || 'Chattogram',
+            message: `${fd.email ? 'Email: ' + String(fd.email).trim() + ' | ' : ''}Live Demo Visitor (${fd.inst_type || 'School'}) -> Requested: ${pending.targetType}`
+          })
+        });
+        localStorage.setItem('i360_demo_visitor', JSON.stringify({
+          name: fd.name,
+          phone: fd.phone,
+          email: fd.email || '',
+          institute_name: fd.institute_name,
+          at: todayISO()
+        }));
+        closeModal();
+        if (typeof pending.onProceed === 'function') {
+          await pending.onProceed();
+        } else {
+          await startLiveDemo(pending.targetType, true);
+        }
+      } catch (err) {
+        toast(err.message || 'Could not submit form. Please try again.');
+      }
+    }
+
+    async function startLiveDemo(type = 'school', bypassGate = false) {
+      if (!bypassGate && !hasDemoLeadAccess()) {
+        return openDemoLeadModal(type, () => startLiveDemo(type, true));
+      }
       try {
         toast(state.lang === 'bn' ? 'লাইভ ডেমো লোড হচ্ছে...' : 'Loading live demo...');
         const res = await api('/api/public/demo-login', { method: 'POST', body: JSON.stringify({ type }) });
@@ -2227,7 +2320,10 @@
       } else if (state.tab === 'saLeads') {
         const leads = state.sa.leads || [];
         body = `
-          <div class="panel-header"><h2>${t('saLeads')} (${leads.length})</h2></div>
+          <div class="panel-header">
+            <h2>${t('saLeads')} (${leads.length})</h2>
+            <button class="btn btn-outline btn-sm" onclick="exportSaLeadsCsv()">${ico('download')} ${state.lang==='bn'?'লিড CSV এক্সপোর্ট':'Export Leads CSV'}</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Type</th><th>Name &amp; Institute</th><th>Phone &amp; Division</th><th>Message</th><th>${t('status')}</th><th>${t('actions')}</th></tr></thead>
@@ -2239,7 +2335,8 @@
                     <td>${esc(l.phone)}<br><small>${esc(l.division)}</small></td>
                     <td>${esc(l.message)}</td>
                     <td><span class="badge ${l.status === 'new' ? 'badge-amber' : 'badge-green'}">${esc(l.status)}</span></td>
-                    <td style="min-width:140px;">
+                    <td style="min-width:190px;white-space:nowrap;">
+                      <button class="btn btn-sm" style="background:#25D366;color:#fff;border:none;" onclick="openLeadWhatsApp(${l.id})" title="WhatsApp Follow-up">${ico('phone')} WhatsApp</button>
                       <button class="btn btn-success btn-sm" onclick="saLeadAction(${l.id},'status','contacted')">✓ Contacted</button>
                       <button class="btn btn-danger btn-sm" onclick="saLeadAction(${l.id},'delete')" title="Delete">${ico('trash')}</button>
                     </td>
@@ -2265,7 +2362,19 @@
               <div class="field"><label>Demo YouTube Video URL (Optional)</label><input class="input" name="demo_video_url" value="${esc(settings.demo_video_url || '')}" placeholder="https://www.youtube.com/watch?v=..." /></div>
               <div class="field"><label>Featured Client Testimonial (Optional)</label><input class="input" name="client_testimonial" value="${esc(settings.client_testimonial || '')}" placeholder="Quote — Principal Name, School Name" /></div>
             </div>
-            <button class="btn btn-primary" style="margin-top:16px;"> ${t('save')}</button>
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+              <h3 style="margin:0 0 6px;color:var(--navy);">${ico('bell')} ${state.lang==='bn'?'অটো টেলিগ্রাম ও WhatsApp নোটিফিকেশন (লিড ও পেমেন্ট অ্যালার্ট)':'Auto Telegram &amp; WhatsApp Alerts (New Leads &amp; Payments)'}</h3>
+              <p style="margin:0 0 12px;font-size:0.84rem;color:var(--muted);">${state.lang==='bn'?'নতুন ডেমো লিড, প্রতিষ্ঠান রেজিস্ট্রেশন বা সাবস্ক্রিপশন পেমেন্ট এলেই অটোমেটিক আপনার টেলিগ্রাম বা WhatsApp-এ মেসেজ চলে যাবে।':'Receive instant alerts on Telegram or WhatsApp whenever a new demo lead, institute signup, or subscription payment arrives.'}</p>
+              <div class="form-grid">
+                <div class="field"><label>Telegram Bot Token (from @BotFather)</label><input class="input" type="password" name="telegram_bot_token" value="${esc(settings.telegram_bot_token || '')}" placeholder="123456789:ABCdefGHI..." /></div>
+                <div class="field"><label>Telegram Chat ID / Channel ID</label><input class="input" name="telegram_chat_id" value="${esc(settings.telegram_chat_id || '')}" placeholder="e.g. 5123456789" /></div>
+                <div class="field" style="grid-column:1/-1;"><label>WhatsApp Webhook / CallMeBot URL (Optional — use {text} for GET or blank for JSON POST)</label><input class="input" name="whatsapp_webhook_url" value="${esc(settings.whatsapp_webhook_url || '')}" placeholder="https://api.callmebot.com/whatsapp.php?phone=8801935149079&amp;text={text}&amp;apikey=YOUR_KEY" /></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
+              <button class="btn btn-primary" type="submit">${t('save')}</button>
+              <button class="btn btn-navy" type="button" onclick="testOwnerAlert()">${ico('bell')} ${state.lang==='bn'?'টেস্ট নোটিফিকেশন পাঠান':'Send Test Alert'}</button>
+            </div>
           </form>
         `;
       }
@@ -3874,10 +3983,18 @@
       } catch (err) { toast(err.message); }
     }
 
-    async function demoParentPortal() {
-      state.portalData = await api('/api/public/portal-lookup', { method: 'POST', body: JSON.stringify({ institute_code: 'SCH101', student_uid: 'SCH-2026-001', phone: '01712000111' }) });
-      state.view = 'portal';
-      render();
+    async function demoParentPortal(bypassGate = false) {
+      if (!bypassGate && !hasDemoLeadAccess()) {
+        return openDemoLeadModal('parent', () => demoParentPortal(true));
+      }
+      try {
+        toast(state.lang === 'bn' ? 'অভিভাবক পোর্টাল ডেমো লোড হচ্ছে...' : 'Loading Parent Portal Demo...');
+        state.portalData = await api('/api/public/portal-lookup', { method: 'POST', body: JSON.stringify({ institute_code: 'SCH101', student_uid: 'SCH-2026-001', phone: '01712000111' }) });
+        state.view = 'portal';
+        render();
+      } catch (e) {
+        toast(e.message || (state.lang === 'bn' ? 'অভিভাবক পোর্টাল ডেমো লোড করা যায়নি।' : 'Could not load Parent Portal demo.'));
+      }
     }
 
     // --- Tenant Action Modals ---
@@ -4467,6 +4584,32 @@
           </div>
         </div>
       `);
+    }
+
+    function openLeadWhatsApp(leadId) {
+      const l = (state.sa?.leads || []).find(x => Number(x.id) === Number(leadId));
+      if (!l || !l.phone) return toast('Phone number not found.');
+      let num = String(l.phone).replace(/[^0-9]/g, '');
+      if (num.startsWith('01')) num = '88' + num;
+      const instPart = l.institute_name ? ` (${l.institute_name})` : '';
+      const msg = `আসসালামু আলাইকুম ${l.name || ''}, Institute360${instPart}-এর লাইভ ডেমো দেখার জন্য আন্তরিক ধন্যবাদ! সফটওয়্যারটি আপনার কেমন লেগেছে? আপনার প্রতিষ্ঠানের জন্য ফ্রি ট্রায়াল বা সেটআপ সংক্রান্ত যেকোনো সহায়তার জন্য রিপ্লাই দিন।`;
+      window.open(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
+
+    function exportSaLeadsCsv() {
+      const leads = state.sa?.leads || [];
+      if (!leads.length) return toast('No leads to export.');
+      downloadCsv(`Institute360_Leads_${todayISO()}.csv`,
+        ['Date', 'Type', 'Name', 'Institute', 'Phone', 'Division', 'Message', 'Status'],
+        leads.map(l => [l.created_at, l.inquiry_type, l.name, l.institute_name, l.phone, l.division, l.message, l.status])
+      );
+    }
+
+    async function testOwnerAlert() {
+      try {
+        const res = await api('/api/superadmin/test-alert', { method: 'POST', body: '{}' });
+        toast('Test alert sent: ' + (res.channels || []).join(', '));
+      } catch (e) { toast(e.message || 'Test alert failed'); }
     }
 
     // Super Admin Actions
@@ -8219,8 +8362,9 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           <input type="hidden" name="inquiry_type" value="${type}" />
           <div class="form-grid">
             <div class="field"><label>Your Name *</label><input class="input" name="name" required /></div>
-            <div class="field"><label>School / Madrasha / Company Name</label><input class="input" name="institute_name" /></div>
+            <div class="field"><label>School / College / Madrasha / Company Name</label><input class="input" name="institute_name" /></div>
             <div class="field"><label>Phone / WhatsApp *</label><input class="input" name="phone" required placeholder="017XXXXXXXX" /></div>
+            <div class="field"><label>Email Address</label><input class="input" type="email" name="email" placeholder="e.g. principal@institute.edu.bd" /></div>
             <div class="field"><label>Division</label><select class="select" name="division">${DIVISIONS.map(d => `<option>${d}</option>`).join('')}</select></div>
           </div>
           <div class="field"><label>Message / Requirements</label><textarea class="textarea" name="message" rows="3" placeholder="Total students, preferred plan, or questions..."></textarea></div>
@@ -8230,7 +8374,11 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
     }
     async function submitInquiry(e) {
       e.preventDefault();
-      await api('/api/public/inquiry', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+      const fd = Object.fromEntries(new FormData(e.target));
+      if (fd.email && String(fd.email).trim()) {
+        fd.message = `Email: ${String(fd.email).trim()}` + (fd.message ? ` | ${fd.message}` : '');
+      }
+      await api('/api/public/inquiry', { method: 'POST', body: JSON.stringify(fd) });
       closeModal();
       toast(state.lang === 'bn' ? 'আপনার অনুরোধ সফলভাবে জমা হয়েছে! শীঘ্রই যোগাযোগ করা হবে।' : 'Request submitted! Our team will contact you shortly.');
     }
