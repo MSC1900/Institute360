@@ -461,7 +461,17 @@
       .float-wa .wa-txt { display: none; }
       .footer { padding-bottom: 76px !important; }
     }
-  </style>
+  
+/* Strict Admin-Only Delete Lock: hide delete buttons for non-admin staff */
+body[data-role="teacher"] button[onclick*="deleteTenantItem"],
+body[data-role="teacher"] button[onclick*="deleteStaffUser"],
+body[data-role="accountant"] button[onclick*="deleteTenantItem"],
+body[data-role="accountant"] button[onclick*="deleteStaffUser"],
+body[data-role="manager"] button[onclick*="deleteTenantItem"],
+body[data-role="manager"] button[onclick*="deleteStaffUser"] {
+  display: none !important;
+}
+</style>
 </head>
 <body>
   <!-- TOPBAR -->

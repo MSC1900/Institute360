@@ -321,6 +321,7 @@
       stuShift: '',
       stuGroup: '',
       stuSection: '',
+      stuStatus: 'active',
       attShift: '',
       saPayFilter: '',
       saPaySearch: '',
@@ -506,7 +507,12 @@
           const contentType = res.headers.get('content-type') || '';
           if (!contentType.includes('application/json')) throw new Error('NON_JSON');
           const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Request failed');
+          if (!res.ok) {
+            if (res.status === 403 && data.upgrade_required && state.view === 'tenant' && state.user?.role === 'admin') {
+              setTimeout(() => { if (typeof openRenewModal === 'function') openRenewModal(); }, 250);
+            }
+            throw new Error(data.error || 'Request failed');
+          }
           return data;
         } catch (err) {
           const isLocalFile = window.location.protocol === 'file:' || window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
@@ -1632,6 +1638,7 @@
     }
 
     function render() {
+      if (document.body) document.body.dataset.role = state.user?.role || '';
       toggleSidebar(false);
       renderTopbar();
       const root = document.getElementById('app');
@@ -2332,6 +2339,24 @@
       if (state.tab === 'overview') {
         content = `
           ${subBanner}
+          ${(() => {
+            const curPlan = (d.plans || []).find(p => Number(p.id) === Number(d.institute?.plan_id || 1)) || { name_en: 'Starter', name_bn: 'স্টার্টার', max_students: 250, max_teachers: 25 };
+            const maxS = Number(curPlan.max_students || 250), maxT = Number(curPlan.max_teachers || 25);
+            const pctS = Math.min(100, Math.round((d.students.length / maxS) * 100));
+            const pctT = Math.min(100, Math.round((d.teachers.length / maxT) * 100));
+            const colS = pctS >= 95 ? '#DC2626' : (pctS >= 80 ? '#D97706' : '#1B8A2F');
+            const colT = pctT >= 95 ? '#DC2626' : (pctT >= 80 ? '#D97706' : '#0EA5E9');
+            return `<div class="card" style="margin-bottom:14px;padding:12px 16px;border-left:4px solid ${colS};display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div style="flex:1;min-width:220px;">
+                <div style="font-size:0.84rem;font-weight:700;color:var(--navy);margin-bottom:6px;">${state.lang==='bn' ? `অ্যাক্টিভ প্ল্যান: ${esc(curPlan.name_bn || curPlan.name_en)}` : `Active Plan: ${esc(curPlan.name_en)}`} • <span style="color:${colS};">${d.students.length} / ${maxS} ${t('students')}</span> • <span style="color:${colT};">${d.teachers.length} / ${maxT} ${t('teachers')}</span></div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <div style="background:#E2E8F0;height:7px;border-radius:999px;overflow:hidden;"><div style="width:${pctS}%;height:100%;background:${colS};"></div></div>
+                  <div style="background:#E2E8F0;height:7px;border-radius:999px;overflow:hidden;"><div style="width:${pctT}%;height:100%;background:${colT};"></div></div>
+                </div>
+              </div>
+              ${state.user?.role === 'admin' ? `<button class="btn btn-primary btn-sm" onclick="openRenewModal()">${t('renewUpgrade')}</button>` : ''}
+            </div>`;
+          })()}
           <div class="grid-4" style="margin-bottom:18px;">
             <div class="kpi-card"><div class="kpi-label">${t('students')}</div><div class="kpi-val">${d.students.length}</div></div>
             <div class="kpi-card"><div class="kpi-label">${t('teachers')}</div><div class="kpi-val">${d.teachers.length}</div></div>
@@ -2375,7 +2400,7 @@
         `;
       } else if (state.tab === 'students') {
         const q = state.searchQuery.toLowerCase();
-        const list = d.students.filter(s => (!q || String(s.id) === q || ('stu #' + s.id).includes(q) || s.name.toLowerCase().includes(q) || s.student_uid.toLowerCase().includes(q) || s.class_name.toLowerCase().includes(q) || String(s.section||'').toLowerCase().includes(q) || String(s.study_group||'').toLowerCase().includes(q) || String(s.shift_name||'').toLowerCase().includes(q)) && (!state.stuShift || (s.shift_name || 'Morning') === state.stuShift) && (!state.stuGroup || (s.study_group || 'General') === state.stuGroup) && (!state.stuSection || String(s.section || 'A') === state.stuSection));
+        const list = d.students.filter(s => (!state.stuStatus || state.stuStatus === 'all' || (s.status || 'active') === state.stuStatus) && (!q || String(s.id) === q || ('stu #' + s.id).includes(q) || s.name.toLowerCase().includes(q) || s.student_uid.toLowerCase().includes(q) || s.class_name.toLowerCase().includes(q) || String(s.section||'').toLowerCase().includes(q) || String(s.study_group||'').toLowerCase().includes(q) || String(s.shift_name||'').toLowerCase().includes(q)) && (!state.stuShift || (s.shift_name || 'Morning') === state.stuShift) && (!state.stuGroup || (s.study_group || 'General') === state.stuGroup) && (!state.stuSection || String(s.section || 'A') === state.stuSection));
         content = `
           <div class="panel-header">
             <h2>${ico('students')} ${t('students')} (${list.length})</h2>
@@ -2401,6 +2426,11 @@
             <select class="select" style="width:auto;min-width:115px;" onchange="state.stuSection=this.value;render()">
               <option value="">${state.lang==='bn'?'সব শাখা':'All Sections'}</option>
               ${[...new Set((d.students||[]).map(x=>x.section||'A'))].map(sec => `<option value="${esc(sec)}" ${state.stuSection===sec?'selected':''}>Sec: ${esc(sec)}</option>`).join('')}
+            </select>
+            <select class="select" style="width:auto;min-width:135px;" onchange="state.stuStatus=this.value;render()">
+              <option value="active" ${(state.stuStatus||'active')==='active'?'selected':''}>${state.lang==='bn'?'সক্রিয় শিক্ষার্থী':'Active Students'}</option>
+              <option value="alumni" ${state.stuStatus==='alumni'?'selected':''}>${state.lang==='bn'?'প্রাক্তন (Alumni)':'Alumni / Passed Out'}</option>
+              <option value="all" ${state.stuStatus==='all'?'selected':''}>${state.lang==='bn'?'সব স্ট্যাটাস':'All Status'}</option>
             </select>
           </div>
           <div class="table-wrap desk-stu-table">
@@ -2609,8 +2639,12 @@
                 <input class="input" id="idScanInput" name="scan_code" placeholder="${state.lang==='bn'?'ID কার্ড স্ক্যান বা Student ID লিখুন...':'Scan ID Card or Enter Student ID...'}" required />
                 <button class="btn btn-primary btn-sm">${ico('scan')} Scan</button>
               </form>
-              <button class="btn btn-navy btn-sm" onclick="openQrCameraModal()">${ico('camera')} ${state.lang==='bn'?'ক্যামেরা QR স্ক্যানার (অ্যান্টি-ফেক)':'Camera QR Scanner (Anti-Fake)'}</button>
-              <button class="btn btn-outline btn-sm" onclick="openFingerprintAttendance()">${ico('fingerprint')} ${state.lang==='bn'?'ফিঙ্গারপ্রিন্ট / বায়োমেট্রিক':'Fingerprint / Biometric'}</button>
+              <button class="btn btn-navy btn-sm" onclick="openQrCameraModal()">${ico('camera')} ${state.lang==='bn'?'অটো QR ক্যামেরা স্ক্যানার':'Auto QR Camera Scanner'}</button>
+              <button class="btn btn-success btn-sm" onclick="openGateKioskModal()">${ico('scan')} ${state.lang==='bn'?'মোবাইল-ছাড়া গেট কিয়স্ক (RFID/ID)':'Zero-Mobile Gate Kiosk (RFID/ID)'}</button>
+            </div>
+            <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="openBiometricWebhookModal()">${ico('fingerprint')} ${state.lang==='bn'?'ফেস/বায়োমেট্রিক মেশিন ইন্টিগ্রেশন (API)':'Face / Biometric Hardware Setup (API)'}</button>
+              <button class="btn btn-outline btn-sm" onclick="openFingerprintAttendance()">${ico('fingerprint')} ${state.lang==='bn'?'দ্রুত বায়োমেট্রিক চেক-ইন':'Quick Biometric Check-in'}</button>
             </div>
           </div>
           <div class="toolbar">
@@ -2849,6 +2883,7 @@
               <button class="btn btn-outline btn-sm" onclick="openMarksCsvModal()">${ico('inbox')} ${state.lang === 'bn' ? 'পুরাতন রেজাল্ট CSV ইম্পোর্ট' : 'Import Marks CSV'}</button>
               <button class="btn btn-outline btn-sm" onclick="openSeatPlanModal()">${ico('grid')} ${t('seatPlan')}</button>
               <button class="btn btn-outline btn-sm" onclick="openTabulationModal()">${ico('printer')} Merit Tabulation</button>
+              <button class="btn btn-navy btn-sm" onclick="openMeritListModal()">${ico('printer')} ${state.lang==='bn'?'মেরিট লিস্ট (PDF)':'Merit List (PDF)'}</button>
             </div>
           </div>
           <div class="grid-3" style="margin-bottom:18px;">
@@ -3250,6 +3285,53 @@
             </div>
           </div>
         `;
+      } else if (state.tab === 'trash' && isAdminRole()) {
+        const trashItems = d.trash || [];
+        content = `
+          ${subBanner}
+          <div class="panel-header">
+            <h2>${ico('trash')} ${state.lang==='bn'?'রিসাইকেল বিন (৩০ দিন)':'Recycle Bin (30-Day Recovery)'} (${trashItems.length})</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="exportTrashAuditCsv()">${ico('download')} ${state.lang==='bn'?'অডিট CSV এক্সপোর্ট':'Export Audit CSV'}</button>
+              <button class="btn btn-navy btn-sm" onclick="printTrashAuditPdf()">${ico('printer')} ${state.lang==='bn'?'PDF রিপোর্ট প্রিন্ট':'Print / PDF Report'}</button>
+            </div>
+          </div>
+          <p style="font-size:0.86rem;color:var(--muted);margin-bottom:14px;">
+            ${state.lang==='bn'
+              ? 'ডিলিট করা সকল ডাটা এখানে ৩০ দিন পর্যন্ত সুরক্ষিত থাকবে। অ্যাডমিন চাইলে ১ ক্লিকেই রিস্টোর (ফেরত) আনতে পারবেন; ৩০ দিন পর স্বয়ংক্রিয়ভাবে মুছে যাবে।'
+              : 'Deleted records are safely held here for 30 days. Admin can restore any item in 1 click before it expires automatically.'}
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>${state.lang==='bn'?'ধরন':'Type'}</th>
+                  <th>${state.lang==='bn'?'বিবরণ / নাম':'Record'}</th>
+                  <th>${state.lang==='bn'?'ডিলিট করার কারণ (নোট)':'Delete Reason (Note)'}</th>
+                  <th>${state.lang==='bn'?'ডিলিটকারী ও তারিখ':'Deleted By & Expiry'}</th>
+                  <th>${state.lang==='bn'?'অ্যাকশন':'Actions'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${trashItems.map(tr => `
+                  <tr>
+                    <td><span class="badge" style="background:#E2E8F0;color:#0F172A;text-transform:uppercase;">${esc(tr.entity_type)}</span></td>
+                    <td><strong>${esc(tr.title || ('#' + tr.record_id))}</strong><br><small style="color:var(--muted);">ID: #${tr.record_id}</small></td>
+                    <td style="max-width:240px;font-size:0.85rem;">${esc(tr.delete_reason || '-')}</td>
+                    <td style="font-size:0.82rem;">
+                      ${esc(tr.deleted_by_name || 'Admin')}<br>
+                      <small style="color:var(--rose);">Expires: ${esc(tr.expires_at)}</small>
+                    </td>
+                    <td style="white-space:nowrap;">
+                      <button class="btn btn-success btn-sm" onclick="restoreTrashItem(${tr.id})">${state.lang==='bn'?'রিস্টোর করুন':'Restore'}</button>
+                      <button class="btn btn-danger btn-sm" onclick="purgeTrashItem(${tr.id})">${ico('trash')}</button>
+                    </td>
+                  </tr>
+                `).join('') || `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:18px;">${state.lang==='bn'?'রিসাইকেল বিন খালি রয়েছে':'Recycle Bin is empty'}</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `;
       } else {
         content = `
           ${subBanner}
@@ -3344,6 +3426,7 @@
             ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'teachers' ? 'active' : ''}" onclick="setTab('teachers')">${ico('teachers')} ${t('teachers')}</button>` : ''}
             ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'integration' ? 'active' : ''}" onclick="setTab('integration')">${ico('plug')} ${t('integration')}</button>` : ''}
             ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'settings' ? 'active' : ''}" onclick="setTab('settings')">${ico('settings')} ${t('settings')}</button>` : ''}
+            ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'trash' ? 'active' : ''}" onclick="setTab('trash')">${ico('trash')} ${state.lang==='bn'?'রিসাইকেল বিন (৩০ দিন)':'Recycle Bin (30d)'} ${(d.trash||[]).length ? `<span class="badge badge-amber">${(d.trash||[]).length}</span>` : ''}</button>` : ''}
           </aside>
           <main class="main-content">${content}</main>
         </div>
@@ -4184,29 +4267,47 @@
       const plans = state.tenant?.plans || [];
       const pid = Number(document.getElementById('renewPlanSel')?.value || 1);
       const cyc = document.getElementById('renewCycleSel')?.value || 'monthly';
+      const upMode = document.getElementById('renewModeSel')?.value || 'renew';
+      const inst = state.tenant?.institute || {};
       const p = plans.find(x => Number(x.id) === pid) || plans[0] || { price_monthly: 1500, price_yearly: 15000 };
-      const base = cyc === 'yearly' ? Number(p.price_yearly) : Number(p.price_monthly);
+      let base = cyc === 'yearly' ? Number(p.price_yearly) : Number(p.price_monthly);
+      let extraTag = '';
+      if (upMode === 'prorated' && inst.status === 'active' && inst.subscription_end && inst.subscription_end > todayISO()) {
+        const curP = plans.find(x => Number(x.id) === Number(inst.plan_id || 1)) || plans[0];
+        const curAmt = inst.billing_cycle === 'yearly' ? Number(curP.price_yearly || 0) : Number(curP.price_monthly || 0);
+        const curDays = inst.billing_cycle === 'yearly' ? 365 : 30;
+        const newDays = cyc === 'yearly' ? 365 : 30;
+        const remDays = Math.max(1, Math.ceil((new Date(inst.subscription_end) - new Date(todayISO())) / 86400000));
+        const diff = Math.round(((base / newDays) - (curAmt / curDays)) * remDays);
+        if (diff > 0 && Number(p.id) !== Number(curP.id)) {
+          base = Math.max(100, diff);
+          extraTag = `<div style="font-size:0.78rem;color:#0F766E;font-weight:700;margin-bottom:3px;">Prorated Upgrade (${remDays} days remaining on current plan — only paying the difference!)</div>`;
+        }
+      }
       const c = calcOnlinePay(base);
       const box = document.getElementById('renewOnlineCalcBox');
-      if (box) box.innerHTML = `প্ল্যান ফি: ৳${c.base.toLocaleString()} + অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`;
+      if (box) box.innerHTML = `${extraTag}প্ল্যান ফি: ৳${c.base.toLocaleString()} + অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`;
     }
 
     function openRenewModal() {
       const plans = state.tenant.plans || [];
       const set = state.tenant.settings || {};
+      const inst = state.tenant.institute || {};
+      const canProrate = inst.status === 'active' && inst.subscription_end && inst.subscription_end > todayISO();
+      const defPlanId = Number(inst.plan_id || 1) < 3 ? Number(inst.plan_id || 1) + 1 : Number(inst.plan_id || 1);
       showModal(`${t('renewUpgrade')}`, `
         <form onsubmit="submitRenew(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div style="background:#F0FDFA;border:1px solid #99F6E4;padding:12px;border-radius:10px;font-size:0.86rem;">
             <strong>Send Payment to:</strong><br>
-            bKash: ${esc(set.bkash_number || '')}<br>
-            Nagad: ${esc(set.nagad_number || '')}<br>
+            bKash: ${esc(set.bkash_number || '')} • Nagad: ${esc(set.nagad_number || '')}<br>
             Bank: ${esc(set.bank_info || '')}
           </div>
           <div class="form-grid">
-            <div class="field"><label>Select Plan</label><select class="select" id="renewPlanSel" name="plan_id" onchange="updateRenewCalc()">${plans.map(p => `<option value="${p.id}">${esc(p.name_en)} (৳${p.price_monthly}/mo)</option>`).join('')}</select></div>
+            <div class="field"><label>Select Plan</label><select class="select" id="renewPlanSel" name="plan_id" onchange="updateRenewCalc()">${plans.map(p => `<option value="${p.id}" ${Number(p.id)===defPlanId?'selected':''}>${esc(p.name_en)} (৳${p.price_monthly}/mo)</option>`).join('')}</select></div>
             <div class="field"><label>Cycle</label><select class="select" id="renewCycleSel" name="billing_cycle" onchange="updateRenewCalc()"><option value="monthly">${t('monthly')}</option><option value="yearly">${t('yearly')}</option></select></div>
+            <div class="field"><label>Upgrade Mode</label><select class="select" id="renewModeSel" name="upgrade_mode" onchange="updateRenewCalc()">${canProrate ? `<option value="prorated">Prorated Upgrade (বাকি দিনের পার্থক্য টাকা)</option>` : ''}<option value="renew">Full Cycle Renewal (নতুন মেয়াদ যোগ হবে)</option></select></div>
           </div>
-          <div id="renewOnlineCalcBox" style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:9px 12px;font-size:0.86rem;color:#0A2647;">${(() => { const p0 = plans[0] || { price_monthly: 1500 }; const c = calcOnlinePay(p0.price_monthly); return `প্ল্যান ফি: ৳${c.base.toLocaleString()} + অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`; })()}</div>
+          <div id="renewOnlineCalcBox" style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:9px 12px;font-size:0.86rem;color:#0A2647;"></div>
           <div class="form-grid" style="margin-top:0;">
             <div class="field"><label>${t('method')}</label><select class="select" name="method"><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
             <div class="field"><label>Transaction ID *</label><input class="input" name="trx_id" required /></div>
@@ -4215,6 +4316,7 @@
           <button class="btn btn-primary">Submit Payment for Approval</button>
         </form>
       `);
+      setTimeout(updateRenewCalc, 20);
     }
     async function submitRenew(e) {
       e.preventDefault();
@@ -4236,10 +4338,132 @@
       await loadTenant(); toast('Profile updated!');
     }
 
+    function isAdminRole() {
+      return ['admin', 'superadmin'].includes(state.user?.role);
+    }
+
+    function openDeleteReasonModal(title, onSubmit) {
+      if (!isAdminRole()) {
+        return toast(state.lang === 'bn' ? 'শুধুমাত্র অ্যাডমিন ডাটা ডিলিট করতে পারবেন।' : 'Only Institute Admin can delete records.');
+      }
+      window._pendingDeleteConfirm = onSubmit;
+      showModal(title || (state.lang === 'bn' ? 'ডিলিট নিশ্চিতকরণ ও কারণ' : 'Confirm Delete & Reason'), `
+        <form onsubmit="submitDeleteReasonForm(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <p style="font-size:0.86rem;color:#B91C1C;background:#FEF2F2;padding:10px 12px;border-radius:8px;border:1px solid #FECACA;margin:0;">
+            ${state.lang === 'bn'
+              ? 'সতর্কতা: ডিলিট করার আগে অবশ্যই কারণ/নোট লিখতে হবে। এটি অডিট লগে সংরক্ষিত থাকবে।'
+              : 'Warning: A written reason/note is mandatory before deleting. This note will be permanently recorded in the audit log.'}
+          </p>
+          <div class="field">
+            <label>${state.lang === 'bn' ? 'ডিলিট করার কারণ / নোট লিখুন *' : 'Delete Reason / Note *'}</label>
+            <textarea class="input" id="deleteReasonInp" rows="3" placeholder="${state.lang === 'bn' ? 'যেমন: ভুল এন্ট্রি, ডুপ্লিকেট রেকর্ড, বা শিক্ষার্থী টিসি নিয়েছে...' : 'e.g., Duplicate entry, wrong record, or student transferred...'}" required minlength="3"></textarea>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline" onclick="closeModal()">${state.lang === 'bn' ? 'বাতিল' : 'Cancel'}</button>
+            <button type="submit" class="btn btn-danger">${state.lang === 'bn' ? 'নোটসহ ডিলিট করুন' : 'Delete with Note'}</button>
+          </div>
+        </form>
+      `);
+      setTimeout(() => document.getElementById('deleteReasonInp')?.focus(), 40);
+    }
+
+    async function submitDeleteReasonForm(e) {
+      e.preventDefault();
+      const reason = String(document.getElementById('deleteReasonInp')?.value || '').trim();
+      if (reason.length < 3) {
+        return toast(state.lang === 'bn' ? 'কমপক্ষে ৩ অক্ষরের একটি কারণ/নোট লিখুন।' : 'Please enter a delete reason (at least 3 characters).');
+      }
+      const fn = window._pendingDeleteConfirm;
+      window._pendingDeleteConfirm = null;
+      closeModal();
+      if (typeof fn === 'function') await fn(reason);
+    }
+
     async function deleteTenantItem(slug, id) {
-      if (!confirm(t('confirmDelete'))) return;
-      await api(`/api/tenant/${slug}/${id}`, { method: 'DELETE' });
-      await loadTenant(); toast('Deleted!');
+      openDeleteReasonModal(state.lang === 'bn' ? 'রেকর্ড ডিলিট করুন' : 'Delete Record', async (reason) => {
+        await api(`/api/tenant/${slug}/${id}`, {
+          method: 'DELETE',
+          headers: { 'X-Delete-Reason': encodeURIComponent(reason) }
+        });
+        await loadTenant();
+        toast(state.lang === 'bn' ? 'নোটসহ ডিলিট সম্পন্ন হয়েছে!' : 'Deleted with audit note!');
+      });
+    }
+
+    async function restoreTrashItem(id) {
+      if (!isAdminRole()) return;
+      if (!confirm(state.lang === 'bn' ? 'এই ডাটাটি রিসাইকেল বিন থেকে আগের জায়গায় ফেরত আনতে চান?' : 'Restore this record from Recycle Bin?')) return;
+      const res = await api('/api/tenant/trash/restore', { method: 'POST', body: JSON.stringify({ id }) });
+      await loadTenant();
+      toast((state.lang === 'bn' ? 'সফলভাবে রিস্টোর হয়েছে: ' : 'Restored: ') + (res.restored || ''));
+    }
+
+    async function purgeTrashItem(id) {
+      openDeleteReasonModal(state.lang === 'bn' ? 'স্থায়ীভাবে মুছে ফেলুন' : 'Permanently Delete from Recycle Bin', async (reason) => {
+        await api(`/api/tenant/trash/${id}`, {
+          method: 'DELETE',
+          headers: { 'X-Delete-Reason': encodeURIComponent(reason) }
+        });
+        await loadTenant();
+        toast(state.lang === 'bn' ? 'স্থায়ীভাবে মুছে ফেলা হয়েছে।' : 'Permanently deleted.');
+      });
+    }
+
+    function exportTrashAuditCsv() {
+      const items = state.tenant?.trash || [];
+      if (!items.length) return toast(state.lang === 'bn' ? 'এক্সপোর্ট করার মতো কোনো ডাটা নেই।' : 'No deleted records to export.');
+      downloadCsv(`Institute360_Delete_Audit_${todayISO()}.csv`,
+        ['Entity Type', 'Record ID', 'Record Title', 'Delete Reason (Note)', 'Deleted By', 'Deleted At', 'Expires At'],
+        items.map(tr => [tr.entity_type, tr.record_id, tr.title, tr.delete_reason, tr.deleted_by_name, tr.deleted_at, tr.expires_at])
+      );
+    }
+
+    function printTrashAuditPdf() {
+      const items = state.tenant?.trash || [];
+      if (!items.length) return toast(state.lang === 'bn' ? 'প্রিন্ট করার মতো কোনো ডাটা নেই।' : 'No deleted records to print.');
+      const inst = state.tenant?.institute || {};
+      const rowsHtml = items.map((tr, idx) => `
+        <tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td style="text-transform:uppercase;font-weight:700;">${esc(tr.entity_type)}</td>
+          <td><strong>${esc(tr.title || ('#' + tr.record_id))}</strong><br><small>ID: #${tr.record_id}</small></td>
+          <td>${esc(tr.delete_reason || '-')}</td>
+          <td>${esc(tr.deleted_by_name || 'Admin')}<br><small>${esc((tr.deleted_at || '').slice(0, 10))}</small></td>
+          <td>${esc(tr.expires_at || '')}</td>
+        </tr>
+      `).join('');
+
+      printHtml(`
+        <div style="font-family:system-ui,sans-serif;color:#0F172A;">
+          <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #0A2647;padding-bottom:10px;margin-bottom:14px;">
+            <div>
+              <h2 style="margin:0;color:#0A2647;">${esc(inst.name_en || 'Institute360')}</h2>
+              <div style="font-size:12px;color:#475569;">${esc(inst.address || '')} ${inst.phone ? ' | ' + esc(inst.phone) : ''}</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-weight:700;font-size:15px;color:#B91C1C;">Deleted Records Audit Report</div>
+              <div style="font-size:12px;color:#475569;">Generated: ${todayISO()} | Total: ${items.length}</div>
+            </div>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+              <tr style="background:#F1F5F9;">
+                <th style="border:1px solid #CBD5E1;padding:6px;">#</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;text-align:left;">Type</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;text-align:left;">Record</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;text-align:left;">Delete Reason (Note)</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;text-align:left;">Deleted By &amp; Date</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;text-align:left;">Expires On</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml.replaceAll('<td>', '<td style="border:1px solid #CBD5E1;padding:6px;vertical-align:top;">').replaceAll('<td ', '<td style="border:1px solid #CBD5E1;padding:6px;vertical-align:top;" ')}</tbody>
+          </table>
+          <div style="margin-top:34px;display:flex;justify-content:space-between;font-size:12px;color:#475569;">
+            <span>Prepared by: Institute360 System</span>
+            <span style="border-top:1px solid #475569;padding-top:4px;min-width:160px;text-align:center;">${esc(inst.principal_title || 'Principal')} Signature</span>
+          </div>
+        </div>
+      `);
     }
 
     // Super Admin Actions
@@ -5118,6 +5342,13 @@
       window.open(url, '_blank', 'noopener');
     }
     async function admissionAction(id, action) {
+      if (action === 'delete') {
+        return openDeleteReasonModal(state.lang === 'bn' ? 'ভর্তি আবেদন ডিলিট' : 'Delete Admission Application', async (reason) => {
+          await api('/api/tenant/admissions/action', { method: 'POST', body: JSON.stringify({ id, action: 'delete', reason }) });
+          await loadTenant();
+          toast(state.lang === 'bn' ? 'নোটসহ ডিলিট সম্পন্ন হয়েছে!' : 'Deleted with audit note!');
+        });
+      }
       const res = await api('/api/tenant/admissions/action', { method: 'POST', body: JSON.stringify({ id, action }) });
       await loadTenant();
       if (action === 'approve' && res?.approved_student) {
@@ -5759,40 +5990,54 @@ $inst = $data['institute'];
 
 
     // --- v30: IN-APP CAMERA QR SCANNER WITH ANTI-PROXY PHOTO VERIFICATION ---
+    window._qrCooldown = window._qrCooldown || {};
     function openQrCameraModal() {
-      showModal(state.lang==='bn' ? 'ক্যামেরা QR হাজিরা স্ক্যানার (অ্যান্টি-ফেক)' : 'Camera QR Attendance Scanner (Anti-Proxy)', `
-        <div style="display:flex;flex-direction:column;gap:12px;">
-          <div style="background:#FFFBEB;border:1px solid #FDE68A;padding:10px;border-radius:10px;font-size:0.83rem;color:#92400E;">
-            <strong>Anti-Fake Protection Active:</strong> Only logged-in Teacher/Admin can scan. After scanning QR, the student's real photo appears for visual confirmation before saving (prevents proxy/fake attendance &amp; blocks duplicate scans).
+      const isBn = state.lang === 'bn';
+      window._qrCooldown = {};
+      window._qrScanCount = 0;
+      showModal(isBn ? 'অটোমেটিক QR ও বারকোড স্ক্যানার (শিক্ষার্থী ও শিক্ষক)' : 'Continuous QR & Barcode Scanner (Students & Staff)', `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#F0FDFA;border:1px solid #99F6E4;padding:8px 12px;border-radius:10px;font-size:0.82rem;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;color:#0F766E;">
+              <input type="checkbox" id="qrAutoSaveChk" checked /> ${isBn ? 'অটো-সেভ (একটানা স্ক্যান চলবে)' : 'Auto-Save Continuous Mode'}
+            </label>
+            <span class="badge badge-green">${isBn ? 'আজ স্ক্যান:' : 'Scanned:'} <strong id="qrScanCntEl">0</strong></span>
           </div>
-          <video id="qrCamVideo" autoplay playsinline style="width:100%;max-height:220px;background:#0F172A;border-radius:12px;object-fit:cover;"></video>
+          <video id="qrCamVideo" autoplay playsinline muted style="width:100%;max-height:230px;background:#0F172A;border-radius:12px;object-fit:cover;"></video>
+          <form onsubmit="event.preventDefault();const inp=document.getElementById('qrUsbInput');if(inp&&inp.value.trim()){handleScannedQrValue(inp.value.trim());inp.value='';}" style="display:flex;gap:6px;">
+            <input id="qrUsbInput" class="input" placeholder="${isBn ? 'USB QR/Barcode স্ক্যানার বা ID লিখুন...' : 'USB QR/Barcode Scanner or ID...'}" />
+            <button class="btn btn-primary btn-sm">Go</button>
+          </form>
           <div id="qrVerifyCard" class="hidden" style="background:#F0FDF4;border:2px solid var(--teal);border-radius:12px;padding:12px;"></div>
           <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;">
             <button class="btn btn-outline btn-sm" onclick="stopQrCamera();closeModal()">Close</button>
-            <span id="qrCamStatus" style="font-size:0.82rem;color:var(--muted);align-self:center;">Point camera at Student ID QR Code...</span>
+            <span id="qrCamStatus" style="font-size:0.82rem;color:var(--muted);align-self:center;">${isBn ? 'ID কার্ডের QR/Barcode ক্যামেরার সামনে ধরুন...' : 'Hold ID Card QR/Barcode in front of camera...'}</span>
           </div>
         </div>
       `);
       if (navigator.mediaDevices?.getUserMedia) {
-        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(stream => {
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 720 } } }).then(stream => {
           window._qrStream = stream;
           const v = document.getElementById('qrCamVideo');
           if (v) v.srcObject = stream;
           if ('BarcodeDetector' in window) {
-            const detector = new BarcodeDetector({ formats: ['qr_code'] });
+            const detector = new BarcodeDetector({ formats: ['qr_code', 'code_128', 'code_39', 'ean_13'] });
             window._qrTimer = setInterval(async () => {
               if (!v || v.readyState < 2) return;
               try {
                 const codes = await detector.detect(v);
                 if (codes.length && codes[0].rawValue) {
-                  clearInterval(window._qrTimer);
-                  handleScannedQrValue(codes[0].rawValue);
+                  const val = codes[0].rawValue.trim();
+                  const now = Date.now();
+                  if (window._qrCooldown[val] && (now - window._qrCooldown[val]) < 4000) return;
+                  window._qrCooldown[val] = now;
+                  await handleScannedQrValue(val);
                 }
               } catch {}
-            }, 450);
+            }, 350);
           } else {
             const stEl = document.getElementById('qrCamStatus');
-            if (stEl) stEl.textContent = 'Live camera ready (use USB/Manual QR box if browser lacks BarcodeDetector).';
+            if (stEl) stEl.textContent = isBn ? 'এই ব্রাউজারে অটো-ক্যামেরা QR সাপোর্ট নেই—উপরের USB/ID বক্স ব্যবহার করুন।' : 'Browser lacks BarcodeDetector — use the USB/ID box above.';
           }
         }).catch(() => toast('Camera access denied or unavailable on this device.'));
       }
@@ -5800,6 +6045,115 @@ $inst = $data['institute'];
     function stopQrCamera() {
       if (window._qrTimer) { clearInterval(window._qrTimer); window._qrTimer = null; }
       if (window._qrStream) { window._qrStream.getTracks().forEach(t => t.stop()); window._qrStream = null; }
+    }
+    async function handleScannedQrValue(rawVal) {
+      const clean = String(rawVal || '').trim().toUpperCase();
+      const uid = clean.includes('|') ? clean.split('|').pop().trim() : clean;
+      const autoSave = document.getElementById('qrAutoSaveChk')?.checked !== false;
+      const card = document.getElementById('qrVerifyCard');
+      const stEl = document.getElementById('qrCamStatus');
+      if (autoSave) {
+        try {
+          const res = await api('/api/tenant/attendance/kiosk-checkin', {
+            method: 'POST',
+            body: JSON.stringify({ code: uid, mode: 'QR', att_date: state.attDate })
+          });
+          playFaceUnlockBeep();
+          if (!res.already_marked) {
+            speakFaceUnlockConfirm(res.name);
+            window._qrScanCount = (window._qrScanCount || 0) + 1;
+            const cEl = document.getElementById('qrScanCntEl');
+            if (cEl) cEl.textContent = String(window._qrScanCount);
+            await loadTenant();
+          }
+          if (card) {
+            card.classList.remove('hidden');
+            card.style.borderColor = res.already_marked ? '#F59E0B' : '#1B8A2F';
+            card.innerHTML = `<div style="display:flex;align-items:center;gap:12px;">${res.photo_data ? `<img src="${res.photo_data}" style="width:54px;height:62px;object-fit:cover;border-radius:8px;border:2px solid #1B8A2F;" />` : ''}<div><strong style="color:var(--navy);">${esc(res.name)}</strong> (${esc(res.code)})<br><small>${esc(res.sub)} • <strong style="color:${res.already_marked?'#B45309':'#15803D'};">${res.already_marked ? 'Already Marked Today' : 'PRESENT SAVED ✓'}</strong></small></div></div>`;
+          }
+          if (stEl) stEl.textContent = res.already_marked ? `Already marked: ${res.name}` : `✓ Saved: ${res.name}`;
+          return;
+        } catch (err) {
+          if (stEl) stEl.textContent = err.message || ('Unknown code: ' + uid);
+          toast(err.message || ('Unknown QR: ' + uid));
+          return;
+        }
+      }
+    }
+
+    function openGateKioskModal() {
+      const isBn = state.lang === 'bn';
+      window._kioskCount = 0;
+      showModal(isBn ? 'মোবাইল-ছাড়া গেট কিয়স্ক (RFID / ID কার্ড / বায়োমেট্রিক)' : 'Zero-Mobile Gate Kiosk (USB RFID / ID Card Scanner)', `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div style="background:#EFF6FF;border:1px solid #BFDBFE;padding:10px 12px;border-radius:10px;font-size:0.84rem;color:#1E3A8A;">
+            ${isBn ? 'কম্পিউটার বা ট্যাবলেটে <strong>USB/Bluetooth RFID কার্ড রিডার বা Barcode/QR স্ক্যানার</strong> লাগিয়ে রাখুন। শিক্ষার্থী বা শিক্ষক কার্ড পাঞ্চ করা মাত্রই মোবাইল ছাড়াই অটোমেটিক হাজিরা সেভ হবে!' : 'Plug any <strong>USB/Bluetooth RFID Card Reader or Barcode/QR Scanner</strong> into this PC/Tablet. Students & staff simply tap their ID Card at the gate — zero personal mobile phones needed!'}
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="badge badge-green">${isBn ? 'আজকের গেট পাঞ্চ:' : 'Gate Punches:'} <strong id="kioskCntEl">0</strong></span>
+            <button class="btn btn-navy btn-sm" onclick="closeModal();openFaceUnlockAttendanceModal()">${ico('camera')} ${isBn ? 'লাইভ ফেস কিয়স্ক চালু করুন' : 'Switch to Live Face Kiosk'}</button>
+          </div>
+          <form onsubmit="submitGateKioskPunch(event)" style="display:flex;gap:8px;">
+            <input id="gateKioskInput" class="input" autofocus autocomplete="off" placeholder="${isBn ? 'এখানে কার্সর রাখুন ও RFID/ID কার্ড স্ক্যান করুন...' : 'Keep focus here & tap RFID / scan ID card...'}" style="font-size:1.05rem;font-weight:700;border:2px solid var(--teal);" />
+            <button class="btn btn-primary">${isBn ? 'পাঞ্চ' : 'Check-in'}</button>
+          </form>
+          <div id="gateKioskResult" style="min-height:86px;background:#F8FAFC;border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:0.9rem;">
+            ${isBn ? 'কার্ড স্ক্যানের জন্য প্রস্তুত...' : 'Ready for ID / RFID Card tap...'}
+          </div>
+        </div>
+      `);
+      setTimeout(() => document.getElementById('gateKioskInput')?.focus(), 120);
+    }
+
+    async function submitGateKioskPunch(e) {
+      e.preventDefault();
+      const inp = document.getElementById('gateKioskInput');
+      const box = document.getElementById('gateKioskResult');
+      const code = (inp?.value || '').trim();
+      if (inp) { inp.value = ''; inp.focus(); }
+      if (!code) return;
+      try {
+        const res = await api('/api/tenant/attendance/kiosk-checkin', {
+          method: 'POST',
+          body: JSON.stringify({ code, mode: 'RFID/ID', att_date: state.attDate })
+        });
+        playFaceUnlockBeep();
+        if (!res.already_marked) {
+          speakFaceUnlockConfirm(res.name);
+          window._kioskCount = (window._kioskCount || 0) + 1;
+          const cEl = document.getElementById('kioskCntEl');
+          if (cEl) cEl.textContent = String(window._kioskCount);
+          await loadTenant();
+        }
+        if (box) {
+          box.style.borderColor = res.already_marked ? '#F59E0B' : '#1B8A2F';
+          box.style.background = res.already_marked ? '#FFFBEB' : '#ECFDF5';
+          box.innerHTML = `<div style="display:flex;align-items:center;gap:14px;width:100%;">${res.photo_data ? `<img src="${res.photo_data}" style="width:58px;height:66px;object-fit:cover;border-radius:10px;border:2px solid #1B8A2F;" />` : ''}<div style="flex:1;"><div style="font-size:1.08rem;font-weight:800;color:var(--navy);">${esc(res.name)}</div><div style="font-size:0.84rem;color:#475569;">${esc(res.code)} • ${esc(res.sub)}</div><div style="margin-top:4px;font-weight:700;color:${res.already_marked?'#B45309':'#15803D'};">${res.already_marked ? 'Already Marked Present Today' : '✓ PRESENT MARKED (Gate Kiosk)'}</div></div></div>`;
+        }
+      } catch (err) {
+        if (box) {
+          box.style.borderColor = '#DC2626';
+          box.style.background = '#FEF2F2';
+          box.innerHTML = `<strong style="color:#DC2626;">${esc(err.message || 'Unknown Card / ID')}</strong>`;
+        }
+      }
+      setTimeout(() => document.getElementById('gateKioskInput')?.focus(), 50);
+    }
+
+    function openBiometricWebhookModal() {
+      const inst = state.tenant?.institute || {};
+      const hookUrl = `${window.location.origin}/api/integration/biometric-push`;
+      const isBn = state.lang === 'bn';
+      showModal(isBn ? 'বায়োমেট্রিক ও ফেস স্ক্যানার মেশিন সেটআপ (API)' : 'Biometric / Face Scanner Terminal Setup (Zero-Mobile)', `
+        <div style="display:flex;flex-direction:column;gap:10px;font-size:0.85rem;">
+          <p>${isBn ? 'ZKTeco, Hikvision বা যেকোনো ওয়াল-মাউন্টেড Face/Fingerprint/RFID মেশিন থেকে মোবাইল ছাড়াই সরাসরি Institute360-এ হাজিরা পাঠাতে নিচের Webhook URL ও API Key ব্যবহার করুন (Unlimited Pro বা Trial প্ল্যানের জন্য):' : 'Connect ZKTeco, Hikvision, or any standalone Face/RFID Gate Terminal directly to Institute360 without mobile phones:'}</p>
+          <div class="field"><label>Webhook POST URL</label><input class="input" readonly value="${esc(hookUrl)}" onclick="this.select();navigator.clipboard?.writeText(this.value);toast('URL Copied!')" /></div>
+          <div class="field"><label>Header: X-API-Key</label><input class="input" readonly value="${esc(inst.api_key || 'Not generated')}" onclick="this.select();navigator.clipboard?.writeText(this.value);toast('API Key Copied!')" /></div>
+          <pre style="background:#0F172A;color:#E2E8F0;padding:10px;border-radius:10px;overflow-x:auto;font-size:0.78rem;">POST ${esc(hookUrl)}
+Headers: { "X-API-Key": "${esc(inst.api_key || '')}", "Content-Type": "application/json" }
+Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pre>
+        </div>
+      `);
     }
     function handleScannedQrValue(rawVal) {
       const clean = String(rawVal || '').trim().toUpperCase();
@@ -6185,9 +6539,14 @@ $inst = $data['institute'];
     }
 
     async function deleteStaffUser(id) {
-      if (!confirm(t('confirmDelete'))) return;
-      await api(`/api/tenant/staff-users/${id}`, { method: 'DELETE' });
-      await loadTenant(); toast('Staff account removed!');
+      openDeleteReasonModal(state.lang === 'bn' ? 'স্টাফ অ্যাকাউন্ট ডিলিট' : 'Remove Staff Account', async (reason) => {
+        await api(`/api/tenant/staff-users/${id}`, {
+          method: 'DELETE',
+          headers: { 'X-Delete-Reason': encodeURIComponent(reason) }
+        });
+        await loadTenant();
+        toast('Staff account removed!');
+      });
     }
 
     // --- v18: BULK CSV STUDENT IMPORT & CLASS PROMOTION ---
@@ -6766,22 +7125,26 @@ $inst = $data['institute'];
       } catch {}
     }
 
-    function extractFace2DDescriptorFromCanvas(canvas) {
+    window._hwFaceDetector = ('FaceDetector' in window) ? new FaceDetector({ fastMode: true, maxDetectedFaces: 1 }) : null;
+    function extractFace2DDescriptorFromCanvas(canvas, flipX = false) {
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       const W = 32, H = 32;
       const imgData = ctx.getImageData(0, 0, W, H).data;
       const gray = new Float32Array(W * H);
       let sum = 0;
-      for (let i = 0; i < W * H; i++) {
-        const g = 0.299 * imgData[i * 4] + 0.587 * imgData[i * 4 + 1] + 0.114 * imgData[i * 4 + 2];
-        gray[i] = g;
-        sum += g;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const srcX = flipX ? (W - 1 - x) : x;
+          const idx = (y * W + srcX) * 4;
+          const g = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
+          gray[y * W + x] = g;
+          sum += g;
+        }
       }
       const mean = sum / (W * H);
       let varSum = 0;
       for (let i = 0; i < W * H; i++) { const d = gray[i] - mean; varSum += d * d; }
       const std = Math.sqrt(varSum / (W * H)) || 1;
-      // 16x16 illumination-normalized luma vector (256 dims)
       const grid = new Float32Array(256);
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
@@ -6789,7 +7152,14 @@ $inst = $data['institute'];
           grid[y * 16 + x] = (v - mean) / std;
         }
       }
-      // 4x4 spatial blocks x 16-bin 2D Local Binary Pattern (LBP) histogram (256 dims) for 2D facial geometry
+      const grad = new Float32Array(64);
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const gx = gray[y * W + (x + 1)] - gray[y * W + (x - 1)];
+          const gy = gray[(y + 1) * W + x] - gray[(y - 1) * W + x];
+          grad[Math.floor(y / 4) * 8 + Math.floor(x / 4)] += Math.hypot(gx, gy);
+        }
+      }
       const lbp = new Float32Array(256);
       const offs = [[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]];
       for (let y = 1; y < H - 1; y++) {
@@ -6799,13 +7169,10 @@ $inst = $data['institute'];
           for (let k = 0; k < 8; k++) {
             if (gray[(y + offs[k][1]) * W + (x + offs[k][0])] >= c) code |= (1 << k);
           }
-          const bx = Math.min(3, Math.floor(x / 8));
-          const by = Math.min(3, Math.floor(y / 8));
-          const bin = code & 15;
-          lbp[(by * 4 + bx) * 16 + bin] += 1;
+          lbp[(Math.min(3, Math.floor(y / 8)) * 4 + Math.min(3, Math.floor(x / 8))) * 16 + (code & 15)] += 1;
         }
       }
-      return { grid, lbp, gray };
+      return { grid, grad, lbp, gray };
     }
 
     function cosineSim(a, b) {
@@ -6817,21 +7184,32 @@ $inst = $data['institute'];
 
     function compareFace2D(d1, d2) {
       const simGrid = Math.max(0, (cosineSim(d1.grid, d2.grid) + 1) / 2);
+      const simGrad = Math.max(0, cosineSim(d1.grad, d2.grad));
       const simLbp = Math.max(0, cosineSim(d1.lbp, d2.lbp));
-      return Math.round(((simGrid * 0.58) + (simLbp * 0.42)) * 100);
+      return Math.round(((simGrid * 0.45) + (simGrad * 0.30) + (simLbp * 0.25)) * 100);
     }
 
-    function loadImageDescriptor2D(dataUri) {
+    async function loadImageDescriptor2D(dataUri) {
       return new Promise(resolve => {
         const img = new Image();
-        img.onload = () => {
+        img.onload = async () => {
+          let sx = img.width * 0.14, sy = img.height * 0.08, sw = img.width * 0.72, sh = img.height * 0.78;
+          if (window._hwFaceDetector) {
+            try {
+              const dets = await window._hwFaceDetector.detect(img);
+              if (dets && dets.length) {
+                const bx = dets[0].boundingBox;
+                sx = Math.max(0, bx.x - bx.width * 0.05);
+                sy = Math.max(0, bx.y - bx.height * 0.05);
+                sw = Math.min(img.width - sx, bx.width * 1.1);
+                sh = Math.min(img.height - sy, bx.height * 1.1);
+              }
+            } catch {}
+          }
           const c = document.createElement('canvas');
           c.width = 32; c.height = 32;
-          const ctx = c.getContext('2d');
-          const sw = img.width * 0.72, sh = img.height * 0.78;
-          const sx = (img.width - sw) / 2, sy = (img.height - sh) * 0.35;
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, 32, 32);
-          resolve(extractFace2DDescriptorFromCanvas(c));
+          c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, 32, 32);
+          resolve(extractFace2DDescriptorFromCanvas(c, false));
         };
         img.onerror = () => resolve(null);
         img.src = dataUri;
@@ -6930,9 +7308,18 @@ $inst = $data['institute'];
         const sw = video.videoWidth * 0.56, sh = video.videoHeight * 0.64;
         const sx = (video.videoWidth - sw) / 2, sy = (video.videoHeight - sh) * 0.42;
         wCtx.drawImage(video, sx, sy, sw, sh, 0, 0, 32, 32);
-        const liveDesc = extractFace2DDescriptorFromCanvas(workCanvas);
+        if (window._hwFaceDetector) {
+          try {
+            const dets = await window._hwFaceDetector.detect(video);
+            if (dets && dets.length) {
+              const bx = dets[0].boundingBox;
+              wCtx.drawImage(video, bx.x, bx.y, bx.width, bx.height, 0, 0, 32, 32);
+            }
+          } catch {}
+        }
+        const liveDesc = extractFace2DDescriptorFromCanvas(workCanvas, false);
+        const liveFlip = extractFace2DDescriptorFromCanvas(workCanvas, true);
 
-        // Simple 2D live camera micro-motion check
         let motion = 99;
         if (window._facePrevFrame) {
           let diffSum = 0;
@@ -6940,20 +7327,20 @@ $inst = $data['institute'];
           motion = diffSum / liveDesc.gray.length;
         }
         window._facePrevFrame = liveDesc.gray;
-        if (motion < 0.35) return; // frozen frame
+        if (motion < 0.05) return;
 
-        let best = null;
-        let bestScore = 0;
+        let best = null, bestScore = 0, secondScore = 0;
         for (const cand of enrolled) {
-          const sc = compareFace2D(liveDesc, cand.desc);
-          if (sc > bestScore) { bestScore = sc; best = cand; }
+          const sc = Math.max(compareFace2D(liveDesc, cand.desc), compareFace2D(liveFlip, cand.desc));
+          if (sc > bestScore) { secondScore = bestScore; bestScore = sc; best = cand; }
+          else if (sc > secondScore) { secondScore = sc; }
         }
 
-        const thresh = Number(document.getElementById('faceThreshSlider')?.value || 70);
+        const thresh = Number(document.getElementById('faceThreshSlider')?.value || 62);
         const ring = document.getElementById('faceRingWrap');
         const stEl = document.getElementById('faceUnlockStatus');
         const cardEl = document.getElementById('faceMatchCard');
-        if (!best || bestScore < thresh) {
+        if (!best || bestScore < thresh || (enrolled.length > 1 && (bestScore - secondScore) < 2 && bestScore < 75)) {
           window._faceLastCandidate = { id: null, streak: 0 };
           if (ring) ring.style.background = 'conic-gradient(#0A2647, #0D9488, #0A2647)';
           if (stEl) { stEl.style.color = 'var(--navy)'; stEl.textContent = isBn ? `স্ক্যান হচ্ছে... (${bestScore}% — মুখ সোজা রাখুন)` : `Scanning... (${bestScore}% — keep face centered)`; }
@@ -7293,24 +7680,326 @@ $inst = $data['institute'];
       reader.readAsText(f);
     }
 
+    function getStudentPromotionStatus(student, examId) {
+      const allMarks = (state.tenant?.marks || []).filter(m => Number(m.student_id) === Number(student.id));
+      let relevant = allMarks;
+      if (examId) {
+        relevant = allMarks.filter(m => Number(m.exam_id) === Number(examId));
+      } else {
+        const classExams = (state.tenant?.exams || []).filter(ex => ex.class_name === student.class_name);
+        if (classExams.length) {
+          const latestEx = classExams[classExams.length - 1];
+          const latestMarks = allMarks.filter(m => Number(m.exam_id) === Number(latestEx.id));
+          if (latestMarks.length) relevant = latestMarks;
+        }
+      }
+      if (!relevant.length) return { status: 'no_exam', totalObtained: 0, totalFull: 0, pct: 0 };
+      let totalObtained = 0, totalFull = 0, hasFail = false;
+      for (const m of relevant) {
+        const obt = Number(m.obtained_marks || 0);
+        const full = Number(m.full_marks || 100);
+        totalObtained += obt;
+        totalFull += full;
+        if (String(m.grade || '').toUpperCase() === 'F' || Number(m.gpa) === 0 || (full > 0 && obt < full * 0.33)) {
+          hasFail = true;
+        }
+      }
+      const pct = totalFull > 0 ? Math.round((totalObtained / totalFull) * 100) : 0;
+      return { status: hasFail ? 'fail' : 'pass', totalObtained, totalFull, pct };
+    }
+
+    function renderPromoteStudentList() {
+      const fromEl = document.getElementById('promoFromClass');
+      const toEl = document.getElementById('promoToClass');
+      const examEl = document.getElementById('promoExamId');
+      const autoRollEl = document.getElementById('promoAutoRoll');
+      const bodyEl = document.getElementById('promoStudentBody');
+      const countEl = document.getElementById('promoSummaryCount');
+      if (!fromEl || !bodyEl) return;
+
+      const fromCls = fromEl.value;
+      const toCls = toEl ? toEl.value : '';
+      const examId = examEl ? examEl.value : '';
+      const autoRoll = autoRollEl ? autoRollEl.checked : true;
+      const isAlumni = toCls === 'ALUMNI';
+
+      const activeInClass = (state.tenant?.students || []).filter(s => (s.status || 'active') === 'active' && s.class_name === fromCls);
+      const enriched = activeInClass.map(s => ({
+        student: s,
+        res: getStudentPromotionStatus(s, examId)
+      }));
+
+      // Sort by merit (pass first, then highest totalObtained, then existing roll)
+      enriched.sort((a, b) => {
+        if (autoRoll) {
+          const rankA = a.res.status === 'pass' ? 0 : (a.res.status === 'no_exam' ? 1 : 2);
+          const rankB = b.res.status === 'pass' ? 0 : (b.res.status === 'no_exam' ? 1 : 2);
+          if (rankA !== rankB) return rankA - rankB;
+          if (b.res.totalObtained !== a.res.totalObtained) return b.res.totalObtained - a.res.totalObtained;
+        }
+        return (Number(a.student.roll_no) || 9999) - (Number(b.student.roll_no) || 9999);
+      });
+
+      let nextMeritRoll = 1;
+      bodyEl.innerHTML = enriched.map(({ student, res }) => {
+        const checked = res.status !== 'fail';
+        const badgeHtml = res.status === 'pass'
+          ? `<span class="badge badge-green">PASS (${res.pct}%)</span>`
+          : res.status === 'fail'
+            ? `<span class="badge badge-rose">FAIL (${res.pct}%)</span>`
+            : `<span class="badge" style="background:#E2E8F0;color:#475569;">No Marks</span>`;
+        const assignedRoll = (autoRoll && checked && !isAlumni) ? String(nextMeritRoll++).padStart(2, '0') : formatRoll(student.roll_no);
+        return `
+          <tr>
+            <td style="text-align:center;">
+              <input type="checkbox" class="promo-chk" value="${student.id}" data-status="${res.status}" ${checked ? 'checked' : ''} onchange="updatePromoSummary()" />
+            </td>
+            <td><strong>${esc(student.name)}</strong><br><small style="color:var(--muted);">${esc(student.student_uid)} | Roll: ${esc(formatRoll(student.roll_no))}</small></td>
+            <td>${badgeHtml}</td>
+            <td>
+              <input type="text" class="input promo-roll-inp" data-sid="${student.id}" value="${esc(assignedRoll)}" ${isAlumni ? 'disabled' : ''} style="width:74px;padding:4px 8px;text-align:center;" />
+            </td>
+          </tr>
+        `;
+      }).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:14px;">No active students found in ${esc(fromCls)}</td></tr>`;
+
+      updatePromoSummary();
+    }
+
+    function updatePromoSummary() {
+      const chks = [...document.querySelectorAll('.promo-chk')];
+      const selected = chks.filter(c => c.checked).length;
+      const remaining = chks.length - selected;
+      const el = document.getElementById('promoSummaryCount');
+      if (el) {
+        el.innerHTML = state.lang === 'bn'
+          ? `প্রমোট হবে: <strong>${selected}</strong> জন | বর্তমান ক্লাসেই থাকবে (ফেল/আনচেকড): <strong>${remaining}</strong> জন`
+          : `Selected to Promote: <strong>${selected}</strong> | Remaining in Class (Fail/Unchecked): <strong>${remaining}</strong>`;
+      }
+    }
+
+    function promoSelectMode(mode) {
+      document.querySelectorAll('.promo-chk').forEach(c => {
+        if (mode === 'all') c.checked = true;
+        else if (mode === 'none') c.checked = false;
+        else if (mode === 'pass') c.checked = (c.dataset.status !== 'fail');
+      });
+      updatePromoSummary();
+    }
+
     function openPromoteModal() {
       const classes = [...new Set([...(CLASS_PRESETS[state.tenant.institute.type] || CLASS_PRESETS.school), ...state.tenant.students.map(s => s.class_name)])];
-      showModal('Yearly Class Promotion', `
+      const defaultFrom = classes.find(c => (state.tenant.students || []).some(s => (s.status || 'active') === 'active' && s.class_name === c)) || classes[0] || '';
+      const fromIdx = classes.indexOf(defaultFrom);
+      const defaultTo = (fromIdx >= 0 && fromIdx + 1 < classes.length) ? classes[fromIdx + 1] : 'ALUMNI';
+      const exams = state.tenant?.exams || [];
+
+      showModal(state.lang === 'bn' ? 'স্মার্ট ক্লাস প্রমোশন (Pass/Fail ও রোল আপডেট)' : 'Smart Selective Class Promotion', `
         <form onsubmit="submitClassPromotion(event)" style="display:flex;flex-direction:column;gap:12px;">
-          <p style="font-size:0.86rem;color:var(--muted);">Move all active students from one class to the next class in 1 click.</p>
+          <p style="font-size:0.84rem;color:var(--muted);margin:0;">
+            ${state.lang === 'bn'
+              ? 'ফেল করা শিক্ষার্থীরা স্বয়ংক্রিয়ভাবে আনচেকড থাকবে ও বর্তমান ক্লাসেই থেকে যাবে। প্রমোট হওয়া বা প্রাক্তন (Alumni) শিক্ষার্থীদের আগের মার্কস, ফি ও হাজিরা ডাটা সুরক্ষিত থাকবে।'
+              : 'Failed students are auto-unchecked so they remain in their current class. All historical marks, fees, and attendance records stay preserved.'}
+          </p>
           <div class="form-grid">
-            <div class="field"><label>From Class *</label><select class="select" name="from_class">${classes.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
-            <div class="field"><label>Promote To *</label><select class="select" name="to_class">${classes.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}<option value="ALUMNI">Passed Out / Alumni</option></select></div>
+            <div class="field">
+              <label>From Class *</label>
+              <select class="select" id="promoFromClass" name="from_class" onchange="renderPromoteStudentList()">
+                ${classes.map(c => `<option value="${esc(c)}" ${c === defaultFrom ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label>Promote To *</label>
+              <select class="select" id="promoToClass" name="to_class" onchange="renderPromoteStudentList()">
+                ${classes.map(c => `<option value="${esc(c)}" ${c === defaultTo ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                <option value="ALUMNI" ${defaultTo === 'ALUMNI' ? 'selected' : ''}>Passed Out / Alumni</option>
+              </select>
+            </div>
           </div>
-          <button class="btn btn-primary">Promote Students</button>
+          <div class="form-grid">
+            <div class="field">
+              <label>Exam Basis (Auto Pass/Fail)</label>
+              <select class="select" id="promoExamId" onchange="renderPromoteStudentList()">
+                <option value="">Latest Class Exam / All Marks</option>
+                ${exams.map(ex => `<option value="${ex.id}">${esc(ex.title_en)} (${esc(ex.class_name)})</option>`).join('')}
+              </select>
+            </div>
+            <div class="field" style="justify-content:flex-end;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:20px;">
+                <input type="checkbox" id="promoAutoRoll" checked onchange="renderPromoteStudentList()" />
+                <span>Auto-assign New Roll by Merit</span>
+              </label>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="promoSelectMode('pass')">Select Passed Only</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="promoSelectMode('all')">Select All</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="promoSelectMode('none')">Deselect All</button>
+            </div>
+            <div id="promoSummaryCount" style="font-size:0.83rem;color:var(--navy);"></div>
+          </div>
+          <div class="table-wrap" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;">
+            <table>
+              <thead><tr><th style="width:36px;">Pick</th><th>Student</th><th>Exam Status</th><th style="width:90px;">New Roll</th></tr></thead>
+              <tbody id="promoStudentBody"></tbody>
+            </table>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-navy" onclick="printPromotionMeritRegister()">${ico('printer')} ${state.lang === 'bn' ? 'মেরিট ও প্রমোশন রেজিস্টার (PDF)' : 'Print Merit &amp; Promotion Register (PDF)'}</button>
+            <button type="submit" class="btn btn-primary" style="flex:1;">${state.lang === 'bn' ? 'নির্বাচিত শিক্ষার্থীদের প্রমোট করুন' : 'Promote Selected Students'}</button>
+          </div>
+        </form>
+      `);
+      setTimeout(renderPromoteStudentList, 20);
+    }
+
+    async function submitClassPromotion(e) {
+      e.preventDefault();
+      const fromCls = document.getElementById('promoFromClass')?.value || '';
+      const toCls = document.getElementById('promoToClass')?.value || '';
+      if (!fromCls || !toCls) return toast('Select both classes');
+      if (fromCls === toCls) return toast('From Class and Promote To cannot be the same');
+
+      const chks = [...document.querySelectorAll('.promo-chk')];
+      const student_ids = chks.filter(c => c.checked).map(c => Number(c.value));
+      if (!student_ids.length) return toast('Select at least one student to promote.');
+
+      const roll_updates = {};
+      if (toCls !== 'ALUMNI') {
+        document.querySelectorAll('.promo-roll-inp').forEach(inp => {
+          const sid = Number(inp.dataset.sid);
+          if (student_ids.includes(sid) && inp.value.trim()) {
+            roll_updates[String(sid)] = inp.value.trim();
+          }
+        });
+      }
+
+      const remaining = chks.length - student_ids.length;
+      if (!confirm(`Promote ${student_ids.length} selected student(s) from "${fromCls}" to "${toCls}"? (${remaining} student(s) will stay in "${fromCls}")`)) return;
+
+      const res = await api('/api/tenant/students/promote', {
+        method: 'POST',
+        body: JSON.stringify({ from_class: fromCls, to_class: toCls, student_ids, roll_updates })
+      });
+      closeModal();
+      await loadTenant();
+      toast(`Promoted ${res.promoted_count ?? student_ids.length} student(s) to ${toCls}!`);
+    }
+
+    function openMeritListModal() {
+      const classes = [...new Set([...(CLASS_PRESETS[state.tenant?.institute?.type] || CLASS_PRESETS.school), ...(state.tenant?.students || []).map(s => s.class_name)])];
+      const exams = state.tenant?.exams || [];
+      showModal(state.lang === 'bn' ? 'ক্লাস মেরিট লিস্ট ও রেজাল্ট রেজিস্টার (PDF)' : 'Class Merit List & Result Register (PDF)', `
+        <form onsubmit="event.preventDefault();printPromotionMeritRegister(document.getElementById('mlClass').value,'',document.getElementById('mlExam').value);" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="form-grid">
+            <div class="field">
+              <label>Class *</label>
+              <select class="select" id="mlClass">${classes.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+            </div>
+            <div class="field">
+              <label>Exam (Optional)</label>
+              <select class="select" id="mlExam">
+                <option value="">Latest Class Exam / All Marks</option>
+                ${exams.map(ex => `<option value="${ex.id}">${esc(ex.title_en)} (${esc(ex.class_name)})</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary">${ico('printer')} ${state.lang==='bn'?'মেরিট লিস্ট PDF প্রিন্ট করুন':'Print Merit List (PDF)'}</button>
         </form>
       `);
     }
-    async function submitClassPromotion(e) {
-      e.preventDefault();
-      if (!confirm('Promote all active students in the selected class?')) return;
-      await api('/api/tenant/students/promote', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
-      closeModal(); await loadTenant(); toast('Class promotion completed!');
+
+    function printPromotionMeritRegister(overrideFrom, overrideTo, overrideExamId) {
+      const fromCls = overrideFrom || document.getElementById('promoFromClass')?.value || '';
+      const toCls = overrideTo !== undefined ? overrideTo : (document.getElementById('promoToClass')?.value || '');
+      const examId = overrideExamId !== undefined ? overrideExamId : (document.getElementById('promoExamId')?.value || '');
+      if (!fromCls) return toast('Select a class first.');
+
+      const inst = state.tenant?.institute || {};
+      const activeInClass = (state.tenant?.students || []).filter(s => (s.status || 'active') === 'active' && s.class_name === fromCls);
+      if (!activeInClass.length) return toast(`No active students found in ${fromCls}`);
+
+      const enriched = activeInClass.map(s => ({
+        student: s,
+        res: getStudentPromotionStatus(s, examId)
+      }));
+
+      enriched.sort((a, b) => {
+        const rankA = a.res.status === 'pass' ? 0 : (a.res.status === 'no_exam' ? 1 : 2);
+        const rankB = b.res.status === 'pass' ? 0 : (b.res.status === 'no_exam' ? 1 : 2);
+        if (rankA !== rankB) return rankA - rankB;
+        if (b.res.totalObtained !== a.res.totalObtained) return b.res.totalObtained - a.res.totalObtained;
+        return (Number(a.student.roll_no) || 9999) - (Number(b.student.roll_no) || 9999);
+      });
+
+      let meritPos = 1;
+      let passCount = 0;
+      let failCount = 0;
+      const examObj = examId ? (state.tenant?.exams || []).find(e => Number(e.id) === Number(examId)) : null;
+
+      const rowsHtml = enriched.map(({ student, res }) => {
+        const isPass = res.status === 'pass';
+        const isFail = res.status === 'fail';
+        if (isPass) passCount++;
+        if (isFail) failCount++;
+        const posLabel = isPass ? String(meritPos++).padStart(2, '0') : '-';
+        const newRollInp = document.querySelector(`.promo-roll-inp[data-sid="${student.id}"]`);
+        const nextRollText = isFail
+          ? `Retained in ${esc(fromCls)}`
+          : (toCls === 'ALUMNI' ? 'Passed Out / Alumni' : (toCls ? `Promoted to ${esc(toCls)} (New Roll: ${esc(newRollInp ? newRollInp.value : posLabel)})` : (isPass ? `Merit #${posLabel}` : 'Pending Marks')));
+        const badgeStyle = isPass ? 'color:#15803D;font-weight:700;' : (isFail ? 'color:#B91C1C;font-weight:700;' : 'color:#475569;');
+        return `
+          <tr>
+            <td style="border:1px solid #CBD5E1;padding:6px;text-align:center;font-weight:700;">${posLabel}</td>
+            <td style="border:1px solid #CBD5E1;padding:6px;"><strong>${esc(student.name)}</strong><br><small style="color:#475569;">${esc(student.student_uid)}</small></td>
+            <td style="border:1px solid #CBD5E1;padding:6px;text-align:center;">${esc(formatRoll(student.roll_no))}</td>
+            <td style="border:1px solid #CBD5E1;padding:6px;text-align:center;">${res.totalFull > 0 ? `${res.totalObtained} / ${res.totalFull} (${res.pct}%)` : '-'}</td>
+            <td style="border:1px solid #CBD5E1;padding:6px;text-align:center;${badgeStyle}">${res.status.toUpperCase()}</td>
+            <td style="border:1px solid #CBD5E1;padding:6px;">${nextRollText}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const passPct = enriched.length ? Math.round((passCount / enriched.length) * 100) : 0;
+      printHtml(`
+        <div style="font-family:system-ui,sans-serif;color:#0F172A;">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0A2647;padding-bottom:10px;margin-bottom:12px;">
+            <div>
+              <h2 style="margin:0;color:#0A2647;">${esc(inst.name_en || 'Institute360')}</h2>
+              <div style="font-size:12px;color:#475569;">${esc(inst.address || '')}${inst.phone ? ' | ' + esc(inst.phone) : ''}</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-weight:700;font-size:15px;color:#0A2647;">${toCls ? 'Class Promotion & Merit Register' : 'Class Merit List'}</div>
+              <div style="font-size:12px;color:#475569;">Class: <strong>${esc(fromCls)}</strong>${toCls ? ` → <strong>${esc(toCls)}</strong>` : ''} | Date: ${todayISO()}</div>
+              ${examObj ? `<div style="font-size:11px;color:#475569;">Exam: ${esc(examObj.title_en)}</div>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:16px;font-size:12px;background:#F8FAFC;border:1px solid #E2E8F0;padding:8px 12px;border-radius:6px;margin-bottom:12px;">
+            <span>Total Students: <strong>${enriched.length}</strong></span>
+            <span style="color:#15803D;">Passed: <strong>${passCount}</strong></span>
+            <span style="color:#B91C1C;">Failed / Retained: <strong>${failCount}</strong></span>
+            <span>Pass Rate: <strong>${passPct}%</strong></span>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+              <tr style="background:#F1F5F9;">
+                <th style="border:1px solid #CBD5E1;padding:6px;width:55px;">Merit</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;text-align:left;">Student Name &amp; ID</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;width:65px;">Old Roll</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;width:110px;">Total Marks</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;width:70px;">Result</th>
+                <th style="border:1px solid #CBD5E1;padding:6px;text-align:left;">Promotion / Remarks</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div style="margin-top:36px;display:flex;justify-content:space-between;font-size:12px;color:#475569;">
+            <span style="border-top:1px solid #475569;padding-top:4px;min-width:150px;text-align:center;">Exam Controller</span>
+            <span style="border-top:1px solid #475569;padding-top:4px;min-width:160px;text-align:center;">${esc(inst.principal_title || 'Principal')} Signature</span>
+          </div>
+        </div>
+      `);
     }
 
     // --- v18: TRANSFER CERTIFICATE (TC) & TESTIMONIAL PRINTER ---
