@@ -378,9 +378,9 @@
           trial_days: '14'
         },
         plans: [
-          { id: 1, code: 'starter', name_en: 'Starter Plan', name_bn: 'স্টার্টার প্ল্যান', price_monthly: 1500, price_yearly: 15000, max_students: 250, max_teachers: 25, features_en: 'Up to 250 Students|Attendance & ID Cards|Fee Collection & Receipts|Exam & Marksheets|Parent Portal', features_bn: 'সর্বোচ্চ ২৫০ জন শিক্ষার্থী|হাজিরা ও আইডি কার্ড|ফি আদায় ও রসিদ|পরীক্ষা ও মার্কশিট|অভিভাবক পোর্টাল', is_active: 1 },
-          { id: 2, code: 'standard', name_en: 'Standard Plan', name_bn: 'স্ট্যান্ডার্ড প্ল্যান', price_monthly: 3000, price_yearly: 30000, max_students: 800, max_teachers: 70, features_en: 'Up to 800 Students|All Starter Features|Teacher Payroll & Accounts|Hifz & Lillah Fund Module|WhatsApp Alert Templates|Excel & PDF Exports', features_bn: 'সর্বোচ্চ ৮০০ জন শিক্ষার্থী|স্টার্টারের সব সুবিধা|শিক্ষক বেতন ও হিসাব|হিফজ ও লিল্লাহ ফান্ড মডিউল|হোয়াটসঅ্যাপ অ্যালার্ট|এক্সেল ও পিডিএফ এক্সপোর্ট', is_active: 1 },
-          { id: 3, code: 'enterprise', name_en: 'Unlimited Pro', name_bn: 'আনলিমিটেড প্রো', price_monthly: 5500, price_yearly: 55000, max_students: 10000, max_teachers: 500, features_en: 'Unlimited Students & Teachers|Multi-Branch Ready|Custom Logo & Signature|Priority Support|Full Cloud Backup', features_bn: 'আনলিমিটেড শিক্ষার্থী ও শিক্ষক|মাল্টি-ব্রাঞ্চ সুবিধা|নিজস্ব লোগো ও স্বাক্ষর|অগ্রাধিকার সাপোর্ট|সম্পূর্ণ ক্লাউড ব্যাকআপ', is_active: 1 }
+          { id: 1, code: 'starter', name_en: 'Starter', name_bn: 'স্টার্টার (Starter)', price_monthly: 1500, price_yearly: 15000, max_students: 250, max_teachers: 25, features_en: 'Student & Teacher Management|Attendance|Fees & Receipts|Basic Examination|Basic Reports', features_bn: 'শিক্ষার্থী ও শিক্ষক ব্যবস্থাপনা|ডিজিটাল হাজিরা (Attendance)|ফি আদায় ও রসিদ (Fees & Receipts)|বেসিক পরীক্ষা ও ফলাফল|বেসিক রিপোর্ট (Basic Reports)', is_active: 1 },
+          { id: 2, code: 'standard', name_en: 'Standard', name_bn: 'স্ট্যান্ডার্ড (Standard)', price_monthly: 3000, price_yearly: 30000, max_students: 800, max_teachers: 70, features_en: 'Everything in Starter|Accounting & Payroll|Online Admission|SMS Integration|Guardian Portal|Advanced Reports', features_bn: 'Starter-এর সব সুবিধা|অ্যাকাউন্টিং ও পেরোল (Accounting & Payroll)|অনলাইন ভর্তি (Online Admission)|এসএমএস ইন্টিগ্রেশন (SMS Integration)|অভিভাবক পোর্টাল (Guardian Portal)|অ্যাডভান্সড রিপোর্ট (Advanced Reports)', is_active: 1 },
+          { id: 3, code: 'enterprise', name_en: 'Unlimited Pro', name_bn: 'আনলিমিটেড প্রো (Unlimited Pro)', price_monthly: 5500, price_yearly: 55000, max_students: 10000, max_teachers: 500, features_en: 'Everything in Standard|Up to 10,000 Students|Up to 500 Teachers|Multi-branch Management|Advanced Analytics|Priority Support|API Integration', features_bn: 'Standard-এর সব সুবিধা|সর্বোচ্চ ১০,০০০ শিক্ষার্থী (Up to 10,000 Students)|সর্বোচ্চ ৫০০ শিক্ষক (Up to 500 Teachers)|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (Multi-branch Management)|অ্যাডভান্সড অ্যানালিটিক্স (Advanced Analytics)|প্রায়োরিটি সাপোর্ট (Priority Support)|API ইন্টিগ্রেশন (API Integration)', is_active: 1 }
         ],
         institutes: [
           { id: 1, code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল', type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com', address: 'Agrabad, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Md. Kamrul Hasan', principal_title: 'Headmaster', signature_data: '', plan_id: 2, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_live_sch101demo998877', allowed_domains: '*', integration_enabled: 1, custom_domain: 'portal.ctgmodelschool.edu.bd', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.' },
@@ -1745,23 +1745,30 @@
             <div style="margin-top:18px;">
               <div class="billing-toggle">
                 <button class="${state.billingCycle === 'monthly' ? 'active' : ''}" onclick="state.billingCycle='monthly';render()">${t('monthly')}</button>
-                <button class="${state.billingCycle === 'yearly' ? 'active' : ''}" onclick="state.billingCycle='yearly';render()">${t('yearly')}</button>
+                <button class="${state.billingCycle === 'yearly' ? 'active' : ''}" onclick="state.billingCycle='yearly';render()">${t('yearly')} <span style="background:#1B8A2F;color:#fff;font-size:0.7rem;padding:2px 7px;border-radius:999px;margin-left:5px;font-weight:700;">${state.lang==='bn'?'২ মাস ফ্রি':'2 Mo Free'}</span></button>
               </div>
             </div>
           </div>
           <div class="grid-3">
             ${plans.map((p, idx) => {
-              const price = state.billingCycle === 'yearly' ? p.price_yearly : p.price_monthly;
+              const isYr = state.billingCycle === 'yearly';
+              const price = isYr ? Number(p.price_yearly || 0) : Number(p.price_monthly || 0);
+              const regularYr = Number(p.price_monthly || 0) * 12;
+              const yearlySave = Math.max(0, regularYr - Number(p.price_yearly || 0));
               const feats = (state.lang === 'bn' ? (p.features_bn || p.features_en) : p.features_en).split('|').filter(Boolean);
               return `
                 <div class="card plan-card ${idx === 1 ? 'popular' : ''}">
                   <div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                       <h3>${esc(state.lang === 'bn' ? p.name_bn : p.name_en)}</h3>
-                      ${idx === 1 ? `<span class="badge badge-green">${state.lang === 'bn' ? 'জনপ্রিয়' : 'Popular'}</span>` : ''}
+                      ${idx === 1 ? `<span class="badge badge-green">${state.lang === 'bn' ? 'সবচেয়ে জনপ্রিয়' : 'Most Popular'}</span>` : ''}
                     </div>
-                    <div class="plan-price">${t('bdt')}${Number(price).toLocaleString()}<span>${state.billingCycle === 'yearly' ? t('perYear') : t('perMonth')}</span></div>
-                    <ul class="plan-features">${feats.map(f => `<li>${esc(f)}</li>`).join('')}</ul>
+                    <div class="plan-price">${t('bdt')}${price.toLocaleString()}<span>${isYr ? t('perYear') : t('perMonth')}</span></div>
+                    ${yearlySave > 0 ? (isYr
+                      ? `<div style="margin:-6px 0 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="text-decoration:line-through;color:var(--muted);font-size:0.84rem;">${t('bdt')}${regularYr.toLocaleString()}</span><span class="badge badge-green" style="font-weight:700;">${state.lang==='bn' ? `বছরে ৳${yearlySave.toLocaleString()} সাশ্রয় (২ মাস ফ্রি)` : `Save ৳${yearlySave.toLocaleString()}/yr (2 Months Free)`}</span></div>`
+                      : `<div style="margin:-6px 0 12px;"><span style="display:inline-block;background:#ECFDF5;color:#15803D;border:1px solid #BBF7D0;border-radius:8px;padding:3px 9px;font-size:0.78rem;font-weight:700;cursor:pointer;" onclick="state.billingCycle='yearly';render()">${state.lang==='bn' ? `বার্ষিকে ৳${yearlySave.toLocaleString()} সাশ্রয় (২ মাস ফ্রি)` : `Save ৳${yearlySave.toLocaleString()}/yr on Yearly (2 Mo Free)`}</span></div>`
+                    ) : ''}
+                    <ul class="plan-features">${feats.map((f, fi) => `<li${fi === 0 && idx > 0 ? ' style="font-weight:700;color:var(--navy);"' : ''}>${esc(f)}</li>`).join('')}</ul>
                   </div>
                   <button class="btn ${idx === 1 ? 'btn-primary' : 'btn-navy'}" style="width:100%" onclick="openSignupModal(${p.id})">${t('choosePlan')}</button>
                 </div>
