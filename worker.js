@@ -120,6 +120,68 @@ async function pbkdf2Hex(password, saltHex, iterations = 100000) {
   return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+
+const TOTP_B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function generateBase32Secret(len = 20) {
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  let bits = 0, val = 0, out = '';
+  for (const b of bytes) {
+    val = (val << 8) | b;
+    bits += 8;
+    while (bits >= 5) { out += TOTP_B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += TOTP_B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function base32Decode(str) {
+  const clean = String(str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0, val = 0;
+  const out = [];
+  for (const ch of clean) {
+    const idx = TOTP_B32.indexOf(ch);
+    if (idx < 0) continue;
+    val = (val << 5) | idx;
+    bits += 5;
+    if (bits >= 8) { out.push((val >>> (bits - 8)) & 0xff); bits -= 8; }
+  }
+  return new Uint8Array(out);
+}
+async function totpCodeAt(secretB32, unixSec) {
+  const keyBytes = base32Decode(secretB32);
+  const counter = Math.floor(unixSec / 30);
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setUint32(0, Math.floor(counter / 0x100000000), false);
+  view.setUint32(4, counter >>> 0, false);
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, buf));
+  const offset = sig[sig.length - 1] & 0x0f;
+  const bin = ((sig[offset] & 0x7f) << 24) | ((sig[offset + 1] & 0xff) << 16) | ((sig[offset + 2] & 0xff) << 8) | (sig[offset + 3] & 0xff);
+  return String(bin % 1000000).padStart(6, '0');
+}
+function generateRecoveryCodes(count = 6) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const codes = [];
+  for (let i = 0; i < count; i++) {
+    const arr = new Uint8Array(8);
+    crypto.getRandomValues(arr);
+    const s = Array.from(arr, b => chars[b % chars.length]).join('');
+    codes.push(s.slice(0, 4) + '-' + s.slice(4));
+  }
+  return codes;
+}
+async function verifyTotp(secretB32, inputCode) {
+  const clean = String(inputCode || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(clean) || !secretB32) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const drift of [-30, 0, 30]) {
+    const expected = await totpCodeAt(secretB32, nowSec + drift);
+    if (timingSafeEqual(clean, expected)) return true;
+  }
+  return false;
+}
+
 async function hashPassword(password) {
   const saltArr = new Uint8Array(16);
   crypto.getRandomValues(saltArr);
@@ -250,6 +312,11 @@ async function ensureDbInitialized(db) {
     `ALTER TABLE homework ADD COLUMN section TEXT DEFAULT 'A'`,
     `ALTER TABLE users ADD COLUMN staff_uid TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN designation TEXT DEFAULT ''`,
+    `ALTER TABLE users ADD COLUMN totp_secret TEXT DEFAULT ''`,
+    `ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN login_approved INTEGER NOT NULL DEFAULT 1`,
+    `ALTER TABLE users ADD COLUMN totp_backup_codes TEXT DEFAULT ''`,
+    `ALTER TABLE users ADD COLUMN last_login_ip TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ADD COLUMN assigned_class TEXT DEFAULT 'ALL'`
@@ -797,15 +864,50 @@ async function handleApi(request, env, url, path) {
       return jsonRes({ error: 'Invalid email or password' }, 401);
     }
     if (user.status !== 'active') return jsonRes({ error: 'Account is suspended' }, 403);
+    if (user.role !== 'superadmin' && Number(user.login_approved ?? 1) === 0) {
+      await logAudit(db, email, user.role, 'FIRST_LOGIN_PENDING_APPROVAL', 'Awaiting Admin approval', request);
+      if (user.institute_id) await logStaffActivity(db, user.institute_id, user, 'FIRST_LOGIN_REQUEST', 'First-time login requested — awaiting Admin approval', request);
+      return jsonRes({ error: 'First-time login requires Admin approval. Please wait for your Admin to approve your account.' }, 403);
+    }
+    if (Number(user.totp_enabled || 0) === 1 && user.totp_secret) {
+      const code2fa = String(body.totp_code || '').trim();
+      if (!code2fa) {
+        return jsonRes({ requires_2fa: true, message: 'Enter 6-digit Authenticator 2FA code.' }, 200);
+      }
+      let ok2fa = await verifyTotp(user.totp_secret, code2fa);
+      if (!ok2fa && user.totp_backup_codes) {
+        try {
+          const normRec = code2fa.toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const recHash = await sha256Hex('i360_rec::' + normRec);
+          const hashes = JSON.parse(user.totp_backup_codes || '[]');
+          const idx = hashes.indexOf(recHash);
+          if (idx !== -1) {
+            hashes.splice(idx, 1);
+            await db.prepare('UPDATE users SET totp_backup_codes = ? WHERE id = ?').bind(JSON.stringify(hashes), user.id).run();
+            await logAudit(db, email, user.role, 'LOGIN_2FA_RECOVERY_USED', `Remaining codes: ${hashes.length}`, request);
+            ok2fa = true;
+          }
+        } catch (_) {}
+      }
+      if (!ok2fa) {
+        await logAudit(db, email, user.role, 'LOGIN_2FA_FAILED', 'Invalid TOTP or recovery code', request);
+        return jsonRes({ error: 'Invalid 6-digit 2FA or recovery code. Please try again.' }, 401);
+      }
+    }
     await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(rlKey).run();
     let institute = null;
     if (user.institute_id) institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(user.institute_id).first();
     const token = await signToken({ uid: user.id, role: user.role, institute_id: user.institute_id }, env.JWT_SECRET);
     const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
-    await db.prepare('UPDATE users SET last_login_at = ?, login_count = COALESCE(login_count, 0) + 1 WHERE id = ?').bind(nowIso, user.id).run();
+    const isNewDevice = Boolean(user.last_login_ip && user.last_login_ip !== ip);
+    await db.prepare('UPDATE users SET last_login_at = ?, last_login_ip = ?, login_count = COALESCE(login_count, 0) + 1 WHERE id = ?').bind(nowIso, ip, user.id).run();
+    if (isNewDevice) {
+      await logAudit(db, user.email, user.role, 'NEW_DEVICE_LOGIN', `New IP detected: ${user.last_login_ip} -> ${ip}`, request);
+      if (user.institute_id) await logStaffActivity(db, user.institute_id, user, 'NEW_DEVICE_LOGIN', `Alert: Logged in from new IP/device (${ip})`, request);
+    }
     await logAudit(db, user.email, user.role, 'LOGIN_SUCCESS', institute ? institute.code : 'SUPERADMIN', request);
     if (user.institute_id) await logStaffActivity(db, user.institute_id, user, 'LOGIN', `Logged in (${user.role})`, request);
-    return jsonRes({ token, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id }, institute });
+    return jsonRes({ token, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute });
   }
 
   if (path === '/api/auth/signup-institute' && method === 'POST') {
@@ -829,7 +931,7 @@ async function handleApi(request, env, url, path) {
     const instId = instRes.meta.last_row_id;
 
     const passHash = await hashPassword(b.password);
-    const userRes = await db.prepare(`INSERT INTO users (institute_id, role, name, email, phone, password_hash) VALUES (?, 'admin', ?, ?, ?, ?)`)
+    const userRes = await db.prepare(`INSERT INTO users (institute_id, role, name, email, phone, password_hash, login_approved) VALUES (?, 'admin', ?, ?, ?, ?, 0)`)
       .bind(instId, String(b.principal_name || b.name_en).trim(), email, String(b.phone || '').trim(), passHash).run();
 
     if (hasPayment) {
@@ -839,8 +941,8 @@ async function handleApi(request, env, url, path) {
     }
 
     const institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
-    const token = await signToken({ uid: userRes.meta.last_row_id, role: 'admin', institute_id: instId }, env.JWT_SECRET);
-    return jsonRes({ token, user: { id: userRes.meta.last_row_id, name: String(b.principal_name || b.name_en).trim(), email, phone: String(b.phone || ''), role: 'admin', institute_id: instId }, institute }, 201);
+    await logAudit(db, email, 'admin', 'SIGNUP_PENDING_FIRST_LOGIN', `Institute ${code}`, request);
+    return jsonRes({ ok: true, pending_approval: true, institute_code: code, message: 'Registration submitted! Your first login is pending Super Admin approval.', institute }, 201);
   }
 
   if (path === '/api/public/inquiry' && method === 'POST') {
@@ -976,6 +1078,40 @@ async function handleApi(request, env, url, path) {
   const user = await getAuthUser(request, env);
   if (!user) return jsonRes({ error: 'Unauthorized. Please login again.' }, 401);
 
+  if (path === '/api/auth/2fa/setup' && method === 'POST') {
+    const secret = generateBase32Secret(20);
+    await db.prepare('UPDATE users SET totp_secret = ? WHERE id = ?').bind(secret, user.id).run();
+    const label = encodeURIComponent(`Institute360:${user.email}`);
+    const otpauth_uri = `otpauth://totp/${label}?secret=${secret}&issuer=Institute360&digits=6&period=30`;
+    return jsonRes({ ok: true, secret, otpauth_uri });
+  }
+  if (path === '/api/auth/2fa/verify-enable' && method === 'POST') {
+    const b = await request.json();
+    const fullUser = await db.prepare('SELECT totp_secret FROM users WHERE id = ?').bind(user.id).first();
+    if (!fullUser?.totp_secret) return jsonRes({ error: 'Start 2FA setup first.' }, 400);
+    const ok = await verifyTotp(fullUser.totp_secret, b.code);
+    if (!ok) return jsonRes({ error: 'Invalid 6-digit code. Check your Authenticator app and try again.' }, 400);
+    const recoveryCodes = generateRecoveryCodes(6);
+    const hashedCodes = [];
+    for (const rc of recoveryCodes) hashedCodes.push(await sha256Hex('i360_rec::' + rc.replace(/[^A-Z0-9]/g, '')));
+    await db.prepare('UPDATE users SET totp_enabled = 1, totp_backup_codes = ? WHERE id = ?').bind(JSON.stringify(hashedCodes), user.id).run();
+    await logAudit(db, user.email, user.role, '2FA_ENABLED', 'TOTP Enabled with 6 recovery codes', request);
+    return jsonRes({ ok: true, totp_enabled: 1, recovery_codes: recoveryCodes });
+  }
+  if (path === '/api/auth/2fa/disable' && method === 'POST') {
+    const b = await request.json();
+    const fullUser = await db.prepare('SELECT password_hash, totp_secret FROM users WHERE id = ?').bind(user.id).first();
+    const passOk = await verifyPassword(b.password, fullUser?.password_hash);
+    if (!passOk) return jsonRes({ error: 'Current password is incorrect.' }, 400);
+    if (fullUser?.totp_secret) {
+      const ok = await verifyTotp(fullUser.totp_secret, b.code);
+      if (!ok) return jsonRes({ error: 'Invalid 6-digit 2FA code.' }, 400);
+    }
+    await db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = "", totp_backup_codes = "" WHERE id = ?').bind(user.id).run();
+    await logAudit(db, user.email, user.role, '2FA_DISABLED', 'TOTP Disabled', request);
+    return jsonRes({ ok: true, totp_enabled: 0 });
+  }
+
   if (path === '/api/auth/change-password' && method === 'POST') {
     const b = await request.json();
     if (!b.new_password || String(b.new_password).length < 8) {
@@ -1003,7 +1139,8 @@ async function handleApi(request, env, url, path) {
     if (path === '/api/superadmin/dashboard' && method === 'GET') {
       const institutes = (await db.prepare(`SELECT i.*, p.name_en as plan_name_en, p.name_bn as plan_name_bn,
         (SELECT COUNT(*) FROM students s WHERE s.institute_id = i.id) as student_count,
-        (SELECT COUNT(*) FROM teachers t WHERE t.institute_id = i.id) as teacher_count
+        (SELECT COUNT(*) FROM teachers t WHERE t.institute_id = i.id) as teacher_count,
+        (SELECT COUNT(*) FROM users u WHERE u.institute_id = i.id AND u.role = 'admin' AND COALESCE(u.login_approved, 1) = 0) as pending_login_count
         FROM institutes i LEFT JOIN plans p ON i.plan_id = p.id ORDER BY i.id DESC`).all()).results;
       const payments = (await db.prepare(`SELECT sp.*, i.name_en as institute_name, i.code as institute_code, p.name_en as plan_name
         FROM subscription_payments sp LEFT JOIN institutes i ON sp.institute_id = i.id LEFT JOIN plans p ON sp.plan_id = p.id ORDER BY sp.id DESC`).all()).results;
@@ -1019,7 +1156,13 @@ async function handleApi(request, env, url, path) {
     if (path === '/api/superadmin/institute-action' && method === 'POST') {
       const b = await request.json();
       const id = Number(b.institute_id);
-      if (b.action === 'status') {
+      if (b.action === 'approve_login') {
+        await db.prepare('UPDATE users SET login_approved = 1 WHERE institute_id = ?').bind(id).run();
+        await logAudit(db, user.email, user.role, 'APPROVE_FIRST_LOGIN', `Institute #${id}`, request);
+      } else if (b.action === 'reset_2fa') {
+        await db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = "", totp_backup_codes = "" WHERE institute_id = ? AND role = "admin"').bind(id).run();
+        await logAudit(db, user.email, user.role, 'INSTITUTE_ADMIN_2FA_RESET', `Institute #${id}`, request);
+      } else if (b.action === 'status') {
         await db.prepare('UPDATE institutes SET status = ? WHERE id = ?').bind(String(b.status), id).run();
       } else if (b.action === 'extend') {
         const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(id).first();
@@ -1152,7 +1295,7 @@ async function handleApi(request, env, url, path) {
     const boardingRooms = (await db.prepare('SELECT * FROM boarding_rooms WHERE institute_id = ? ORDER BY room_no ASC').bind(instId).all()).results;
     const libraryBooks = (await db.prepare('SELECT * FROM library_books WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(instId).all()).results;
     const transportRoutes = (await db.prepare('SELECT * FROM transport_routes WHERE institute_id = ? ORDER BY id DESC LIMIT 100').bind(instId).all()).results;
-    const staffUsers = user.role === 'admin' ? (await db.prepare('SELECT id, name, email, phone, role, staff_uid, designation, assigned_class, last_login_at, login_count, status, created_at FROM users WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results : [];
+    const staffUsers = user.role === 'admin' ? (await db.prepare('SELECT id, name, email, phone, role, staff_uid, designation, assigned_class, last_login_at, login_count, login_approved, totp_enabled, status, created_at FROM users WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results : [];
     const staffActivities = user.role === 'admin' ? (await db.prepare('SELECT * FROM staff_activity_logs WHERE institute_id = ? ORDER BY id DESC LIMIT 120').bind(instId).all()).results : [];
     const staffLeaves = user.role === 'admin'
       ? (await db.prepare('SELECT * FROM staff_leaves WHERE institute_id = ? ORDER BY id DESC LIMIT 100').bind(instId).all()).results
@@ -1464,7 +1607,7 @@ async function handleApi(request, env, url, path) {
     const prefix = role === 'manager' ? 'MGR' : role === 'accountant' ? 'ACC' : 'TCH';
     const staffUid = `${prefix}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const hash = await hashPassword(b.password);
-    await db.prepare('INSERT INTO users (institute_id, role, name, email, phone, staff_uid, designation, assigned_class, password_hash, status, login_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "active", 0)')
+    await db.prepare('INSERT INTO users (institute_id, role, name, email, phone, staff_uid, designation, assigned_class, password_hash, status, login_count, login_approved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "active", 0, 0)')
       .bind(instId, role, String(b.name).trim(), email, String(b.phone || '').trim(), staffUid, String(b.designation || (role === 'accountant' ? 'Accountant' : 'Teacher')).trim(), String(b.assigned_class || 'ALL').trim(), hash).run();
     await logAudit(db, user.email, user.role, 'STAFF_USER_CREATED', `${staffUid} | ${email} (${role})`, request);
     return jsonRes({ ok: true, staff_uid: staffUid }, 201);
@@ -1474,7 +1617,12 @@ async function handleApi(request, env, url, path) {
     const b = await request.json();
     const id = Number(b.id);
     if (id === user.id) return jsonRes({ error: 'Cannot modify own admin account here.' }, 400);
-    if (b.action === 'toggle_status') {
+    if (b.action === 'approve_login') {
+      await db.prepare('UPDATE users SET login_approved = 1 WHERE id = ? AND institute_id = ?').bind(id, instId).run();
+    } else if (b.action === 'reset_2fa') {
+      await db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = "", totp_backup_codes = "" WHERE id = ? AND institute_id = ?').bind(id, instId).run();
+      await logAudit(db, user.email, user.role, 'STAFF_2FA_RESET', `Staff User #${id}`, request);
+    } else if (b.action === 'toggle_status') {
       await db.prepare('UPDATE users SET status = CASE WHEN status = "active" THEN "suspended" ELSE "active" END WHERE id = ? AND institute_id = ?').bind(id, instId).run();
     } else if (b.action === 'reset_password') {
       if (!b.new_password || String(b.new_password).length < 6) return jsonRes({ error: 'Password must be at least 6 characters.' }, 400);

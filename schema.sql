@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS users (
   assigned_class TEXT DEFAULT 'ALL',
   last_login_at TEXT DEFAULT '',
   login_count INTEGER NOT NULL DEFAULT 0,
+  totp_secret TEXT DEFAULT '',
+  totp_enabled INTEGER NOT NULL DEFAULT 0,
+  login_approved INTEGER NOT NULL DEFAULT 1,
+  totp_backup_codes TEXT DEFAULT '',
+  last_login_ip TEXT DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT DEFAULT (datetime('now'))
 );
