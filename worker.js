@@ -31,7 +31,8 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS staff_leaves (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, user_id INTEGER NOT NULL, staff_uid TEXT DEFAULT '', staff_name TEXT NOT NULL, staff_role TEXT DEFAULT 'teacher', from_date TEXT NOT NULL, to_date TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS library_books (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, book_code TEXT NOT NULL, title TEXT NOT NULL, author TEXT DEFAULT '', category TEXT DEFAULT 'General', issued_to TEXT DEFAULT '', issue_date TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'available', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS transport_routes (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, route_name TEXT NOT NULL, vehicle_no TEXT DEFAULT '', driver_name TEXT DEFAULT '', driver_phone TEXT DEFAULT '', monthly_fare INTEGER DEFAULT 0, pickup_points TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
-  `CREATE TABLE IF NOT EXISTS auto_backups (id INTEGER PRIMARY KEY AUTOINCREMENT, backup_date TEXT NOT NULL, summary_text TEXT DEFAULT '', payload_json TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')))`
+  `CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, payment_ref TEXT UNIQUE NOT NULL, institute_id INTEGER, user_id INTEGER, student_id INTEGER, payment_category TEXT NOT NULL DEFAULT 'subscription', plan_id INTEGER, billing_cycle TEXT DEFAULT 'monthly', base_amount REAL NOT NULL DEFAULT 0, charge_percent REAL NOT NULL DEFAULT 1.5, charge_amount INTEGER NOT NULL DEFAULT 0, total_amount INTEGER NOT NULL DEFAULT 0, method TEXT NOT NULL DEFAULT 'bKash', trx_id TEXT UNIQUE, sender_phone TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', subscription_applied INTEGER NOT NULL DEFAULT 0, gateway_payload TEXT DEFAULT '', note TEXT DEFAULT '', reviewed_by TEXT DEFAULT '', reviewed_at TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE TABLE IF NOT EXISTS auto_backups (id INTEGER PRIMARY KEY AUTOINCREMENT, backup_date TEXT NOT NULL, summary_text TEXT DEFAULT '', payload_json TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')))`
 ];
 
 function securityHeaders(isPublicWidget = false) {
@@ -297,6 +298,9 @@ async function ensureDbInitialized(db) {
     `ALTER TABLE institutes ADD COLUMN integration_enabled INTEGER NOT NULL DEFAULT 1`,
     `ALTER TABLE institutes ADD COLUMN custom_domain TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN fee_payment_info TEXT DEFAULT ''`,
+    `ALTER TABLE institutes ADD COLUMN fee_charge_percent REAL DEFAULT 1.5`,
+    `ALTER TABLE institutes ADD COLUMN fee_payment_mode TEXT DEFAULT 'manual'`,
+    `ALTER TABLE institutes ADD COLUMN fee_payment_methods TEXT DEFAULT 'bKash,Nagad,Rocket,Bank'`,
     `ALTER TABLE institutes ADD COLUMN sms_provider TEXT DEFAULT 'bulksmsbd'`,
     `ALTER TABLE institutes ADD COLUMN sms_api_key TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN sms_sender_id TEXT DEFAULT ''`,
@@ -351,7 +355,8 @@ async function seedInitialData(db) {
     ['support_email', 'support@institute360.com'],
     ['demo_video_url', ''],
     ['client_testimonial', ''],
-    ['trial_days', '14']
+    ['trial_days', '14'],
+    ['online_charge_percent', '1.5']
   ];
   for (const [k, v] of defaultSettings) {
     await db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').bind(k, v).run();
@@ -730,6 +735,59 @@ async function seedRichDemoData(db) {
 }
 
 
+
+async function getOnlineChargePct(db) {
+  try {
+    const row = await db.prepare('SELECT value FROM settings WHERE key = "online_charge_percent"').first();
+    const n = Number(row?.value);
+    return Number.isFinite(n) && n >= 0 && n <= 25 ? n : 1.5;
+  } catch { return 1.5; }
+}
+
+function calcOnlinePayment(base, pct = 1.5) {
+  const b = Math.max(0, Number(base || 0));
+  const p = Number.isFinite(Number(pct)) && Number(pct) >= 0 ? Number(pct) : 1.5;
+  const rawTotal = b * (1 + p / 100);
+  const total = Math.ceil(rawTotal);
+  const charge = Math.max(0, total - Math.floor(b));
+  return { base_amount: Number(b.toFixed(2)), charge_percent: p, charge_amount: charge, total_amount: total };
+}
+
+async function verifyWebhookHmac(rawBody, sigHex, secret) {
+  if (!secret || !sigHex) return false;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(rawBody));
+  const expected = Array.from(new Uint8Array(sigBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  return timingSafeEqual(String(sigHex).trim().toLowerCase(), expected);
+}
+
+async function isDuplicateTrxId(db, trxId) {
+  const t = String(trxId || '').trim();
+  if (!t) return false;
+  const p1 = await db.prepare('SELECT id FROM payments WHERE lower(trx_id) = lower(?)').bind(t).first();
+  if (p1) return true;
+  const p2 = await db.prepare('SELECT id FROM subscription_payments WHERE lower(trx_id) = lower(?)').bind(t).first();
+  return Boolean(p2);
+}
+
+async function applyPaymentSideEffectsOnce(db, paymentRow) {
+  if (!paymentRow || Number(paymentRow.subscription_applied || 0) === 1) return false;
+  if (paymentRow.payment_category === 'subscription' && paymentRow.institute_id) {
+    const days = paymentRow.billing_cycle === 'yearly' ? 365 : 30;
+    const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(paymentRow.institute_id).first();
+    const base = inst?.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
+    await db.prepare('UPDATE institutes SET status = "active", plan_id = ?, billing_cycle = ?, subscription_end = ? WHERE id = ?')
+      .bind(paymentRow.plan_id || 1, paymentRow.billing_cycle || 'monthly', addDaysISO(base, days), paymentRow.institute_id).run();
+    await db.prepare('UPDATE payments SET subscription_applied = 1 WHERE id = ?').bind(paymentRow.id).run();
+    return true;
+  }
+  if (paymentRow.payment_category === 'student_fee' && paymentRow.institute_id && paymentRow.student_id) {
+    await db.prepare('UPDATE payments SET subscription_applied = 1 WHERE id = ?').bind(paymentRow.id).run();
+    return true;
+  }
+  return false;
+}
+
 async function handleApi(request, env, url, path) {
   const db = env.DB;
   const method = request.method;
@@ -955,12 +1013,19 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/public/student-fee-pay' && method === 'POST') {
     const b = await request.json();
-    const inst = await db.prepare('SELECT id, status FROM institutes WHERE upper(code) = ?').bind(String(b.institute_code || '').trim().toUpperCase()).first();
+    const inst = await db.prepare('SELECT id, status, fee_charge_percent, fee_payment_mode FROM institutes WHERE upper(code) = ?').bind(String(b.institute_code || '').trim().toUpperCase()).first();
     if (!inst || inst.status === 'suspended' || inst.status === 'expired') return jsonRes({ error: 'Institute inactive' }, 403);
     const st = await db.prepare('SELECT id FROM students WHERE id = ? AND institute_id = ?').bind(Number(b.student_id), inst.id).first();
     if (!st) return jsonRes({ error: 'Student not found' }, 404);
     const amount = Number(b.amount || 0);
     if (amount <= 0 || !b.trx_id) return jsonRes({ error: 'Valid amount and Transaction ID are required.' }, 400);
+    if (await isDuplicateTrxId(db, b.trx_id)) return jsonRes({ error: 'This Transaction ID has already been used. Duplicate Transaction IDs are not allowed.' }, 409);
+    if (inst.fee_payment_mode === 'offline_only') return jsonRes({ error: 'Online fee payment is disabled by this institution. Please pay at the office.' }, 403);
+    const pct = (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db);
+    const calc = calcOnlinePayment(amount, pct);
+    const pRef = `PAY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    await db.prepare(`INSERT INTO payments (payment_ref, institute_id, student_id, payment_category, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, 'student_fee', ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
+      .bind(pRef, inst.id, st.id, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, b.method || 'bKash', String(b.trx_id).trim(), String(b.sender_phone || '').trim(), `Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount}`).run();
     const note = `Portal TrxID: ${String(b.trx_id).trim()} | Sender: ${String(b.sender_phone || '').trim()}`;
     if (b.pay_all_due === '1' || b.pay_all_due === true) {
       const dues = (await db.prepare('SELECT id, receipt_no FROM fees WHERE institute_id = ? AND student_id = ? AND status IN ("due","unpaid","partial") AND due_amount > 0').bind(inst.id, st.id).all()).results;
@@ -1071,7 +1136,38 @@ async function handleApi(request, env, url, path) {
     const notices = (await db.prepare('SELECT * FROM notices WHERE institute_id = ? AND audience IN ("all","parents","students") ORDER BY is_pinned DESC, id DESC LIMIT 10').bind(inst.id).all()).results;
     const routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? AND class_name = ? ORDER BY day_name, period_no').bind(inst.id, student.class_name).all()).results;
     const homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? AND class_name = ? ORDER BY id DESC LIMIT 15').bind(inst.id, student.class_name).all()).results;
-    return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address, fee_payment_info: inst.fee_payment_info || ('bKash / Nagad: ' + (inst.phone || 'Contact Office')) }, student, attendance, fees, marks, hifz, notices, routines, homework });
+    return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address, fee_payment_info: inst.fee_payment_info || ('bKash / Nagad: ' + (inst.phone || 'Contact Office')), online_charge_percent: (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db), fee_payment_mode: inst.fee_payment_mode || 'manual', fee_payment_methods: inst.fee_payment_methods || 'bKash,Nagad,Rocket,Bank' }, student, attendance, fees, marks, hifz, notices, routines, homework });
+  }
+
+  // --- SECURE PAYMENT WEBHOOK (HMAC-SHA256 VERIFIED) ---
+  if (path === '/api/payments/webhook' && method === 'POST') {
+    const rawBody = await request.text();
+    const sig = request.headers.get('X-Webhook-Signature') || request.headers.get('X-Gateway-Signature') || '';
+    const secret = env.PAYMENT_WEBHOOK_SECRET || env.PAYMENT_GATEWAY_SECRET || '';
+    if (!secret) return jsonRes({ error: 'Webhook secret not configured on server.' }, 503);
+    const sigOk = await verifyWebhookHmac(rawBody, sig, secret);
+    if (!sigOk) {
+      await logAudit(db, 'webhook', 'system', 'WEBHOOK_INVALID_SIGNATURE', 'Rejected tampered webhook', request);
+      return jsonRes({ error: 'Invalid webhook signature.' }, 401);
+    }
+    const b = JSON.parse(rawBody || '{}');
+    const ref = String(b.payment_ref || '').trim();
+    const trx = String(b.trx_id || '').trim();
+    const nextStatus = ['pending', 'paid', 'failed', 'refunded', 'under_review'].includes(b.status) ? b.status : 'paid';
+    const pmt = ref ? await db.prepare('SELECT * FROM payments WHERE payment_ref = ?').bind(ref).first()
+                    : (trx ? await db.prepare('SELECT * FROM payments WHERE lower(trx_id) = lower(?)').bind(trx).first() : null);
+    if (!pmt) return jsonRes({ error: 'Payment record not found.' }, 404);
+    if (trx && (!pmt.trx_id || pmt.trx_id.toLowerCase() !== trx.toLowerCase())) {
+      if (await isDuplicateTrxId(db, trx)) return jsonRes({ error: 'Duplicate Transaction ID rejected.' }, 409);
+    }
+    await db.prepare('UPDATE payments SET status = ?, trx_id = COALESCE(NULLIF(?, ""), trx_id), gateway_payload = ?, reviewed_by = "webhook", reviewed_at = ? WHERE id = ?')
+      .bind(nextStatus, trx, rawBody.slice(0, 2000), todayISO(), pmt.id).run();
+    if (nextStatus === 'paid') {
+      const updated = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(pmt.id).first();
+      await applyPaymentSideEffectsOnce(db, updated);
+    }
+    await logAudit(db, 'webhook', 'system', 'PAYMENT_WEBHOOK_' + nextStatus.toUpperCase(), `${pmt.payment_ref} (${trx || 'no-trx'})`, request);
+    return jsonRes({ ok: true, payment_ref: pmt.payment_ref, status: nextStatus });
   }
 
   // --- AUTHENTICATED ROUTES ---
@@ -1112,6 +1208,162 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ ok: true, totp_enabled: 0 });
   }
 
+  // =========================================================================
+  // UNIFIED SECURE PAYMENT APIs (+1.5% CEILING ROUND-UP, 5 STATUSES, AUDIT)
+  // =========================================================================
+  if (path === '/api/payments/create' && method === 'POST') {
+    const b = await request.json();
+    const category = b.payment_category === 'student_fee' ? 'student_fee' : 'subscription';
+    let baseAmt = 0;
+    let planId = null;
+    const cycle = b.billing_cycle === 'yearly' ? 'yearly' : 'monthly';
+    if (category === 'subscription') {
+      const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id || 1)).first();
+      if (!plan) return jsonRes({ error: 'Selected plan not found.' }, 404);
+      planId = plan.id;
+      baseAmt = cycle === 'yearly' ? Number(plan.price_yearly) : Number(plan.price_monthly);
+    } else {
+      baseAmt = Number(b.base_amount || b.amount || 0);
+      if (baseAmt <= 0) return jsonRes({ error: 'Valid base amount is required.' }, 400);
+    }
+    const pct = await getOnlineChargePct(db);
+    const calc = calcOnlinePayment(baseAmt, pct);
+    const pRef = `PAY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    const res = await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, student_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
+      .bind(pRef, user.institute_id || Number(b.institute_id) || null, user.id, b.student_id ? Number(b.student_id) : null, category, planId, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), String(b.note || '')).run();
+    let gateway_url = null;
+    if (env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASS) {
+      const apiBase = env.SSLCOMMERZ_SANDBOX === '1' ? 'https://sandbox.sslcommerz.com' : 'https://securepay.sslcommerz.com';
+      const form = new URLSearchParams({
+        store_id: env.SSLCOMMERZ_STORE_ID,
+        store_passwd: env.SSLCOMMERZ_STORE_PASS,
+        total_amount: String(calc.total_amount),
+        currency: 'BDT',
+        tran_id: pRef,
+        success_url: `${url.origin}/?payment_status=success&ref=${encodeURIComponent(pRef)}`,
+        fail_url: `${url.origin}/?payment_status=failed&ref=${encodeURIComponent(pRef)}`,
+        cancel_url: `${url.origin}/?payment_status=cancelled&ref=${encodeURIComponent(pRef)}`,
+        ipn_url: `${url.origin}/api/payments/webhook`,
+        product_name: category === 'subscription' ? 'Institute360 Subscription' : 'Student Fee Payment',
+        product_category: 'Education',
+        product_profile: 'non-physical-goods',
+        cus_name: user.name || 'Customer',
+        cus_email: user.email || 'billing@institute360.com',
+        cus_phone: user.phone || '01700000000',
+        cus_add1: 'Bangladesh',
+        cus_city: 'Chattogram',
+        cus_country: 'Bangladesh',
+        shipping_method: 'NO'
+      });
+      try {
+        const gwRes = await fetch(`${apiBase}/gwprocess/v4/api.php`, { method: 'POST', body: form });
+        const gwJson = await gwRes.json();
+        if (gwJson?.GatewayPageURL) gateway_url = gwJson.GatewayPageURL;
+      } catch (_) {}
+    }
+    return jsonRes({ ok: true, id: res.meta.last_row_id, payment_ref: pRef, status: 'pending', gateway_url, ...calc }, 201);
+  }
+
+  if (path === '/api/payments/manual-submit' && method === 'POST') {
+    const b = await request.json();
+    const trx = String(b.trx_id || '').trim();
+    if (!trx) return jsonRes({ error: 'Transaction ID is required.' }, 400);
+    if (await isDuplicateTrxId(db, trx)) return jsonRes({ error: 'This Transaction ID has already been submitted. Duplicate TrxID is not allowed.' }, 409);
+    const category = b.payment_category === 'student_fee' ? 'student_fee' : 'subscription';
+    let baseAmt = 0;
+    let planId = null;
+    const cycle = b.billing_cycle === 'yearly' ? 'yearly' : 'monthly';
+    if (category === 'subscription') {
+      const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id || 1)).first();
+      if (!plan) return jsonRes({ error: 'Selected plan not found.' }, 404);
+      planId = plan.id;
+      baseAmt = cycle === 'yearly' ? Number(plan.price_yearly) : Number(plan.price_monthly);
+    } else {
+      baseAmt = Number(b.base_amount || b.amount || 0);
+      if (baseAmt <= 0) return jsonRes({ error: 'Valid base amount is required.' }, 400);
+    }
+    const pct = await getOnlineChargePct(db);
+    const calc = calcOnlinePayment(baseAmt, pct);
+    const pRef = `PAY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    const res = await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, student_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
+      .bind(pRef, user.institute_id || Number(b.institute_id) || null, user.id, b.student_id ? Number(b.student_id) : null, category, planId, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), String(b.note || '')).run();
+    if (category === 'subscription' && user.institute_id) {
+      await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`)
+        .bind(user.institute_id, planId || 1, cycle, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), `Base ৳${calc.base_amount} + ${calc.charge_percent}% = ৳${calc.total_amount} | Ref: ${pRef}`).run();
+    }
+    await logAudit(db, user.email, user.role, 'PAYMENT_MANUAL_SUBMIT', `${pRef} | TrxID: ${trx} | Total ৳${calc.total_amount}`, request);
+    return jsonRes({ ok: true, id: res.meta.last_row_id, payment_ref: pRef, status: 'under_review', ...calc }, 201);
+  }
+
+  if (path === '/api/payments/verify' && method === 'POST') {
+    const b = await request.json();
+    const ref = String(b.payment_ref || '').trim();
+    const trx = String(b.trx_id || '').trim();
+    const pmt = ref ? await db.prepare('SELECT * FROM payments WHERE payment_ref = ?').bind(ref).first()
+                    : (b.id ? await db.prepare('SELECT * FROM payments WHERE id = ?').bind(Number(b.id)).first() : null);
+    if (!pmt) return jsonRes({ error: 'Payment not found.' }, 404);
+    if (user.role !== 'superadmin' && Number(pmt.institute_id) !== Number(user.institute_id)) return jsonRes({ error: 'Forbidden' }, 403);
+    if (pmt.status === 'paid') return jsonRes({ ok: true, already_paid: true, payment: pmt });
+    const gwSecret = env.PAYMENT_GATEWAY_SECRET || '';
+    if (!gwSecret || String(b.gateway_token || '') !== gwSecret) {
+      return jsonRes({ error: 'Backend gateway verification failed. Use manual submission for Admin review.' }, 403);
+    }
+    if (trx && (!pmt.trx_id || pmt.trx_id.toLowerCase() !== trx.toLowerCase())) {
+      if (await isDuplicateTrxId(db, trx)) return jsonRes({ error: 'Duplicate Transaction ID rejected.' }, 409);
+    }
+    await db.prepare('UPDATE payments SET status = "paid", trx_id = COALESCE(NULLIF(?, ""), trx_id), reviewed_by = "gateway_verify", reviewed_at = ? WHERE id = ?')
+      .bind(trx, todayISO(), pmt.id).run();
+    const updated = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(pmt.id).first();
+    await applyPaymentSideEffectsOnce(db, updated);
+    await logAudit(db, user.email, user.role, 'PAYMENT_VERIFIED', `${pmt.payment_ref} | ৳${pmt.total_amount}`, request);
+    return jsonRes({ ok: true, status: 'paid', payment: updated });
+  }
+
+  if (path === '/api/payments/history' && method === 'GET') {
+    const rows = user.role === 'superadmin'
+      ? (await db.prepare('SELECT p.*, i.name_en as institute_name, i.code as institute_code FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id ORDER BY p.id DESC LIMIT 300').all()).results
+      : (await db.prepare('SELECT * FROM payments WHERE institute_id = ? ORDER BY id DESC LIMIT 300').bind(user.institute_id).all()).results;
+    const paidRows = rows.filter(r => r.status === 'paid');
+    const summary = {
+      total_base: paidRows.reduce((a, r) => a + Number(r.base_amount || 0), 0),
+      total_charge: paidRows.reduce((a, r) => a + Number(r.charge_amount || 0), 0),
+      total_with_charge: paidRows.reduce((a, r) => a + Number(r.total_amount || 0), 0)
+    };
+    return jsonRes({ payments: rows, summary });
+  }
+
+  const singlePmtMatch = path.match(/^\/api\/payments\/(\d+)$/);
+  if (singlePmtMatch && method === 'GET') {
+    const pid = Number(singlePmtMatch[1]);
+    const pmt = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(pid).first();
+    if (!pmt) return jsonRes({ error: 'Payment not found.' }, 404);
+    if (user.role !== 'superadmin' && Number(pmt.institute_id) !== Number(user.institute_id)) return jsonRes({ error: 'Forbidden' }, 403);
+    return jsonRes({ payment: pmt });
+  }
+
+  const adminPmtMatch = path.match(/^\/api\/admin\/payments\/(\d+)\/(approve|reject|refund)$/);
+  if (adminPmtMatch && method === 'POST') {
+    if (user.role !== 'superadmin' && user.role !== 'admin') return jsonRes({ error: 'Admin access required.' }, 403);
+    const pid = Number(adminPmtMatch[1]);
+    const act = adminPmtMatch[2];
+    const pmt = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(pid).first();
+    if (!pmt) return jsonRes({ error: 'Payment not found.' }, 404);
+    if (user.role !== 'superadmin' && Number(pmt.institute_id) !== Number(user.institute_id)) return jsonRes({ error: 'Forbidden' }, 403);
+    if (user.role !== 'superadmin' && pmt.payment_category === 'subscription') return jsonRes({ error: 'Only Super Admin can approve/refund subscription payments.' }, 403);
+
+    const statusMap = { approve: 'paid', reject: 'failed', refund: 'refunded' };
+    const nextStatus = statusMap[act];
+    await db.prepare('UPDATE payments SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
+      .bind(nextStatus, user.email, todayISO(), pid).run();
+    let extended = false;
+    if (act === 'approve') {
+      const updated = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(pid).first();
+      extended = await applyPaymentSideEffectsOnce(db, updated);
+    }
+    await logAudit(db, user.email, user.role, `ADMIN_PAYMENT_${act.toUpperCase()}`, `${pmt.payment_ref} | Status -> ${nextStatus} | Total ৳${pmt.total_amount} | SubExtended=${extended}`, request);
+    return jsonRes({ ok: true, id: pid, status: nextStatus, subscription_extended: extended });
+  }
+
   if (path === '/api/auth/change-password' && method === 'POST') {
     const b = await request.json();
     if (!b.new_password || String(b.new_password).length < 8) {
@@ -1150,7 +1402,8 @@ async function handleApi(request, env, url, path) {
       const leads = (await db.prepare('SELECT * FROM lead_inquiries ORDER BY id DESC LIMIT 200').all()).results;
       const auditLogs = (await db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 100').all()).results;
       const autoBackups = (await db.prepare('SELECT id, backup_date, summary_text, created_at FROM auto_backups ORDER BY id DESC LIMIT 14').all()).results;
-      return jsonRes({ institutes, payments, plans, settings, leads, auditLogs, autoBackups });
+      const unifiedPayments = (await db.prepare('SELECT p.*, i.name_en as institute_name, i.code as institute_code FROM payments p LEFT JOIN institutes i ON p.institute_id = i.id ORDER BY p.id DESC LIMIT 200').all()).results;
+      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups });
     }
 
     if (path === '/api/superadmin/institute-action' && method === 'POST') {
@@ -1191,8 +1444,11 @@ async function handleApi(request, env, url, path) {
       const payId = Number(b.payment_id);
       const pay = await db.prepare('SELECT * FROM subscription_payments WHERE id = ?').bind(payId).first();
       if (!pay) return jsonRes({ error: 'Payment not found' }, 404);
-      const newStatus = b.action === 'approve' ? 'approved' : 'rejected';
+      if (pay.status === 'approved' && b.action === 'approve') return jsonRes({ error: 'Payment already approved. Cannot extend subscription twice.' }, 409);
+      const newStatus = b.action === 'approve' ? 'approved' : (b.action === 'refund' ? 'refunded' : 'rejected');
       await db.prepare('UPDATE subscription_payments SET status = ?, reviewed_at = ? WHERE id = ?').bind(newStatus, todayISO(), payId).run();
+      await db.prepare('UPDATE payments SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE lower(trx_id) = lower(?)').bind(newStatus === 'approved' ? 'paid' : (newStatus === 'refunded' ? 'refunded' : 'failed'), user.email, todayISO(), pay.trx_id || '').run();
+      await logAudit(db, user.email, user.role, 'SA_PAYMENT_' + newStatus.toUpperCase(), `SubPay #${payId} | TrxID: ${pay.trx_id} | ৳${pay.amount}`, request);
       if (newStatus === 'approved') {
         const days = pay.billing_cycle === 'yearly' ? 365 : 30;
         const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(pay.institute_id).first();
@@ -1301,7 +1557,8 @@ async function handleApi(request, env, url, path) {
       ? (await db.prepare('SELECT * FROM staff_leaves WHERE institute_id = ? ORDER BY id DESC LIMIT 100').bind(instId).all()).results
       : (await db.prepare('SELECT * FROM staff_leaves WHERE institute_id = ? AND user_id = ? ORDER BY id DESC LIMIT 30').bind(instId, user.id).all()).results;
     const payments = (await db.prepare('SELECT * FROM subscription_payments WHERE institute_id = ? ORDER BY id DESC').bind(instId).all()).results;
-    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments });
+    const unifiedPayments = (await db.prepare('SELECT * FROM payments WHERE institute_id = ? ORDER BY id DESC LIMIT 200').bind(instId).all()).results;
+    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments });
   }
 
   if (path === '/api/tenant/fees/bulk-bill' && method === 'POST') {
@@ -1362,8 +1619,8 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/institute-profile' && method === 'POST') {
     const b = await request.json();
-    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
-      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
+    await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, fee_charge_percent=?, fee_payment_mode=?, fee_payment_methods=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
+      .bind(b.name_en, b.name_bn, b.type, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -1400,12 +1657,22 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/subscription-pay' && method === 'POST') {
     const b = await request.json();
+    const trx = String(b.trx_id || '').trim();
+    if (!trx) return jsonRes({ error: 'Transaction ID is required.' }, 400);
+    if (await isDuplicateTrxId(db, trx)) return jsonRes({ error: 'This Transaction ID has already been used.' }, 409);
     const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id)).first();
+    if (!plan) return jsonRes({ error: 'Plan not found.' }, 404);
     const cycle = b.billing_cycle === 'yearly' ? 'yearly' : 'monthly';
-    const amount = cycle === 'yearly' ? (plan?.price_yearly || 15000) : (plan?.price_monthly || 1500);
-    await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`)
-      .bind(instId, Number(b.plan_id), cycle, amount, String(b.method || 'bKash'), String(b.trx_id || '').trim(), String(b.sender_phone || ''), String(b.note || '')).run();
-    return jsonRes({ ok: true });
+    const baseAmt = cycle === 'yearly' ? Number(plan.price_yearly) : Number(plan.price_monthly);
+    const pct = await getOnlineChargePct(db);
+    const calc = calcOnlinePayment(baseAmt, pct);
+    const pRef = `PAY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+    await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
+      .bind(pRef, instId, user.id, plan.id, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), String(b.note || '')).run();
+    await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'under_review')`)
+      .bind(instId, plan.id, cycle, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), `Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount} | ${String(b.note || '')}`).run();
+    await logAudit(db, user.email, user.role, 'SUBSCRIPTION_PAYMENT_SUBMITTED', `${pRef} | TrxID: ${trx} | ৳${calc.total_amount}`, request);
+    return jsonRes({ ok: true, payment_ref: pRef, ...calc });
   }
 
   // Standard Tenant CRUD

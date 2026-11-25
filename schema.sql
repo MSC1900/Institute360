@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS institutes (
   integration_enabled INTEGER NOT NULL DEFAULT 1,
   custom_domain TEXT DEFAULT '',
   fee_payment_info TEXT DEFAULT '',
+  fee_charge_percent REAL DEFAULT 1.5,
+  fee_payment_mode TEXT DEFAULT 'manual',
+  fee_payment_methods TEXT DEFAULT 'bKash,Nagad,Rocket,Bank',
   sms_provider TEXT DEFAULT 'bulksmsbd',
   sms_api_key TEXT DEFAULT '',
   sms_sender_id TEXT DEFAULT '',
@@ -415,5 +418,30 @@ CREATE TABLE IF NOT EXISTS auto_backups (
   backup_date TEXT NOT NULL,
   summary_text TEXT DEFAULT '',
   payload_json TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  payment_ref TEXT UNIQUE NOT NULL,
+  institute_id INTEGER,
+  user_id INTEGER,
+  student_id INTEGER,
+  payment_category TEXT NOT NULL DEFAULT 'subscription', -- 'subscription' | 'student_fee'
+  plan_id INTEGER,
+  billing_cycle TEXT DEFAULT 'monthly',
+  base_amount REAL NOT NULL DEFAULT 0,
+  charge_percent REAL NOT NULL DEFAULT 1.5,
+  charge_amount INTEGER NOT NULL DEFAULT 0,
+  total_amount INTEGER NOT NULL DEFAULT 0,
+  method TEXT NOT NULL DEFAULT 'bKash',
+  trx_id TEXT UNIQUE,
+  sender_phone TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'paid' | 'failed' | 'refunded' | 'under_review'
+  subscription_applied INTEGER NOT NULL DEFAULT 0,
+  gateway_payload TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  reviewed_by TEXT DEFAULT '',
+  reviewed_at TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
