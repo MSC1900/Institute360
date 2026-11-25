@@ -1,5 +1,5 @@
 // Institute360 PWA Service Worker v34 — Always Live HTML & Live D1 API
-const CACHE_NAME = 'institute360-v75';
+const CACHE_NAME = 'institute360-v84';
 const STATIC_ASSETS = ['/manifest.json', '/favicon.png', '/logo.png'];
 
 self.addEventListener('install', event => {
@@ -16,7 +16,7 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/' || url.pathname.endsWith('.html')) {
+  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/' || url.pathname.endsWith('.html') || url.pathname === '/app.js') {
     return; // Always fetch fresh HTML and live D1 API directly from network
   }
   event.respondWith(
