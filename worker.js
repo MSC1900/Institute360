@@ -1,4 +1,4 @@
-// Institute360 v87 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v90 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -275,7 +275,8 @@ function fromBase64Url(b64) {
   return new TextDecoder().decode(bytes);
 }
 async function signToken(payload, secret) {
-  if (typeof secret !== 'string' || secret.length < 32) throw new Error('JWT_SECRET must be configured as a random secret of at least 32 characters.');
+  secret = String(secret || '').trim();
+  if (secret.length < 32) throw new Error('JWT_SECRET must be configured as a random secret of at least 32 characters.');
   const now = Math.floor(Date.now() / 1000);
   const header = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body = toBase64Url(JSON.stringify({ ...payload, iss: JWT_ISSUER, aud: JWT_AUDIENCE, iat: now, exp: now + 60 * 60 * 24 }));
@@ -285,7 +286,8 @@ async function signToken(payload, secret) {
   return `${header}.${body}.${sig}`;
 }
 async function verifyToken(token, secret) {
-  if (typeof secret !== 'string' || secret.length < 32 || !token || typeof token !== 'string') return null;
+  secret = String(secret || '').trim();
+  if (secret.length < 32 || !token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
@@ -409,7 +411,7 @@ async function ensureDbInitialized(db, env = {}) {
   // Deployment-controlled Super Admin bootstrap/reset. Set these as Worker secrets.
   if (env.SUPERADMIN_EMAIL && env.SUPERADMIN_PASSWORD) {
     const adminEmail = String(env.SUPERADMIN_EMAIL).trim().toLowerCase();
-    const adminPassword = String(env.SUPERADMIN_PASSWORD);
+    const adminPassword = String(env.SUPERADMIN_PASSWORD).trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail) || adminPassword.length < 12) {
       throw new Error('Invalid SUPERADMIN_EMAIL or SUPERADMIN_PASSWORD (minimum 12 characters).');
     }
@@ -1027,10 +1029,13 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
-    if (typeof env.JWT_SECRET !== 'string' || env.JWT_SECRET.length < 32) return jsonRes({ error: 'Authentication is not configured. Set a random JWT_SECRET (at least 32 characters) in Cloudflare Worker Secrets.' }, 503);
+    const jwtSecret = String(env.JWT_SECRET || '').trim();
+    if (jwtSecret.length < 32) return jsonRes({ error: 'Authentication is not configured. Set a random JWT_SECRET (at least 32 characters) in Cloudflare Worker Secrets.' }, 503);
     const body = await request.json();
     const email = String(body.email || '').trim().toLowerCase();
-    const password = String(body.password || '');
+    const password = String(body.password || '').trim();
+    const providedGate = String(body.admin_gate || '').trim();
+    const expectedGate = String(env.ADMIN_GATE || '').trim();
     const ip = request.headers.get('CF-Connecting-IP') || 'local';
     const rlKey = `${ip}::${email}`;
     const nowSec = Math.floor(Date.now() / 1000);
@@ -1040,10 +1045,9 @@ async function handleApi(request, env, url, path) {
     }
     const user = await db.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(email).first();
     const valid = user ? await verifyPassword(password, user.password_hash) : false;
-    const expectedGate = env.ADMIN_GATE;
-    if (user && user.role === 'superadmin' && (typeof expectedGate !== 'string' || expectedGate.length < 16 || body.admin_gate !== expectedGate)) {
+    if (user && user.role === 'superadmin' && (expectedGate.length < 16 || providedGate !== expectedGate)) {
       await logAudit(db, email || 'unknown', 'guest', 'UNAUTHORIZED_ADMIN_LOGIN_ATTEMPT', 'Missing or invalid secret gate', request);
-      return jsonRes({ error: 'Invalid email or password' }, 401);
+      return jsonRes({ error: expectedGate.length < 16 ? 'ADMIN_GATE secret must be at least 16 characters in Cloudflare Secrets.' : 'Invalid Super Admin URL gate (?admin=...) — check ADMIN_GATE secret.' }, 401);
     }
     if (!user || !valid) {
       const nextCount = (rl?.fail_count || 0) + 1;
