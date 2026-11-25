@@ -3271,17 +3271,17 @@
             <div class="card">
               <h3>Live Notice Board Embed</h3>
               <textarea class="textarea" rows="3" readonly style="font-family:monospace;font-size:0.78rem;margin:8px 0;">${esc(noticeIframe)}</textarea>
-              <button class="btn btn-outline btn-sm" onclick="copyText(${JSON.stringify(noticeIframe)})">Copy Embed Code</button>
+              <button class="btn btn-outline btn-sm" onclick="copyText(this.previousElementSibling.value)">Copy Embed Code</button>
             </div>
             <div class="card">
               <h3>Online Admission Form Embed</h3>
               <textarea class="textarea" rows="3" readonly style="font-family:monospace;font-size:0.78rem;margin:8px 0;">${esc(admIframe)}</textarea>
-              <button class="btn btn-outline btn-sm" onclick="copyText(${JSON.stringify(admIframe)})">Copy Embed Code</button>
+              <button class="btn btn-outline btn-sm" onclick="copyText(this.previousElementSibling.value)">Copy Embed Code</button>
             </div>
             <div class="card">
               <h3>Result &amp; Parent Portal Embed</h3>
               <textarea class="textarea" rows="3" readonly style="font-family:monospace;font-size:0.78rem;margin:8px 0;">${esc(portalIframe)}</textarea>
-              <button class="btn btn-outline btn-sm" onclick="copyText(${JSON.stringify(portalIframe)})">Copy Embed Code</button>
+              <button class="btn btn-outline btn-sm" onclick="copyText(this.previousElementSibling.value)">Copy Embed Code</button>
             </div>
           </div>
         `;
@@ -3642,7 +3642,7 @@
       document.getElementById('modalRoot').innerHTML = `
         <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
           <div class="modal">
-            <div class="modal-head"><h3>${title}</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
+            <div class="modal-head"><h3>${title}</h3><button type="button" class="close-btn" aria-label="Close" onclick="closeModal()">&times;</button></div>
             ${bodyHtml}
           </div>
         </div>
@@ -4282,12 +4282,14 @@
         const diff = Math.round(((base / newDays) - (curAmt / curDays)) * remDays);
         if (diff > 0 && Number(p.id) !== Number(curP.id)) {
           base = Math.max(100, diff);
-          extraTag = `<div style="font-size:0.78rem;color:#0F766E;font-weight:700;margin-bottom:3px;">Prorated Upgrade (${remDays} days remaining on current plan — only paying the difference!)</div>`;
+          extraTag = `<div style="font-size:0.78rem;color:#0F766E;font-weight:700;margin-bottom:3px;">${state.lang === 'bn' ? `প্রোরেটেড আপগ্রেড (বর্তমান প্ল্যানের ${remDays} দিন বাকি — শুধু পার্থক্য পরিশোধ করবেন)` : `Prorated Upgrade (${remDays} days remaining on current plan — pay only the difference)`}</div>`;
         }
       }
       const c = calcOnlinePay(base);
       const box = document.getElementById('renewOnlineCalcBox');
-      if (box) box.innerHTML = `${extraTag}প্ল্যান ফি: ৳${c.base.toLocaleString()} + অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`;
+      if (box) box.innerHTML = state.lang === 'bn'
+        ? `${extraTag}প্ল্যান ফি: ৳${c.base.toLocaleString()} + অনলাইন চার্জ (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">মোট পরিশোধযোগ্য: ৳${c.total.toLocaleString()}</strong>`
+        : `${extraTag}Plan Fee: ৳${c.base.toLocaleString()} + Online Charge (${c.pct}%): <strong>৳${c.charge}</strong> = <strong style="color:#15803D;font-size:1.02rem;">Total Payable: ৳${c.total.toLocaleString()}</strong>`;
     }
 
     function openRenewModal() {
@@ -7840,9 +7842,9 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
             </div>
             <div id="promoSummaryCount" style="font-size:0.83rem;color:var(--navy);"></div>
           </div>
-          <div class="table-wrap" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;">
-            <table>
-              <thead><tr><th style="width:36px;">Pick</th><th>Student</th><th>Exam Status</th><th style="width:90px;">New Roll</th></tr></thead>
+          <div class="table-wrap promo-table-wrap" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;">
+            <table style="width:100%;min-width:0;table-layout:auto;">
+              <thead><tr><th style="width:38px;padding:7px 6px;text-align:center;">Pick</th><th style="padding:7px 8px;">Student</th><th style="width:96px;padding:7px 6px;">Status</th><th style="width:76px;padding:7px 6px;text-align:center;">New Roll</th></tr></thead>
               <tbody id="promoStudentBody"></tbody>
             </table>
           </div>
