@@ -25,5 +25,8 @@
     "crons": [
       "0 20 * * *"
     ]
+  },
+  "vars": {
+    "DEMO_LOGIN_ENABLED": "true"
   }
 }

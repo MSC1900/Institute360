@@ -2334,8 +2334,16 @@ async function handleApi(request, env, url, path) {
   if (path === '/api/tenant/institute-profile' && method === 'POST') {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
+    const curInst = await db.prepare('SELECT type, status FROM institutes WHERE id = ?').bind(instId).first();
+    const isSubscribed = curInst && curInst.status === 'active' && user.role !== 'superadmin';
+    if (isSubscribed && b.type && b.type !== curInst.type) {
+      return jsonRes({ error: 'Institute type cannot be changed after subscribing to a package. Please contact Institute360 support.' }, 403);
+    }
+    const finalType = isSubscribed
+      ? curInst.type
+      : (['school','college','combined','alia','qawmi'].includes(b.type) ? b.type : (curInst?.type || 'school'));
     await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, fee_charge_percent=?, fee_payment_mode=?, fee_payment_methods=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
-      .bind(b.name_en, b.name_bn, ['school','college','combined','alia','qawmi'].includes(b.type) ? b.type : 'school', b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
+      .bind(b.name_en, b.name_bn, finalType, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), b.logo_data || '', b.signature_data || '', instId).run();
     return jsonRes({ ok: true });
   }
 
