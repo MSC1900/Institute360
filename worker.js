@@ -1364,8 +1364,15 @@ async function handleApi(request, env, url, path) {
     if (!adm) return jsonRes({ error: 'Application not found' }, 404);
     if (b.action === 'approve') {
       const uid = `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, guardian_phone, class_name, section, roll_no, boarding_type, address, admission_date, monthly_fee, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'A', '01', ?, ?, ?, 1000, 'active')`)
-        .bind(instId, uid, adm.applicant_name, adm.father_name, adm.mother_name, adm.guardian_phone, adm.class_name, adm.boarding_type || 'day', adm.address || '', todayISO()).run();
+      const existingRolls = (await db.prepare('SELECT roll_no FROM students WHERE institute_id = ? AND class_name = ?').bind(instId, adm.class_name).all()).results;
+      let maxRoll = 0;
+      for (const er of existingRolls) {
+        const n = parseInt(String(er.roll_no || '0').replace(/[^0-9]/g, ''), 10);
+        if (Number.isFinite(n) && n > maxRoll) maxRoll = n;
+      }
+      const nextRoll = padRoll(maxRoll + 1);
+      await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, guardian_phone, class_name, section, study_group, shift_name, roll_no, boarding_type, address, admission_date, monthly_fee, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'A', 'General', 'Morning', ?, ?, ?, ?, 1000, 'active')`)
+        .bind(instId, uid, adm.applicant_name, adm.father_name, adm.mother_name, adm.guardian_phone, adm.class_name, nextRoll, adm.boarding_type || 'day', adm.address || '', todayISO()).run();
       await db.prepare('UPDATE online_admissions SET status = "approved" WHERE id = ?').bind(adm.id).run();
     } else if (b.action === 'reject') {
       await db.prepare('UPDATE online_admissions SET status = "rejected" WHERE id = ?').bind(adm.id).run();
