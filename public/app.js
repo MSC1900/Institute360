@@ -1622,6 +1622,7 @@
       else if (state.view === 'tenant') root.innerHTML = renderTenantView();
       else if (state.view === 'portal') root.innerHTML = renderPortalView();
       else if (state.view === 'microsite') root.innerHTML = renderMicroSiteView();
+      else if (state.view === 'public_admission') root.innerHTML = renderPublicAdmissionView();
       else if (state.view === 'verify_receipt') root.innerHTML = renderVerifyReceiptView();
       else if (state.view === 'verify_marksheet') root.innerHTML = renderVerifyMarksheetView();
       else if (state.view === 'verify_cert') root.innerHTML = renderVerifyCertView();
@@ -3114,10 +3115,24 @@
         `;
       } else if (state.tab === 'admissions') {
         const adms = d.admissions || [];
+        const admShareUrl = `${window.location.origin}/?admission=${encodeURIComponent(inst.code)}`;
+        const admWaText = encodeURIComponent(`${inst.name_bn || inst.name_en} — অনলাইন ভর্তি আবেদন লিংক: ${admShareUrl}`);
         content = `
           <div class="panel-header">
             <h2>${t('admissions')} (${adms.length})</h2>
-            <button class="btn btn-primary btn-sm" onclick="openMicroSite('${esc(inst.code)}')">${state.lang === 'bn' ? 'পাবলিক ভর্তি ফর্ম দেখুন' : 'Open Public Admission Form'}</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-success btn-sm" onclick="openPublicAdmission('${esc(inst.code)}')">${ico('inbox')} ${state.lang === 'bn' ? 'ভর্তি ফর্ম খুলুন' : 'Open Admission Form'}</button>
+              <button class="btn btn-outline btn-sm" onclick="exportAdmissionsCsv()">${ico('download')} ${t('exportCsv')}</button>
+              <button class="btn btn-outline btn-sm" onclick="openMicroSite('${esc(inst.code)}')">${state.lang === 'bn' ? 'প্রতিষ্ঠান ওয়েবসাইট' : 'School Micro-Site'}</button>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:16px;border-left:4px solid var(--emerald);padding:14px;">
+            <div style="font-weight:700;color:var(--navy);margin-bottom:6px;">${state.lang === 'bn' ? 'পাবলিক অনলাইন ভর্তি লিংক (ফেসবুক ও হোয়াটসঅ্যাপে শেয়ার করুন)' : 'Public Online Admission Link (Share on Facebook & WhatsApp)'}</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input class="input" readonly value="${esc(admShareUrl)}" style="flex:1;min-width:220px;background:#F8FAFC;font-size:0.85rem;" onclick="this.select()" />
+              <button class="btn btn-navy btn-sm" onclick="navigator.clipboard?.writeText('${esc(admShareUrl)}').then(()=>toast('${state.lang==='bn'?'ভর্তি লিংক কপি হয়েছে!':'Admission link copied!'}'))">${ico('check')} ${state.lang==='bn'?'লিংক কপি':'Copy Link'}</button>
+              <a class="btn btn-success btn-sm" target="_blank" rel="noopener" href="https://wa.me/?text=${admWaText}">${ico('phone')} WhatsApp</a>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -3135,7 +3150,7 @@
                         <button class="btn btn-success btn-sm" onclick="admissionAction(${a.id},'approve')">✓ Enroll</button>
                         <button class="btn btn-amber btn-sm" onclick="admissionAction(${a.id},'reject')">✕</button>
                       ` : ''}
-                      <button class="btn btn-danger btn-sm" onclick="admissionAction(${a.id},'delete')" title="Delete">${ico('trash')}</button>
+                      ${a.status === 'approved' ? `<button class="btn btn-success btn-sm" onclick="sendAdmissionApprovalWhatsApp(${a.id})" title="Send WhatsApp Confirmation">${ico('phone')} WA</button> ` : ''}<button class="btn btn-danger btn-sm" onclick="admissionAction(${a.id},'delete')" title="Delete">${ico('trash')}</button>
                     </td>
                   </tr>
                 `).join('') || `<tr><td colspan="6">${t('noData')}</td></tr>`}
@@ -4777,6 +4792,238 @@
       `;
     }
 
+    async function openPublicAdmission(code) {
+      try {
+        const res = await api(`/api/public/admission-info/${encodeURIComponent(code)}`);
+        state.publicAdmData = res;
+        state.publicAdmReceipt = null;
+        state.view = 'public_admission';
+        render();
+      } catch (e) { toast(e.message || 'School admission form not available'); }
+    }
+
+    function renderPublicAdmissionView() {
+      const m = state.publicAdmData;
+      if (!m || !m.institute) return renderLandingView();
+      const inst = m.institute;
+      const isBn = state.lang === 'bn';
+      const classes = CLASS_PRESETS[inst.type] || CLASS_PRESETS.school;
+      const isMadrasha = inst.type === 'qawmi' || inst.type === 'alia';
+      const rcp = state.publicAdmReceipt;
+      const stRes = state.publicAdmStatusResult;
+      window._tempPubAdmPhoto = window._tempPubAdmPhoto || '';
+      return `
+        <section class="hero" style="padding:30px 16px;">
+          <div class="hero-inner" style="text-align:center;">
+            ${inst.logo_data ? `<img src="${inst.logo_data}" alt="Logo" style="width:68px;height:68px;border-radius:14px;object-fit:cover;background:#fff;padding:4px;margin-bottom:10px;" />` : ''}
+            <div style="margin-bottom:8px;"><span class="badge badge-green">${esc(inst.type.toUpperCase())} • Code: ${esc(inst.code)}${inst.eiin ? ' • EIIN: ' + esc(inst.eiin) : ''}</span></div>
+            <h1 style="font-size:1.7rem;margin-bottom:6px;">${esc(isBn ? (inst.name_bn || inst.name_en) : inst.name_en)}</h1>
+            <p style="opacity:0.9;margin:0;">${esc(inst.address || '')}${inst.phone ? ' • ' + esc(inst.phone) : ''}</p>
+          </div>
+        </section>
+        <section class="section" style="max-width:840px;margin:0 auto;padding-top:22px;">
+          <div class="card" style="margin-bottom:16px;padding:14px 16px;background:#F8FAFC;border:1px solid #CBD5E1;">
+            <form onsubmit="checkPublicAdmissionStatus(event, '${esc(inst.code)}')" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <strong style="font-size:0.86rem;color:var(--navy);">${isBn ? 'আবেদন স্ট্যাটাস চেক:' : 'Track Status:'}</strong>
+              <input class="input" name="ref_no" required placeholder="Ref No (e.g. ADM-${esc(inst.code)}-1)" style="flex:1;min-width:170px;padding:7px 10px;" />
+              <input class="input" name="guardian_phone" required placeholder="${isBn?'অভিভাবকের ফোন':'Guardian Phone'}" style="flex:1;min-width:150px;padding:7px 10px;" />
+              <button class="btn btn-navy btn-sm">${ico('search')} ${isBn ? 'যাচাই করুন' : 'Check Status'}</button>
+            </form>
+            ${stRes ? `<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#EFF6FF;border:1px solid #BFDBFE;font-size:0.86rem;">
+              <strong>${esc(stRes.ref_no)}</strong> — ${esc(stRes.application.applicant_name)} (${esc(stRes.application.class_name)}, ${esc(stRes.application.shift_name || 'Morning')}) • Status: <span class="badge ${stRes.application.status==='approved'?'badge-green':stRes.application.status==='rejected'?'badge-rose':'badge-amber'}">${esc(String(stRes.application.status||'pending').toUpperCase())}</span>
+            </div>` : ''}
+          </div>
+          ${rcp ? `
+            <div class="card" style="border-top:4px solid var(--emerald);text-align:center;padding:24px;">
+              <div style="font-size:1.15rem;font-weight:800;color:#15803D;margin-bottom:8px;">✓ ${isBn ? 'আপনার ভর্তি আবেদন সফলভাবে জমা হয়েছে!' : 'Admission Application Submitted Successfully!'}</div>
+              ${rcp.photo_data ? `<img src="${rcp.photo_data}" style="width:74px;height:86px;object-fit:cover;border-radius:8px;border:2px solid #0A2647;margin:6px auto;" />` : ''}
+              <div style="margin:12px auto;padding:14px 16px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;max-width:480px;text-align:left;font-size:0.88rem;line-height:1.65;">
+                <div><strong>${isBn ? 'আবেদন রেফারেন্স নং' : 'Application Ref'}:</strong> <code>${esc(rcp.ref_no)}</code></div>
+                <div><strong>${isBn ? 'শিক্ষার্থীর নাম' : 'Student Name'}:</strong> ${esc(rcp.applicant_name)} (${esc(rcp.gender || 'Male')})</div>
+                ${rcp.dob ? `<div><strong>${isBn ? 'জন্ম তারিখ / নিবন্ধন' : 'DOB / Birth Reg'}:</strong> ${esc(rcp.dob)}${rcp.birth_reg_no ? ' • ' + esc(rcp.birth_reg_no) : ''}</div>` : ''}
+                <div><strong>${isBn ? 'শ্রেণি / শিফট / বিভাগ' : 'Class / Shift / Group'}:</strong> ${esc(rcp.class_name)} • ${esc(rcp.shift_name || 'Morning')} • ${esc(rcp.study_group || 'General')}</div>
+                <div><strong>${isBn ? 'অভিভাবকের ফোন' : 'Guardian Phone'}:</strong> ${esc(rcp.guardian_phone)}</div>
+                ${rcp.admission_fee_trx ? `<div><strong>${isBn ? 'ভর্তি ফর্ম ফি TrxID' : 'Form Fee TrxID'}:</strong> ${esc(rcp.admission_fee_method || '')} • <code>${esc(rcp.admission_fee_trx)}</code></div>` : ''}
+              </div>
+              <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px;">
+                <button class="btn btn-success btn-sm" onclick="printPublicAdmissionAdmitCard()">${ico('exam')} ${isBn ? 'ভর্তি পরীক্ষার প্রবেশপত্র (Admit Card)' : 'Print Admission Admit Card'}</button>
+                <button class="btn btn-navy btn-sm" onclick="window.print()">${ico('printer')} ${isBn ? 'আবেদন কপি প্রিন্ট / PDF' : 'Print / Save Slip (PDF)'}</button>
+                <button class="btn btn-outline btn-sm" onclick="state.publicAdmReceipt=null;window._tempPubAdmPhoto='';render()">${isBn ? 'আরেকটি আবেদন করুন' : 'Submit Another Application'}</button>
+              </div>
+            </div>
+          ` : `
+            <div class="card" style="padding:22px;">
+              <h2 style="margin:0 0 6px;color:var(--navy);">${isBn ? 'অনলাইন ভর্তি আবেদন ফর্ম' : 'Online Admission Application Form'}</h2>
+              <p style="margin:0 0 16px;color:var(--muted);font-size:0.86rem;">${isBn ? 'জন্ম নিবন্ধন ও অভিভাবকের NID অনুযায়ী সঠিক তথ্য পূরণ করুন। অনুমোদনের সাথে সাথে আইডি কার্ড ও হাজিরায় তথ্য যুক্ত হয়ে যাবে।' : 'Fill in details per Birth Certificate & Guardian NID. Approved profiles flow directly into ID Cards & Attendance.'}</p>
+              <form onsubmit="submitPublicAdmissionForm(event, '${esc(inst.code)}')" style="display:flex;flex-direction:column;gap:16px;">
+                <div>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">১. ${isBn ? 'শিক্ষার্থীর পরিচয় ও ছবি' : 'Student Identity & Photo'}</h4>
+                  <div class="form-grid">
+                    <div class="field"><label>${t('studentName')} *</label><input class="input" name="applicant_name" required placeholder="${isBn?'শিক্ষার্থীর পূর্ণ নাম':'Full Student Name'}" /></div>
+                    <div class="field"><label>${isBn ? 'জন্ম তারিখ (DOB)' : 'Date of Birth'}</label><input class="input" type="date" name="dob" /></div>
+                    <div class="field"><label>${isBn ? '১৭ ডিজিটের জন্ম নিবন্ধন নম্বর (BRN)' : 'Birth Registration No (17-digit)'}</label><input class="input" name="birth_reg_no" placeholder="e.g. 20151234567890123" /></div>
+                    <div class="field"><label>${isBn ? 'লিঙ্গ (Gender)' : 'Gender'}</label><select class="select" name="gender"><option value="Male">${isBn?'ছাত্র (Male)':'Male'}</option><option value="Female">${isBn?'ছাত্রী (Female)':'Female'}</option></select></div>
+                    <div class="field"><label>${isBn ? 'রক্তের গ্রুপ (Blood Group)' : 'Blood Group'}</label><select class="select" name="blood_group"><option value="">-- Select --</option><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>O+</option><option>O-</option><option>AB+</option><option>AB-</option></select></div>
+                    <div class="field"><label>${isBn ? 'ধর্ম (Religion)' : 'Religion'}</label><select class="select" name="religion"><option>Islam</option><option>Hinduism</option><option>Buddhism</option><option>Christianity</option><option>Other</option></select></div>
+                  </div>
+                  <div class="field" style="margin-top:10px;">
+                    <label>${isBn ? 'শিক্ষার্থীর পাসপোর্ট ছবি আপলোড (আইডি কার্ড ও 2D ফেস হাজিরার জন্য)' : 'Student Passport Photo (for ID Card & 2D Face Attendance)'}</label>
+                    <input type="file" accept="image/*" class="input" onchange="if(this.files[0])compressImageFile(this.files[0],220,d=>{window._tempPubAdmPhoto=d;const p=document.getElementById('pubAdmPhotoPrev');if(p){p.src=d;p.style.display='block';}})" />
+                    <img id="pubAdmPhotoPrev" src="" style="display:none;width:68px;height:78px;object-fit:cover;border-radius:8px;margin-top:6px;border:2px solid var(--emerald);" />
+                  </div>
+                </div>
+                <div>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">২. ${isBn ? 'একাডেমিক ও আবাসিক তথ্য' : 'Academic & Boarding Details'}</h4>
+                  <div class="form-grid">
+                    <div class="field"><label>${t('className')} *</label><select class="select" name="class_name">${classes.map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+                    <div class="field"><label>${isBn ? 'শিফট (Shift)' : 'Shift'}</label><select class="select" name="shift_name"><option>Morning</option><option>Day</option><option>Evening</option><option>Residential</option></select></div>
+                    <div class="field"><label>${isBn ? 'বিভাগ / গ্রুপ (Group)' : 'Group / Department'}</label><select class="select" name="study_group"><option>General</option><option>Science</option><option>Business Studies</option><option>Humanities</option><option>Hifz</option><option>Nazera</option><option>Noorani</option><option>Kitab</option><option>Dakhil General</option><option>Dakhil Science</option></select></div>
+                    <div class="field"><label>${t('boardingType')}</label><select class="select" name="boarding_type"><option value="day">${t('dayScholar')}</option><option value="residential">${t('residential')}</option></select></div>
+                    <div class="field"><label>${isBn ? 'পূর্ববর্তী প্রতিষ্ঠান' : 'Previous School / Madrasha'}</label><input class="input" name="previous_school" /></div>
+                    <div class="field"><label>${isBn ? 'পূর্বের শ্রেণি ও ফলাফল / পারা' : 'Previous Class & Result / Para'}</label><input class="input" name="previous_result" placeholder="${isMadrasha?'যেমন: নাযেরা সম্পন্ন / ৫ পারা':'e.g. Class 5, GPA 5.00'}" /></div>
+                    ${isMadrasha ? `<div class="field"><label>${isBn ? 'বোর্ডিং ক্যাটাগরি (লিল্লাহ / এতিম)' : 'Boarding Category (Lillah / Orphan)'}</label><select class="select" name="lillah_orphan"><option value="no">${isBn?'সাধারণ (General)':'General'}</option><option value="lillah">${isBn?'লিল্লাহ বোর্ডিং (Lillah)':'Lillah Boarding'}</option><option value="orphan">${isBn?'এতিম (Orphan)':'Orphan / Yateem'}</option></select></div>` : ''}
+                  </div>
+                </div>
+                <div>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">৩. ${isBn ? 'অভিভাবকের তথ্য ও ঠিকানা' : 'Guardian Information & Address'}</h4>
+                  <div class="form-grid">
+                    <div class="field"><label>${t('fatherName')}</label><input class="input" name="father_name" /></div>
+                    <div class="field"><label>${isBn ? 'মাতার নাম' : 'Mother Name'}</label><input class="input" name="mother_name" /></div>
+                    <div class="field"><label>${t('guardianPhone')} *</label><input class="input" name="guardian_phone" required placeholder="017XXXXXXXX" /></div>
+                    <div class="field"><label>${isBn ? 'অভিভাবকের NID নম্বর' : 'Guardian NID Number'}</label><input class="input" name="guardian_nid" placeholder="10 or 17 digit NID" /></div>
+                    <div class="field"><label>${isBn ? 'অভিভাবকের পেশা' : 'Guardian Occupation'}</label><input class="input" name="guardian_occupation" placeholder="${isBn?'চাকরি / ব্যবসা / প্রবাসী':'Service / Business'}" /></div>
+                    <div class="field"><label>${isBn ? 'বর্তমান ঠিকানা' : 'Present Address'}</label><input class="input" name="address" /></div>
+                    <div class="field"><label>${isBn ? 'স্থায়ী ঠিকানা' : 'Permanent Address'}</label><input class="input" name="permanent_address" /></div>
+                  </div>
+                </div>
+                <div>
+                  <h4 style="margin:0 0 10px;color:var(--navy);border-bottom:1px solid var(--border);padding-bottom:5px;">৪. ${isBn ? 'ভর্তি ফর্ম ফি (ঐচ্ছিক — প্রযোজ্য হলে)' : 'Admission Form Fee (Optional)'}</h4>
+                  <div class="form-grid">
+                    <div class="field"><label>${isBn ? 'পেমেন্ট মাধ্যম' : 'Payment Method'}</label><select class="select" name="admission_fee_method"><option value="">${isBn?'অফিসে নগদ / প্রযোজ্য নয়':'Pay at Office / N/A'}</option><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
+                    <div class="field"><label>${isBn ? 'ভর্তি ফর্ম ফি (৳ — ঐচ্ছিক)' : 'Form Fee Amount ৳ (Optional)'}</label><input class="input" type="number" min="0" name="admission_fee_amount" placeholder="e.g. 500" /></div>
+                    <div class="field"><label>${isBn ? 'ট্রানজেকশন আইডি (TrxID)' : 'Transaction ID (TrxID)'}</label><input class="input" name="admission_fee_trx" placeholder="e.g. 9HG76K2L" /></div>
+                  </div>
+                </div>
+                <button class="btn btn-primary" style="align-self:flex-start;">${ico('check')} ${isBn ? 'ভর্তি আবেদন জমা দিন' : 'Submit Admission Application'}</button>
+              </form>
+            </div>
+          `}
+          <div style="text-align:center;margin-top:18px;font-size:0.82rem;color:var(--muted);">
+            Powered by <strong>Institute360</strong> • <a href="javascript:void(0)" onclick="openMicroSite('${esc(inst.code)}')" style="color:var(--navy);">${isBn ? 'প্রতিষ্ঠানের ওয়েবসাইট দেখুন' : 'Visit School Page'}</a>
+          </div>
+        </section>
+      `;
+    }
+
+    async function submitPublicAdmissionForm(e, code) {
+      e.preventDefault();
+      try {
+        const fd = Object.fromEntries(new FormData(e.target));
+        fd.photo_data = window._tempPubAdmPhoto || '';
+        fd.source_domain = window.location.hostname || 'Public School Link';
+        const res = await api(`/api/public/admission/${encodeURIComponent(code)}`, { method: 'POST', body: JSON.stringify(fd) });
+        state.publicAdmReceipt = { ...fd, ref_no: res.ref_no || ('ADM-' + code) };
+        toast(state.lang === 'bn' ? 'ভর্তি আবেদন সফলভাবে জমা হয়েছে!' : 'Admission application submitted!');
+        render();
+      } catch (err) { toast(err.message || 'Failed to submit admission'); }
+    }
+
+    async function checkPublicAdmissionStatus(e, code) {
+      e.preventDefault();
+      try {
+        const fd = Object.fromEntries(new FormData(e.target));
+        const res = await api(`/api/public/admission-status/${encodeURIComponent(code)}`, { method: 'POST', body: JSON.stringify(fd) });
+        state.publicAdmStatusResult = res;
+        render();
+      } catch (err) {
+        state.publicAdmStatusResult = null;
+        toast(err.message || 'Application not found');
+      }
+    }
+
+    function exportAdmissionsCsv() {
+      const d = state.tenant || {};
+      const code = d.institute?.code || 'INST';
+      const list = d.admissions || [];
+      downloadCsv(`Institute360_${code}_Admissions_${todayISO()}.csv`,
+        ['RefNo', 'ApplicantName', 'FatherName', 'MotherName', 'DOB', 'BirthRegNo', 'Gender', 'BloodGroup', 'Religion', 'Class', 'Shift', 'Group', 'Boarding', 'LillahOrphan', 'GuardianPhone', 'GuardianNID', 'Occupation', 'PresentAddress', 'PermanentAddress', 'PreviousSchool', 'PreviousResult', 'FeeMethod', 'FeeTrxID', 'Status', 'CreatedAt'],
+        list.map(x => [
+          `ADM-${code}-${x.id}`, x.applicant_name, x.father_name || '', x.mother_name || '',
+          x.dob || '', x.birth_reg_no || '', x.gender || '', x.blood_group || '', x.religion || '',
+          x.class_name || '', x.shift_name || 'Morning', x.study_group || 'General',
+          x.boarding_type || 'day', x.lillah_orphan || 'no', x.guardian_phone || '',
+          x.guardian_nid || '', x.guardian_occupation || '', x.address || '',
+          x.permanent_address || '', x.previous_school || '', x.previous_result || '',
+          x.admission_fee_method || '', x.admission_fee_trx || '', x.status || 'pending', x.created_at || ''
+        ])
+      );
+    }
+
+    function printPublicAdmissionAdmitCard() {
+      const rcp = state.publicAdmReceipt;
+      const inst = state.publicAdmData?.institute || {};
+      if (!rcp) return;
+      const qrUri = typeof makeQrDataUri === 'function' ? makeQrDataUri(`${window.location.origin}/?admission=${encodeURIComponent(inst.code || '')}&ref=${encodeURIComponent(rcp.ref_no || '')}`) : '';
+      const win = window.open('', '_blank', 'width=850,height=700');
+      if (!win) return toast('Please allow popups to print Admit Card.');
+      win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Admission Admit Card - ${esc(rcp.ref_no)}</title>
+        <style>
+          @page { size: A5 landscape; margin: 10mm; }
+          body { font-family: 'Segoe UI', Arial, sans-serif; color: #0F172A; margin: 0; font-size: 12px; }
+          .card-box { border: 2.5px solid #0A2647; border-radius: 10px; padding: 14px 18px; position: relative; }
+          .hdr { display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1B8A2F; padding-bottom:8px; margin-bottom:12px; }
+          .hdr h1 { margin:0; font-size:17px; color:#0A2647; }
+          .badge-title { display:inline-block; background:#0A2647; color:#fff; padding:4px 12px; border-radius:999px; font-weight:800; font-size:11px; letter-spacing:0.05em; }
+          .grid { display:flex; justify-content:space-between; gap:14px; }
+          .info { flex:1; line-height:1.75; }
+          .photo-col { width:92px; text-align:center; }
+          .photo-col img.stu { width:84px; height:98px; object-fit:cover; border:2px solid #0A2647; border-radius:6px; margin-bottom:6px; }
+          .photo-col img.qr { width:66px; height:66px; border:1px solid #CBD5E1; padding:2px; border-radius:4px; }
+          .rules { margin-top:10px; padding:8px 10px; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; font-size:10.5px; color:#334155; }
+          .sigs { display:flex; justify-content:space-between; margin-top:26px; }
+          .sig { border-top:1px solid #334155; width:160px; text-align:center; padding-top:4px; font-size:10.5px; }
+          .no-print { text-align:right; margin-bottom:8px; }
+          @media print { .no-print { display:none; } }
+        </style>
+      </head><body>
+        <div class="no-print"><button onclick="window.print()" style="background:#0A2647;color:#fff;border:none;padding:7px 14px;border-radius:6px;cursor:pointer;font-weight:700;">Print / Save Admit Card (PDF)</button></div>
+        <div class="card-box">
+          <div class="hdr">
+            <div>
+              <h1>${esc(inst.name_en || 'Institute360')}</h1>
+              <div style="font-size:11px;color:#475569;">${esc(inst.address || '')}${inst.phone ? ' • ' + esc(inst.phone) : ''}</div>
+            </div>
+            <div style="text-align:right;">
+              <span class="badge-title">ADMISSION TEST ADMIT CARD</span>
+              <div style="font-size:11px;margin-top:4px;font-weight:700;color:#1B8A2F;">Ref / Roll: ${esc(rcp.ref_no)}</div>
+            </div>
+          </div>
+          <div class="grid">
+            <div class="info">
+              <div><strong>Applicant Name:</strong> ${esc(rcp.applicant_name)} (${esc(rcp.gender || 'Male')})</div>
+              <div><strong>Father / Mother:</strong> ${esc(rcp.father_name || '-')} / ${esc(rcp.mother_name || '-')}</div>
+              <div><strong>Applying Class:</strong> ${esc(rcp.class_name)} • <strong>Shift:</strong> ${esc(rcp.shift_name || 'Morning')} • <strong>Group:</strong> ${esc(rcp.study_group || 'General')}</div>
+              <div><strong>DOB / Birth Reg:</strong> ${esc(rcp.dob || '-')} ${rcp.birth_reg_no ? ' • BRN: ' + esc(rcp.birth_reg_no) : ''}</div>
+              <div><strong>Guardian Phone:</strong> ${esc(rcp.guardian_phone)} • <strong>Boarding:</strong> ${esc(rcp.boarding_type || 'day')}</div>
+            </div>
+            <div class="photo-col">
+              ${rcp.photo_data ? `<img class="stu" src="${rcp.photo_data}" alt="Photo" />` : `<div style="width:84px;height:98px;border:1.5px dashed #94A3B8;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#64748B;margin:0 auto 6px;">PHOTO</div>`}
+              ${qrUri ? `<img class="qr" src="${qrUri}" alt="QR" />` : ''}
+            </div>
+          </div>
+          <div class="rules">
+            <strong>Instructions:</strong> Please bring this Admit Card and a photocopy of the Birth Registration Certificate on the Admission Test / Interview day. Arrive at least 20 minutes before the scheduled time.
+          </div>
+          <div class="sigs">
+            <div class="sig">Applicant / Guardian Signature</div>
+            <div class="sig">${esc(inst.principal_title || 'Principal / Head')}</div>
+          </div>
+        </div>
+      </body></html>`);
+      win.document.close();
+      setTimeout(() => { try { win.print(); } catch {} }, 350);
+    }
+
     async function submitOnlineAdmission(e, code, key) {
       e.preventDefault();
       try {
@@ -4787,10 +5034,44 @@
       } catch (err) { toast(err.message); }
     }
 
+    function buildAdmissionWaUrl(stName, clsName, rollNo, stuUid, gPhone) {
+      const inst = state.tenant?.institute || {};
+      const instName = state.lang === 'bn' ? (inst.name_bn || inst.name_en || 'Institute360') : (inst.name_en || 'Institute360');
+      const waPhone = formatBdWaPhone(gPhone || '');
+      const portalUrl = window.location.origin;
+      const msg = state.lang === 'bn'
+        ? `আসসালামু আলাইকুম, অভিনন্দন! ${instName}-এ ${stName}-এর ভর্তি (${clsName}) অনুমোদিত হয়েছে। রোল নম্বর: ${formatRoll(rollNo)}, স্টুডেন্ট আইডি: ${stuUid}। অভিভাবক পোর্টাল: ${portalUrl} (প্রতিষ্ঠান কোড: ${inst.code || ''})`
+        : `Assalamu Alaikum! Congratulations, ${stName}'s admission to ${instName} (${clsName}) is APPROVED. Roll: ${formatRoll(rollNo)}, Student ID: ${stuUid}. Parent Portal: ${portalUrl} (Code: ${inst.code || ''})`;
+      return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
+    }
+    function sendAdmissionApprovalWhatsApp(admId) {
+      const d = state.tenant || {};
+      const adm = (d.admissions || []).find(x => Number(x.id) === Number(admId));
+      if (!adm) return;
+      const st = (d.students || []).find(s => s.name === adm.applicant_name && s.guardian_phone === adm.guardian_phone) || {};
+      const url = buildAdmissionWaUrl(adm.applicant_name, adm.class_name, st.roll_no || '01', st.student_uid || ('ADM-' + adm.id), adm.guardian_phone);
+      window.open(url, '_blank', 'noopener');
+    }
     async function admissionAction(id, action) {
-      await api('/api/tenant/admissions/action', { method: 'POST', body: JSON.stringify({ id, action }) });
+      const res = await api('/api/tenant/admissions/action', { method: 'POST', body: JSON.stringify({ id, action }) });
       await loadTenant();
-      toast(action === 'approve' ? 'Enrolled as Student!' : 'Updated!');
+      if (action === 'approve' && res?.approved_student) {
+        const s = res.approved_student;
+        const waUrl = buildAdmissionWaUrl(s.name, s.class_name, s.roll_no, s.student_uid, s.guardian_phone);
+        const isBn = state.lang === 'bn';
+        showModal(isBn ? 'ভর্তি অনুমোদন সম্পন্ন!' : 'Admission Approved!', `
+          <div style="text-align:center;display:flex;flex-direction:column;gap:12px;">
+            <div style="padding:12px;border-radius:10px;background:#F0FDF4;border:1px solid #BBF7D0;color:#15803D;font-size:0.9rem;">
+              <strong>${esc(s.name)}</strong> (${esc(s.class_name)})<br>
+              Roll: <strong>${esc(formatRoll(s.roll_no))}</strong> • ID: <code>${esc(s.student_uid)}</code>${s.admission_receipt_no ? `<br><small style="color:#0A2647;">Auto Fee Receipt Created: <code>${esc(s.admission_receipt_no)}</code></small>` : ''}
+            </div>
+            <a class="btn btn-success" target="_blank" rel="noopener" href="${esc(waUrl)}" onclick="closeModal()">${ico('phone')} ${isBn ? 'অভিভাবককে হোয়াটসঅ্যাপ মেসেজ পাঠান' : 'Send WhatsApp Confirmation to Parent'}</a>
+            <button class="btn btn-outline btn-sm" onclick="closeModal()">${isBn ? 'বন্ধ করুন' : 'Close'}</button>
+          </div>
+        `);
+      } else {
+        toast(action === 'approve' ? 'Enrolled as Student!' : 'Updated!');
+      }
     }
 
     async function saveIntegrationSettings(e) {
@@ -7252,6 +7533,11 @@ $inst = $data['institute'];
           const rh = await api('/api/public/resolve-host?host=' + encodeURIComponent(window.location.hostname));
           if (rh?.matched && rh.code) { await openMicroSite(rh.code); return; }
         } catch {}
+      }
+      const admCode = qp.get('admission') || qp.get('apply');
+      if (admCode) {
+        await openPublicAdmission(admCode);
+        return;
       }
       if (qp.get('site')) {
         await openMicroSite(qp.get('site'));
