@@ -400,7 +400,7 @@ async function checkPlanFeature(db, inst, featureKey, userRole = '') {
   return { ok: true, plan };
 }
 
-async function validatePromoCode(db, rawCode, baseAmount) {
+async function validatePromoCode(db, rawCode, baseAmount, planCode = '') {
   const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   if (!code) return { ok: false, error: 'Promo code is empty.' };
   const p = await db.prepare('SELECT * FROM promo_codes WHERE upper(code) = ?').bind(code).first();
@@ -409,6 +409,12 @@ async function validatePromoCode(db, rawCode, baseAmount) {
   if (p.expires_at && p.expires_at < todayISO()) return { ok: false, error: 'This promo code has expired.' };
   if (Number(p.max_uses || 0) > 0 && Number(p.used_count || 0) >= Number(p.max_uses)) {
     return { ok: false, error: 'This promo code has reached its maximum usage limit.' };
+  }
+  const targetPlan = String(p.applicable_plan || 'ALL').trim().toLowerCase();
+  const selPlan = String(planCode || '').trim().toLowerCase();
+  if (targetPlan && targetPlan !== 'all' && selPlan && selPlan !== targetPlan) {
+    const planLabel = targetPlan === 'enterprise' ? 'Unlimited Pro' : (targetPlan === 'standard' ? 'Standard Plan' : 'Starter Plan');
+    return { ok: false, error: `Promo code ${p.code} is only valid for ${planLabel}.` };
   }
   const base = Math.max(0, Number(baseAmount || 0));
   let disc = 0;
@@ -419,7 +425,7 @@ async function validatePromoCode(db, rawCode, baseAmount) {
     disc = Math.round((base * pct) / 100);
   }
   const finalBase = Math.max(100, base - disc);
-  return { ok: true, promo: p, code: p.code, discount_type: p.discount_type, discount_value: Number(p.discount_value || 0), discount_amount: disc, final_base: finalBase };
+  return { ok: true, promo: p, code: p.code, applicable_plan: p.applicable_plan || 'ALL', discount_type: p.discount_type, discount_value: Number(p.discount_value || 0), discount_amount: disc, final_base: finalBase };
 }
 
 async function sendOwnerAlert(db, title, details) {
@@ -530,7 +536,8 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE users ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ADD COLUMN assigned_class TEXT DEFAULT 'ALL'`,
     `ALTER TABLE promo_codes ADD COLUMN partner_name TEXT DEFAULT ''`,
-    `ALTER TABLE promo_codes ADD COLUMN commission_percent REAL NOT NULL DEFAULT 0`
+    `ALTER TABLE promo_codes ADD COLUMN commission_percent REAL NOT NULL DEFAULT 0`,
+    `ALTER TABLE promo_codes ADD COLUMN applicable_plan TEXT DEFAULT 'ALL'`
   ];
   for (const sql of alters) { try { await db.prepare(sql).run(); } catch {} }
   const indexes = [
@@ -546,7 +553,7 @@ async function ensureDbInitialized(db, env = {}) {
     `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at)`,
     `CREATE TABLE IF NOT EXISTS trash_bin (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, entity_type TEXT NOT NULL, record_id INTEGER NOT NULL, title TEXT DEFAULT '', record_json TEXT NOT NULL, delete_reason TEXT DEFAULT '', deleted_by_email TEXT DEFAULT '', deleted_by_name TEXT DEFAULT '', deleted_at TEXT DEFAULT (datetime('now')), expires_at TEXT NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS idx_trash_inst ON trash_bin (institute_id, expires_at DESC)`,
-    `CREATE TABLE IF NOT EXISTS promo_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, discount_type TEXT NOT NULL DEFAULT 'percent', discount_value REAL NOT NULL DEFAULT 10, max_uses INTEGER NOT NULL DEFAULT 0, used_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT DEFAULT '', note TEXT DEFAULT '', partner_name TEXT DEFAULT '', commission_percent REAL NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE TABLE IF NOT EXISTS promo_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, discount_type TEXT NOT NULL DEFAULT 'percent', discount_value REAL NOT NULL DEFAULT 10, max_uses INTEGER NOT NULL DEFAULT 0, used_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT DEFAULT '', note TEXT DEFAULT '', partner_name TEXT DEFAULT '', commission_percent REAL NOT NULL DEFAULT 0, applicable_plan TEXT DEFAULT 'ALL', is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))`,
     `CREATE INDEX IF NOT EXISTS idx_promo_code ON promo_codes (code, is_active)`,
     `CREATE TABLE IF NOT EXISTS partner_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, promo_id INTEGER NOT NULL, promo_code TEXT NOT NULL, partner_name TEXT DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', paid_date TEXT NOT NULL, paid_by TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`
   ];
@@ -1041,6 +1048,10 @@ async function getOnlineChargePct(db) {
   } catch { return 1.5; }
 }
 
+function genPayRef(prefix = 'PAY') {
+  return `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
+}
+
 function calcOnlinePayment(base, pct = 1.5) {
   const b = Math.max(0, Number(base || 0));
   const p = Number.isFinite(Number(pct)) && Number(pct) >= 0 ? Number(pct) : 1.5;
@@ -1106,7 +1117,7 @@ async function handleApi(request, env, url, path) {
     const key = apiKey || String(body.api_key || '').trim();
     if (!key) return jsonRes({ error: 'Missing X-API-Key.' }, 401);
     const inst = await db.prepare('SELECT * FROM institutes WHERE api_key = ?').bind(key).first();
-    const chk = await checkIntegrationAllowed(db, inst);
+    const chk = await checkLicenseActive(db, inst);
     if (!chk.ok) return jsonRes({ error: chk.reason }, 403);
     const records = Array.isArray(body.records) ? body.records : [body];
     let processed = 0, duplicates = 0, unmatched = 0;
@@ -1271,7 +1282,7 @@ async function handleApi(request, env, url, path) {
     if (admFeeTrx && admFeeBase > 0 && admFeeMethod) {
       if (await isDuplicateTrxId(db, admFeeTrx)) return jsonRes({ error: 'This Transaction ID has already been used.' }, 409);
       const pct = (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db);
-      chargeBreakdown = calcOnlineTotal(admFeeBase, pct);
+      chargeBreakdown = calcOnlinePayment(admFeeBase, pct);
       const pRef = genPayRef('ADM');
       await db.prepare(`INSERT INTO payments (payment_ref, institute_id, payment_category, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, 'admission_fee', ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
         .bind(pRef, inst.id, chargeBreakdown.base_amount, chargeBreakdown.charge_percent, chargeBreakdown.charge_amount, chargeBreakdown.total_amount, admFeeMethod, admFeeTrx, gPhone, `Admission ${refNo} (${appName}) | Base ৳${chargeBreakdown.base_amount} + ${chargeBreakdown.charge_percent}% (৳${chargeBreakdown.charge_amount}) = ৳${chargeBreakdown.total_amount}`).run();
@@ -1464,7 +1475,7 @@ async function handleApi(request, env, url, path) {
     if (hasPayment) {
       let baseAmount = b.billing_cycle === 'yearly' ? (plan?.price_yearly || 15000) : (plan?.price_monthly || 1500);
       if (b.promo_code && String(b.promo_code).trim()) {
-        const pr = await validatePromoCode(db, b.promo_code, baseAmount);
+        const pr = await validatePromoCode(db, b.promo_code, baseAmount, plan?.code || 'starter');
         if (pr.ok) {
           baseAmount = pr.final_base;
           promoTag = `[PROMO:${pr.code} -৳${pr.discount_amount}] `;
@@ -1472,7 +1483,7 @@ async function handleApi(request, env, url, path) {
         }
       }
       const pct = await getOnlineChargePct(db);
-      const calc = calcOnlineTotal(baseAmount, pct);
+      const calc = calcOnlinePayment(baseAmount, pct);
       const pRef = genPayRef('SUB');
       await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, trx_id, sender_phone, status, note) VALUES (?, ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'under_review', ?)`)
         .bind(pRef, instId, userRes.meta?.last_row_id || null, plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.payment_method || 'bKash'), String(b.trx_id).trim(), String(b.sender_phone || b.phone || ''), `${promoTag}Initial signup | Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount}`).run();
@@ -1489,11 +1500,12 @@ async function handleApi(request, env, url, path) {
   if (path === '/api/public/promo-check' && method === 'GET') {
     const code = url.searchParams.get('code') || '';
     const amount = Number(url.searchParams.get('amount') || 0);
-    const res = await validatePromoCode(db, code, amount);
+    const planCode = url.searchParams.get('plan_code') || '';
+    const res = await validatePromoCode(db, code, amount, planCode);
     if (!res.ok) return jsonRes({ error: res.error }, 400);
     const pct = await getOnlineChargePct(db);
-    const calc = calcOnlineTotal(res.final_base, pct);
-    return jsonRes({ ok: true, code: res.code, discount_type: res.discount_type, discount_value: res.discount_value, discount_amount: res.discount_amount, final_base: res.final_base, note: res.promo.note || '', ...calc });
+    const calc = calcOnlinePayment(res.final_base, pct);
+    return jsonRes({ ok: true, code: res.code, applicable_plan: res.applicable_plan, discount_type: res.discount_type, discount_value: res.discount_value, discount_amount: res.discount_amount, final_base: res.final_base, note: res.promo.note || '', ...calc });
   }
 
   if (path === '/api/public/inquiry' && method === 'POST') {
@@ -1757,7 +1769,7 @@ async function handleApi(request, env, url, path) {
       if (baseAmt <= 0) return jsonRes({ error: 'Valid base amount is required.' }, 400);
     }
     if (b.promo_code && String(b.promo_code).trim()) {
-      const pr = await validatePromoCode(db, b.promo_code, baseAmt);
+      const pr = await validatePromoCode(db, b.promo_code, baseAmt, plan?.code || 'starter');
       if (!pr.ok) return jsonRes({ error: pr.error }, 400);
       baseAmt = pr.final_base;
       noteStr = `[PROMO:${pr.code} -৳${pr.discount_amount}] ` + noteStr;
@@ -2216,8 +2228,9 @@ async function handleApi(request, env, url, path) {
       const note = String(b.note || '').trim().slice(0, 160);
       const partnerName = String(b.partner_name || '').trim().slice(0, 120);
       const commPct = Math.min(50, Math.max(0, Number(b.commission_percent || 0)));
-      await db.prepare(`INSERT INTO promo_codes (code, discount_type, discount_value, max_uses, expires_at, note, partner_name, commission_percent, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_type=excluded.discount_type, discount_value=excluded.discount_value, max_uses=excluded.max_uses, expires_at=excluded.expires_at, note=excluded.note, partner_name=excluded.partner_name, commission_percent=excluded.commission_percent, is_active=1`)
-        .bind(code, dType, dVal, maxUses, exp, note, partnerName, commPct).run();
+      const appPlan = ['ALL', 'starter', 'standard', 'enterprise'].includes(String(b.applicable_plan || 'ALL')) ? String(b.applicable_plan || 'ALL') : 'ALL';
+      await db.prepare(`INSERT INTO promo_codes (code, discount_type, discount_value, max_uses, expires_at, note, partner_name, commission_percent, applicable_plan, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT(code) DO UPDATE SET discount_type=excluded.discount_type, discount_value=excluded.discount_value, max_uses=excluded.max_uses, expires_at=excluded.expires_at, note=excluded.note, partner_name=excluded.partner_name, commission_percent=excluded.commission_percent, applicable_plan=excluded.applicable_plan, is_active=1`)
+        .bind(code, dType, dVal, maxUses, exp, note, partnerName, commPct, appPlan).run();
       await logAudit(db, user.email, user.role, 'PROMO_CODE_SAVED', `${code} (${dType === 'fixed' ? '৳' + dVal : dVal + '%'})`, request);
       return jsonRes({ ok: true, code });
     }
