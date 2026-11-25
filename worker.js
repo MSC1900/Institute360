@@ -946,6 +946,8 @@ async function seedRichDemoData(db) {
       await db.prepare(`INSERT INTO expenses (institute_id, category, title, amount, expense_date, method, note) VALUES (?, 'Boarding Mess', 'মাসিক বোর্ডিং বাজার ও গ্যাস বিল', 22500, ?, 'Cash', 'চাল, ডাল ও সবজি ক্রয়')`).bind(instId, today).run();
       await db.prepare(`INSERT INTO notices (institute_id, title, body, audience, notice_date, is_pinned) VALUES (?, 'বার্ষিক হিফজ খতম ও দোয়া মাহফিল', 'আগামী ১৫ ডিসেম্বর ২০২৬ বাদ আসর মাদরাসা প্রাঙ্গণে বার্ষিক পাগড়ি প্রদান ও দোয়া মাহফিল অনুষ্ঠিত হবে। সকল অভিভাবকবৃন্দকে উপস্থিত থাকার অনুরোধ করা হলো।', 'all', ?, 1)`).bind(instId, today).run();
       await db.prepare(`INSERT INTO routines (institute_id, class_name, day_name, period_no, time_slot, subject, teacher_name, room_no) VALUES (?, 'Hifz Department', 'Sunday', 1, '05:30 - 07:30', 'ফজরের পর সবক শোনা', 'Hafez Maulana Ibrahim', 'Room 101')`).bind(instId).run();
+      await db.prepare(`INSERT INTO homework (institute_id, class_name, subject, title, details, due_date, teacher_name) VALUES (?, 'Hifz Department', 'Hifzul Quran & Tajweed', 'পারা ১২ (সবকী ও আমুখতা রিভিশন)', 'মাখরাজ ও গুন্নাহসহ পারা ১২ সম্পূর্ণ মুখস্থ করে আগামীকাল ফজরের পর শোনাতে হবে।', ?, 'Hafez Maulana Ibrahim')`).bind(instId, addDaysISO(today, 2)).run();
+      await db.prepare(`INSERT INTO homework (institute_id, class_name, subject, title, details, due_date, teacher_name) VALUES (?, 'Nazera Department', 'Tajweed & Masail', 'সুরাহ ইয়াসিন তিলাওয়াত ও ওযুর ফরজ মুখস্থ', 'সঠিক তাজবিদসহ সুরাহ ইয়াসিন প্রথম রুকু ও ওযুর ৪ ফরজ অনুশীলন।', ?, 'Qari Mahmudul Hasan')`).bind(instId, addDaysISO(today, 3)).run();
       summary.qawmi = { code: 'QWM303', students: sIds.length, teachers: 3 };
     } else {
       const s1 = await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, guardian_phone, class_name, section, roll_no, gender, blood_group, admission_date, monthly_fee) VALUES (?, 'ALI-2026-001', 'Mahfuzur Rahman', 'Hafez Nurul Amin', '01713000333', 'Dakhil 10', 'General', '01', 'Male', 'A+', ?, 1000)`).bind(instId, today).run();
@@ -1262,6 +1264,15 @@ async function handleApi(request, env, url, path) {
     delete safeInstitute.api_key; delete safeInstitute.sms_api_key;
     const csrfTok = genApiKey('csrf_');
     const isHttps = url.protocol === 'https:';
+    if (inst && inst.code === 'QWM303') {
+      try {
+        const hwCnt = (await db.prepare('SELECT COUNT(*) as c FROM homework WHERE institute_id = ?').bind(inst.id).first())?.c || 0;
+        if (hwCnt === 0) {
+          await db.prepare(`INSERT INTO homework (institute_id, class_name, subject, title, details, due_date, teacher_name) VALUES (?, 'Hifz Department', 'Hifzul Quran & Tajweed', 'পারা ১২ (সবকী ও আমুখতা রিভিশন)', 'মাখরাজ ও গুন্নাহসহ পারা ১২ সম্পূর্ণ মুখস্থ করে আগামীকাল ফজরের পর শোনাতে হবে।', ?, 'Hafez Maulana Ibrahim')`).bind(inst.id, addDaysISO(todayISO(), 2)).run();
+          await db.prepare(`INSERT INTO homework (institute_id, class_name, subject, title, details, due_date, teacher_name) VALUES (?, 'Nazera Department', 'Tajweed & Masail', 'সুরাহ ইয়াসিন তিলাওয়াত ও ওযুর ফরজ মুখস্থ', 'সঠিক তাজবিদসহ সুরাহ ইয়াসিন প্রথম রুকু ও ওযুর ৪ ফরজ অনুশীলন।', ?, 'Qari Mahmudul Hasan')`).bind(inst.id, addDaysISO(todayISO(), 3)).run();
+        }
+      } catch {}
+    }
     return jsonRes({ token, csrf_token: csrfTok, user: safeUser, institute: safeInstitute }, 200, makeSessionCookies(token, csrfTok, isHttps));
   }
 
