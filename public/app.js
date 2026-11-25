@@ -230,7 +230,7 @@
       qawmi: ['Noorani', 'Nazera', 'Hifz Department', 'Mizan', 'Nahbemir', 'Hidayatunnahu', 'Kafiya', 'Sharhe Jami', 'Jalalain', 'Mishkat', 'Dawra-e-Hadith']
     };
 
-    const SECRET_ADMIN_GATE = 'i360.master';
+    const SECRET_ADMIN_GATE = 'offline-demo-only-gate';
     const DIVISIONS = ['Chattogram', 'Dhaka', 'Rajshahi', 'Khulna', 'Sylhet', 'Barishal', 'Rangpur', 'Mymensingh'];
 
 
@@ -285,7 +285,7 @@
       mode: 'cloud', // 'cloud' | 'local'
       token: localStorage.getItem('i360_token') || '',
       user: JSON.parse(localStorage.getItem('i360_user') || 'null'),
-      billingCycle: 'monthly',
+      billingCycle: 'yearly',
       view: 'landing', // 'landing' | 'superadmin' | 'tenant' | 'portal'
       tab: 'overview',
       pub: { plans: [], settings: {}, stats: { institutes: 3, students: 4 } },
@@ -383,12 +383,12 @@
           { id: 3, code: 'enterprise', name_en: 'Unlimited Pro', name_bn: 'আনলিমিটেড প্রো (Unlimited Pro)', price_monthly: 5500, price_yearly: 55000, max_students: 10000, max_teachers: 500, features_en: 'Everything in Standard|Up to 10,000 Students|Up to 500 Teachers|Multi-branch Management|Advanced Analytics|Priority Support|API Integration', features_bn: 'Standard-এর সব সুবিধা|সর্বোচ্চ ১০,০০০ শিক্ষার্থী (Up to 10,000 Students)|সর্বোচ্চ ৫০০ শিক্ষক (Up to 500 Teachers)|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (Multi-branch Management)|অ্যাডভান্সড অ্যানালিটিক্স (Advanced Analytics)|প্রায়োরিটি সাপোর্ট (Priority Support)|API ইন্টিগ্রেশন (API Integration)', is_active: 1 }
         ],
         institutes: [
-          { id: 1, code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল', type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com', address: 'Agrabad, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Md. Kamrul Hasan', principal_title: 'Headmaster', signature_data: '', plan_id: 2, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_live_sch101demo998877', allowed_domains: '*', integration_enabled: 1, custom_domain: 'portal.ctgmodelschool.edu.bd', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.' },
-          { id: 2, code: 'ALI202', name_en: 'Baitul Hikmah Alia Madrasha', name_bn: 'বায়তুল হিকমাহ আলিয়া মাদরাসা', type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com', address: 'Muradpur, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Maulana Abdul Karim', principal_title: 'Principal (অধ্যক্ষ)', signature_data: '', plan_id: 2, billing_cycle: 'monthly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 30), api_key: 'i360_live_ali202demo665544', allowed_domains: '*', integration_enabled: 1, custom_domain: '', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।' },
-          { id: 3, code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা', type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com', address: 'Hathazari, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Mufti Abdur Rahman', principal_title: 'Muhtamim (মুহতামিম)', signature_data: '', plan_id: 3, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_live_qwm303demo332211', allowed_domains: '*', integration_enabled: 1, custom_domain: 'jamia.darulquran.org', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।' }
+          { id: 1, code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল', type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com', address: 'Agrabad, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Md. Kamrul Hasan', principal_title: 'Headmaster', signature_data: '', plan_id: 2, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_local_demo_sch101', allowed_domains: '*', integration_enabled: 1, custom_domain: 'portal.ctgmodelschool.edu.bd', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.' },
+          { id: 2, code: 'ALI202', name_en: 'Baitul Hikmah Alia Madrasha', name_bn: 'বায়তুল হিকমাহ আলিয়া মাদরাসা', type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com', address: 'Muradpur, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Maulana Abdul Karim', principal_title: 'Principal (অধ্যক্ষ)', signature_data: '', plan_id: 2, billing_cycle: 'monthly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 30), api_key: 'i360_local_demo_ali202', allowed_domains: '*', integration_enabled: 1, custom_domain: '', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।' },
+          { id: 3, code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা', type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com', address: 'Hathazari, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Mufti Abdur Rahman', principal_title: 'Muhtamim (মুহতামিম)', signature_data: '', plan_id: 3, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_local_demo_qwm303', allowed_domains: '*', integration_enabled: 1, custom_domain: 'jamia.darulquran.org', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।' }
         ],
         users: [
-          { id: 1, institute_id: null, role: 'superadmin', name: 'Institute360 Super Admin', email: 'superadmin@institute360.com', phone: '01700000000', password: 'Admin@360', status: 'active' },
+          { id: 1, institute_id: null, role: 'superadmin', name: 'Institute360 Super Admin', email: 'superadmin@offline.demo', phone: '', password: 'OfflineDemoOnly!360', status: 'active' },
           { id: 2, institute_id: 1, role: 'admin', name: 'Md. Kamrul Hasan', email: 'school@demo.com', phone: '01811223344', password: 'demo123', status: 'active' },
           { id: 3, institute_id: 2, role: 'admin', name: 'Maulana Abdul Karim', email: 'alia@demo.com', phone: '01711223344', password: 'demo123', status: 'active' },
           { id: 4, institute_id: 3, role: 'admin', name: 'Mufti Abdur Rahman', email: 'qawmi@demo.com', phone: '01911223344', password: 'demo123', status: 'active' }
@@ -1775,6 +1775,47 @@
               `;
             }).join('')}
           </div>
+          <div class="card" style="margin-top:22px;padding:18px;">
+            <h3 style="margin:0 0 12px;color:var(--navy);text-align:center;">${state.lang==='bn' ? 'প্ল্যান তুলনা টেবিল (Starter বনাম Standard বনাম Unlimited Pro)' : 'Compare All Plans Side-by-Side'}</h3>
+            <div class="table-wrap" style="box-shadow:none;border:1px solid #E2E8F0;">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="text-align:left;">${state.lang==='bn' ? 'সুবিধা / মডিউল' : 'Feature / Module'}</th>
+                    <th style="text-align:center;">Starter</th>
+                    <th style="text-align:center;background:#ECFDF5;color:#0A2647;">Standard (Popular)</th>
+                    <th style="text-align:center;">Unlimited Pro</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${[
+                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষার্থী':'Max Students', '250', '800', '10,000'],
+                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষক ও স্টাফ':'Max Teachers & Staff', '25', '70', '500'],
+                    [state.lang==='bn'?'বার্ষিক প্যাকেজে সাশ্রয় (২ মাস ফ্রি)':'Yearly Savings (2 Months Free)', '৳3,000/yr', '৳6,000/yr', '৳11,000/yr'],
+                    [state.lang==='bn'?'শিক্ষার্থী ও শিক্ষক ব্যবস্থাপনা':'Student & Teacher Management', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'ডিজিটাল হাজিরা (2D ফেস-আনলক ও GPS)':'Attendance (2D Face-Unlock & GPS)', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'ফি আদায় ও QR রসিদ':'Fees & QR Receipts', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'বেসিক পরীক্ষা ও ফলাফল':'Basic Examination & Reports', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'অ্যাকাউন্টিং ও বাল্ক বেতন-বোনাস পেরোল':'Accounting & Bulk Payroll', '—', '✓', '✓'],
+                    [state.lang==='bn'?'অনলাইন ভর্তি ও অনুমোদন':'Online Admission', '—', '✓', '✓'],
+                    [state.lang==='bn'?'SMS ও হোয়াটসঅ্যাপ ইন্টিগ্রেশন':'SMS & WhatsApp Integration', '—', '✓', '✓'],
+                    [state.lang==='bn'?'অভিভাবক পোর্টাল ও A4 লেজার PDF':'Guardian Portal & A4 Ledger', '—', '✓', '✓'],
+                    [state.lang==='bn'?'অ্যাডভান্সড রিপোর্ট ও ফুল ব্যাকআপ':'Advanced Reports & Full Backup', '—', '✓', '✓'],
+                    [state.lang==='bn'?'মাল্টি-ব্রাঞ্চ ও কাস্টম ডোমেইন':'Multi-branch & Custom Domain', '—', '—', '✓'],
+                    [state.lang==='bn'?'অ্যাডভান্সড অ্যানালিটিক্স ও অডিট':'Advanced Analytics & Audit', '—', '—', '✓'],
+                    [state.lang==='bn'?'API ইন্টিগ্রেশন ও ২৪/৭ প্রায়োরিটি সাপোর্ট':'API Integration & Priority Support', '—', '—', '✓']
+                  ].map(([lbl, c1, c2, c3]) => `
+                    <tr>
+                      <td style="font-weight:600;color:var(--navy);">${lbl}</td>
+                      <td style="text-align:center;color:${c1==='—'?'#94A3B8':'#15803D'};font-weight:${c1==='—'?'400':'700'};">${c1}</td>
+                      <td style="text-align:center;background:#F0FDF4;color:${c2==='—'?'#94A3B8':'#15803D'};font-weight:${c2==='—'?'400':'700'};">${c2}</td>
+                      <td style="text-align:center;color:${c3==='—'?'#94A3B8':'#0A2647'};font-weight:700;">${c3}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
           <div class="card" style="margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:#F8FAFC;">
             <div>
               <h3 style="margin-bottom:4px;">${state.lang==='bn' ? 'প্রতি-শিক্ষার্থী (Per-Student) কাস্টম প্ল্যান প্রয়োজন?' : 'Need a Per-Student Custom Plan?'}</h3>
@@ -2512,6 +2553,8 @@
           <div class="panel-header">
             <h2>${ico('check')} ${t('attendance')}</h2>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-success btn-sm" onclick="openFaceUnlockAttendanceModal()">${ico('shield')} ${state.lang==='bn'?'2D ফেস-আনলক হাজিরা (Live Camera)':'2D Face-Unlock Attendance'}</button>
+              <button class="btn btn-outline btn-sm" onclick="openFaceGpsAuditModal()">${ico('printer')} ${state.lang==='bn'?'ফেস ও GPS অডিট রিপোর্ট':'Face & GPS Audit'}</button>
               <button class="btn btn-outline btn-sm" onclick="printMonthlyStudentAttendance()">${ico('print')} ${state.lang==='bn'?'মাসিক শিক্ষার্থী রিপোর্ট':'Monthly Student Report'}</button>
               <button class="btn btn-outline btn-sm" onclick="printMonthlyStaffAttendance()">${ico('print')} ${state.lang==='bn'?'মাসিক স্টাফ হাজিরা রিপোর্ট':'Monthly Staff Report'}</button>
               <button class="btn btn-success btn-sm" onclick="openStaffSelfieCheckinModal()">${ico('camera')} ${state.lang==='bn'?'স্টাফ GPS ও সেলফি হাজিরা':'Staff GPS + Selfie Check-in'}</button>
@@ -3468,7 +3511,7 @@
         </div>
       `;
     }
-    function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
+    function closeModal() { if (typeof stopFaceUnlockCamera === 'function') stopFaceUnlockCamera(); document.getElementById('modalRoot').innerHTML = ''; }
 
     async function submit2faLogin(e) {
       e.preventDefault();
@@ -3781,6 +3824,7 @@
     }
 
     function openTeacherModal(tc = null) {
+      window._tempTeacherPhoto = tc?.photo_data || '';
       showModal(tc ? `${t('edit')}` : `+ ${t('teachers')}`, `
         <form onsubmit="saveTeacher(event)" style="display:flex;flex-direction:column;gap:12px;">
           <input type="hidden" name="id" value="${tc?.id || ''}" />
@@ -3789,7 +3833,13 @@
             <div class="field"><label>Designation</label><input class="input" name="designation" value="${esc(tc?.designation || 'Assistant Teacher')}" /></div>
             <div class="field"><label>Subject / Department</label><input class="input" name="subject" value="${esc(tc?.subject || '')}" /></div>
             <div class="field"><label>Phone</label><input class="input" name="phone" value="${esc(tc?.phone || '')}" /></div>
+            <div class="field"><label>Email</label><input class="input" type="email" name="email" value="${esc(tc?.email || '')}" /></div>
             <div class="field"><label>Basic Salary (৳)</label><input class="input" type="number" name="basic_salary" value="${tc?.basic_salary ?? 15000}" /></div>
+          </div>
+          <div class="field">
+            <label>${state.lang==='bn'?'শিক্ষক/স্টাফের ছবি (2D Face-Unlock হাজিরার জন্য)':'Teacher/Staff Photo (for 2D Face-Unlock Attendance)'}</label>
+            <input type="file" accept="image/*" capture="user" class="input" onchange="if(this.files[0])compressImageFile(this.files[0],220,d=>{window._tempTeacherPhoto=d;const p=document.getElementById('tcPhotoPrev');if(p){p.src=d;p.style.display='block';}})" />
+            <img id="tcPhotoPrev" src="${tc?.photo_data || ''}" style="${tc?.photo_data ? '' : 'display:none;'}width:64px;height:64px;border-radius:50%;object-fit:cover;margin-top:6px;border:2px solid var(--emerald);" />
           </div>
           <button class="btn btn-primary"> ${t('save')}</button>
         </form>
@@ -3798,6 +3848,7 @@
     async function saveTeacher(e) {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target));
+      fd.photo_data = window._tempTeacherPhoto || '';
       if (!fd.id) delete fd.id;
       await api('/api/tenant/teachers', { method: 'POST', body: JSON.stringify(fd) });
       closeModal(); await loadTenant(); toast('Saved!');
@@ -6329,6 +6380,405 @@ $inst = $data['institute'];
       </head><body>
         <div class="no-print"><button onclick="window.print()" style="background:#0A2647;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:700;">Print / Save All Payslips (PDF)</button></div>
         ${slipsHtml}
+      </body></html>`);
+      win.document.close();
+      setTimeout(() => { try { win.print(); } catch {} }, 350);
+    }
+
+    // =========================================================================
+    // v87: PURE-JS 2D FACE-UNLOCK LIVE CAMERA ATTENDANCE ENGINE (STRICT CSP SAFE)
+    // =========================================================================
+    window._faceStream = null;
+    window._faceTimer = null;
+    window._faceFacingMode = 'user';
+    window._facePrevFrame = null;
+    window._faceLastCandidate = { id: null, streak: 0 };
+    window._faceMarkedIds = new Set();
+
+    function stopFaceUnlockCamera() {
+      if (window._faceTimer) { clearInterval(window._faceTimer); window._faceTimer = null; }
+      if (window._faceStream) {
+        try { window._faceStream.getTracks().forEach(tr => tr.stop()); } catch {}
+        window._faceStream = null;
+      }
+      window._facePrevFrame = null;
+      window._faceLastCandidate = { id: null, streak: 0 };
+    }
+
+    function playFaceUnlockBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + 0.22);
+      } catch {}
+    }
+
+    function extractFace2DDescriptorFromCanvas(canvas) {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const W = 32, H = 32;
+      const imgData = ctx.getImageData(0, 0, W, H).data;
+      const gray = new Float32Array(W * H);
+      let sum = 0;
+      for (let i = 0; i < W * H; i++) {
+        const g = 0.299 * imgData[i * 4] + 0.587 * imgData[i * 4 + 1] + 0.114 * imgData[i * 4 + 2];
+        gray[i] = g;
+        sum += g;
+      }
+      const mean = sum / (W * H);
+      let varSum = 0;
+      for (let i = 0; i < W * H; i++) { const d = gray[i] - mean; varSum += d * d; }
+      const std = Math.sqrt(varSum / (W * H)) || 1;
+      // 16x16 illumination-normalized luma vector (256 dims)
+      const grid = new Float32Array(256);
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const v = (gray[(y*2)*W + (x*2)] + gray[(y*2)*W + (x*2+1)] + gray[(y*2+1)*W + (x*2)] + gray[(y*2+1)*W + (x*2+1)]) / 4;
+          grid[y * 16 + x] = (v - mean) / std;
+        }
+      }
+      // 4x4 spatial blocks x 16-bin 2D Local Binary Pattern (LBP) histogram (256 dims) for 2D facial geometry
+      const lbp = new Float32Array(256);
+      const offs = [[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]];
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const c = gray[y * W + x];
+          let code = 0;
+          for (let k = 0; k < 8; k++) {
+            if (gray[(y + offs[k][1]) * W + (x + offs[k][0])] >= c) code |= (1 << k);
+          }
+          const bx = Math.min(3, Math.floor(x / 8));
+          const by = Math.min(3, Math.floor(y / 8));
+          const bin = code & 15;
+          lbp[(by * 4 + bx) * 16 + bin] += 1;
+        }
+      }
+      return { grid, lbp, gray };
+    }
+
+    function cosineSim(a, b) {
+      let dot = 0, na = 0, nb = 0;
+      for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+      const denom = Math.sqrt(na) * Math.sqrt(nb);
+      return denom > 0 ? (dot / denom) : 0;
+    }
+
+    function compareFace2D(d1, d2) {
+      const simGrid = Math.max(0, (cosineSim(d1.grid, d2.grid) + 1) / 2);
+      const simLbp = Math.max(0, cosineSim(d1.lbp, d2.lbp));
+      return Math.round(((simGrid * 0.58) + (simLbp * 0.42)) * 100);
+    }
+
+    function loadImageDescriptor2D(dataUri) {
+      return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = 32; c.height = 32;
+          const ctx = c.getContext('2d');
+          const sw = img.width * 0.72, sh = img.height * 0.78;
+          const sx = (img.width - sw) / 2, sy = (img.height - sh) * 0.35;
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, 32, 32);
+          resolve(extractFace2DDescriptorFromCanvas(c));
+        };
+        img.onerror = () => resolve(null);
+        img.src = dataUri;
+      });
+    }
+
+    async function openFaceUnlockAttendanceModal() {
+      stopFaceUnlockCamera();
+      const d = state.tenant || {};
+      const isBn = state.lang === 'bn';
+      const targetType = state.attType === 'teacher' ? 'teacher' : 'student';
+      const rawList = targetType === 'student'
+        ? (d.students || []).filter(s => (!state.attClass || s.class_name === state.attClass) && s.photo_data)
+        : (d.teachers || []).filter(tc => tc.photo_data);
+      window._faceMarkedIds = new Set(
+        (d.attendance || []).filter(a => a.att_date === state.attDate && a.target_type === targetType && a.status === 'present').map(a => Number(a.target_id))
+      );
+
+      showModal(isBn ? '2D ফেস-আনলক লাইভ ক্যামেরা হাজিরা' : '2D Face-Unlock Live Camera Attendance', `
+        <div style="display:flex;flex-direction:column;gap:12px;align-items:center;">
+          <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.83rem;background:#F8FAFC;border:1px solid #E2E8F0;padding:8px 12px;border-radius:10px;">
+            <span><strong>${targetType === 'student' ? (isBn?'শিক্ষার্থী':'Students') : (isBn?'শিক্ষক/স্টাফ':'Teachers/Staff')}</strong>${targetType==='student'&&state.attClass ? ' • ' + esc(state.attClass) : ''} • ${isBn?'ছবি সংরক্ষিত':'Enrolled Photos'}: <strong>${rawList.length}</strong></span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <label style="font-size:0.78rem;color:var(--muted);">Match %: <strong id="faceThreshVal">70</strong>%</label>
+              <input id="faceThreshSlider" type="range" min="58" max="85" value="70" style="width:80px;" oninput="document.getElementById('faceThreshVal').textContent=this.value" />
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.78rem;cursor:pointer;"><input type="checkbox" id="faceVoiceToggle" checked /> ${isBn?'ভয়েস':'Voice'}</label>
+              <button type="button" class="btn btn-outline btn-sm" onclick="switchFaceUnlockCamera()">${ico('refresh')} ${isBn?'ক্যামেরা':'Flip'}</button>
+            </div>
+          </div>
+          ${!rawList.length ? `
+            <div style="padding:18px;border-radius:12px;background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;text-align:center;font-size:0.88rem;width:100%;">
+              ${isBn ? 'এই তালিকা/ক্লাসে কারও ছবি এখনো স্টোর করা নেই। প্রথমে শিক্ষার্থী বা শিক্ষকের প্রোফাইল এডিট করে ছবি আপলোড করুন।' : 'No stored photos found in this list/class. First edit a Student or Teacher profile and upload their photo.'}
+            </div>
+          ` : `
+            <div id="faceRingWrap" style="position:relative;width:236px;height:236px;border-radius:50%;padding:6px;background:conic-gradient(#0A2647, #0D9488, #1B8A2F, #0A2647);box-shadow:0 8px 26px rgba(10,38,71,0.22);transition:all 0.25s;">
+              <div style="width:100%;height:100%;border-radius:50%;overflow:hidden;background:#0F172A;position:relative;">
+                <video id="faceUnlockVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;transform:scaleX(-1);"></video>
+                <div style="position:absolute;inset:14%;border:2px dashed rgba(255,255,255,0.65);border-radius:50%;pointer-events:none;"></div>
+              </div>
+            </div>
+            <div id="faceUnlockStatus" style="font-weight:700;font-size:0.94rem;color:var(--navy);text-align:center;">
+              ${isBn ? '২ডি ফেস মডেল লোড হচ্ছে...' : 'Loading stored 2D face templates...'}
+            </div>
+            <div id="faceMatchCard" style="width:100%;display:none;padding:10px 12px;border-radius:12px;background:#ECFDF5;border:1.5px solid #1B8A2F;display:none;align-items:center;justify-content:space-between;gap:10px;"></div>
+            <div style="width:100%;display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;color:var(--muted);">
+              <span>${isBn?'তারিখ':'Date'}: <strong>${esc(state.attDate)}</strong></span>
+              <span>${isBn?'আজ হাজিরা সম্পন্ন':'Marked Present Today'}: <strong id="faceMarkedCount">${window._faceMarkedIds.size}</strong></span>
+            </div>
+          `}
+        </div>
+      `);
+
+      if (!rawList.length) return;
+      const enrolled = [];
+      for (const item of rawList) {
+        const desc = await loadImageDescriptor2D(item.photo_data);
+        if (desc) enrolled.push({ id: item.id, name: item.name, sub: targetType === 'student' ? `${item.class_name} • Roll ${formatRoll(item.roll_no)}` : (item.designation || 'Staff'), class_name: item.class_name || '', photo: item.photo_data, desc });
+      }
+      window._faceEnrolledList = enrolled;
+      window._faceTargetType = targetType;
+      await startFaceUnlockCameraStream();
+    }
+
+    async function switchFaceUnlockCamera() {
+      window._faceFacingMode = window._faceFacingMode === 'user' ? 'environment' : 'user';
+      await startFaceUnlockCameraStream();
+    }
+
+    async function startFaceUnlockCameraStream() {
+      stopFaceUnlockCamera();
+      const isBn = state.lang === 'bn';
+      const video = document.getElementById('faceUnlockVideo');
+      const statusEl = document.getElementById('faceUnlockStatus');
+      if (!video || !statusEl) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: window._faceFacingMode, width: { ideal: 480 }, height: { ideal: 480 } }, audio: false });
+        window._faceStream = stream;
+        video.srcObject = stream;
+        video.style.transform = window._faceFacingMode === 'user' ? 'scaleX(-1)' : 'none';
+        statusEl.textContent = isBn ? 'মুখ বৃত্তাকার ফ্রেমের ভেতরে আনুন (মোবাইল আনলকের মতো)...' : 'Align face inside the circle (like phone Face Unlock)...';
+      } catch (err) {
+        statusEl.style.color = '#DC2626';
+        statusEl.textContent = isBn ? 'ক্যামেরা পারমিশন পাওয়া যায়নি। ব্রাউজার থেকে ক্যামেরা Allow করুন।' : 'Camera permission denied. Please allow camera access.';
+        return;
+      }
+
+      const workCanvas = document.createElement('canvas');
+      workCanvas.width = 32; workCanvas.height = 32;
+      const wCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+      let busySaving = false;
+
+      window._faceTimer = setInterval(async () => {
+        if (busySaving || !video.videoWidth || !video.videoHeight) return;
+        const enrolled = window._faceEnrolledList || [];
+        if (!enrolled.length) return;
+        const sw = video.videoWidth * 0.56, sh = video.videoHeight * 0.64;
+        const sx = (video.videoWidth - sw) / 2, sy = (video.videoHeight - sh) * 0.42;
+        wCtx.drawImage(video, sx, sy, sw, sh, 0, 0, 32, 32);
+        const liveDesc = extractFace2DDescriptorFromCanvas(workCanvas);
+
+        // Simple 2D live camera micro-motion check
+        let motion = 99;
+        if (window._facePrevFrame) {
+          let diffSum = 0;
+          for (let i = 0; i < liveDesc.gray.length; i++) diffSum += Math.abs(liveDesc.gray[i] - window._facePrevFrame[i]);
+          motion = diffSum / liveDesc.gray.length;
+        }
+        window._facePrevFrame = liveDesc.gray;
+        if (motion < 0.35) return; // frozen frame
+
+        let best = null;
+        let bestScore = 0;
+        for (const cand of enrolled) {
+          const sc = compareFace2D(liveDesc, cand.desc);
+          if (sc > bestScore) { bestScore = sc; best = cand; }
+        }
+
+        const thresh = Number(document.getElementById('faceThreshSlider')?.value || 70);
+        const ring = document.getElementById('faceRingWrap');
+        const stEl = document.getElementById('faceUnlockStatus');
+        const cardEl = document.getElementById('faceMatchCard');
+        if (!best || bestScore < thresh) {
+          window._faceLastCandidate = { id: null, streak: 0 };
+          if (ring) ring.style.background = 'conic-gradient(#0A2647, #0D9488, #0A2647)';
+          if (stEl) { stEl.style.color = 'var(--navy)'; stEl.textContent = isBn ? `স্ক্যান হচ্ছে... (${bestScore}% — মুখ সোজা রাখুন)` : `Scanning... (${bestScore}% — keep face centered)`; }
+          return;
+        }
+
+        if (window._faceLastCandidate.id === best.id) window._faceLastCandidate.streak++;
+        else window._faceLastCandidate = { id: best.id, streak: 1 };
+
+        if (window._faceLastCandidate.streak < 2) {
+          if (ring) ring.style.background = 'conic-gradient(#F59E0B, #FBBF24, #F59E0B)';
+          if (stEl) { stEl.style.color = '#B45309'; stEl.textContent = isBn ? `যাচাই হচ্ছে: ${best.name} (${bestScore}%)...` : `Confirming: ${best.name} (${bestScore}%)...`; }
+          return;
+        }
+
+        // Confirmed 2-frame match — Face Unlocked!
+        if (ring) ring.style.background = 'conic-gradient(#1B8A2F, #22C55E, #1B8A2F)';
+        if (window._faceMarkedIds.has(Number(best.id))) {
+          if (stEl) { stEl.style.color = '#15803D'; stEl.textContent = isBn ? `✓ ${best.name} — আজকের হাজিরা আগেই নেওয়া হয়েছে (${bestScore}%)` : `✓ ${best.name} — Already marked present today (${bestScore}%)`; }
+          return;
+        }
+
+        busySaving = true;
+        try {
+          const res = await api('/api/tenant/attendance/face-checkin', {
+            method: 'POST',
+            body: JSON.stringify({ target_type: window._faceTargetType, target_id: best.id, class_name: best.class_name, att_date: state.attDate, match_score: bestScore })
+          });
+          window._faceMarkedIds.add(Number(best.id));
+          playFaceUnlockBeep();
+          speakFaceUnlockConfirm(best.name);
+          const cntEl = document.getElementById('faceMarkedCount');
+          if (cntEl) cntEl.textContent = String(window._faceMarkedIds.size);
+          if (stEl) { stEl.style.color = '#15803D'; stEl.textContent = isBn ? `✓ আনলক ও হাজিরা সম্পন্ন! ${best.name} (${bestScore}% ম্যাচ)` : `✓ Face Unlocked & Marked Present! ${best.name} (${bestScore}% match)`; }
+          if (cardEl) {
+            cardEl.style.display = 'flex';
+            cardEl.innerHTML = `<div style="display:flex;align-items:center;gap:10px;"><img src="${best.photo}" style="width:46px;height:46px;border-radius:50%;object-fit:cover;border:2px solid #1B8A2F;" /><div><div style="font-weight:800;color:#0A2647;">${esc(best.name)}</div><div style="font-size:0.78rem;color:#475569;">${esc(best.sub)} • <strong>${bestScore}% Match</strong></div></div></div><span class="badge badge-green">PRESENT ✓</span>`;
+          }
+          await loadTenant();
+        } catch (err) {
+          toast(err.message || 'Face check-in failed');
+        } finally {
+          window._faceLastCandidate = { id: null, streak: 0 };
+          setTimeout(() => { busySaving = false; }, 1200);
+        }
+      }, 450);
+    }
+
+    function speakFaceUnlockConfirm(personName) {
+      try {
+        const tog = document.getElementById('faceVoiceToggle');
+        if (tog && !tog.checked) return;
+        if (!('speechSynthesis' in window)) return;
+        window.speechSynthesis.cancel();
+        const isBn = state.lang === 'bn';
+        const msg = new SpeechSynthesisUtterance(
+          isBn ? `ধন্যবাদ, ${personName}-এর হাজিরা সম্পন্ন হয়েছে` : `Thank you, ${personName} marked present`
+        );
+        msg.lang = isBn ? 'bn-BD' : 'en-US';
+        msg.rate = 1.02;
+        window.speechSynthesis.speak(msg);
+      } catch {}
+    }
+
+    function openFaceGpsAuditModal(selectedMonth = '', selectedMethod = 'all') {
+      const d = state.tenant || {};
+      const isBn = state.lang === 'bn';
+      const curMonth = selectedMonth || String(state.attDate || todayISO()).slice(0, 7);
+      const allVerified = (d.attendance || []).filter(a => {
+        const note = String(a.note || '');
+        return note.includes('2D Face-Unlock') || note.includes('GPS') || Boolean(a.selfie_data);
+      });
+      const months = [...new Set([curMonth, ...allVerified.map(a => String(a.att_date || '').slice(0, 7)).filter(Boolean)])].sort().reverse();
+      const rows = allVerified.filter(a => {
+        if (curMonth && !String(a.att_date || '').startsWith(curMonth)) return false;
+        const isFace = String(a.note || '').includes('2D Face-Unlock');
+        if (selectedMethod === 'face' && !isFace) return false;
+        if (selectedMethod === 'gps' && isFace) return false;
+        return true;
+      }).map(a => {
+        const isFace = String(a.note || '').includes('2D Face-Unlock');
+        const person = a.target_type === 'teacher'
+          ? (d.teachers || []).find(t => Number(t.id) === Number(a.target_id))
+          : (d.students || []).find(s => Number(s.id) === Number(a.target_id));
+        return {
+          ...a,
+          methodTag: isFace ? '2D Face-Unlock' : 'GPS + Selfie',
+          idTag: (a.target_type === 'teacher' ? 'STF #' : 'STU #') + a.target_id,
+          personName: person?.name || ((a.target_type === 'teacher' ? 'Staff #' : 'Student #') + a.target_id),
+          subInfo: a.target_type === 'teacher' ? (person?.designation || 'Staff') : ((person?.class_name || a.class_name || '') + (person?.roll_no ? ' • Roll ' + formatRoll(person.roll_no) : ''))
+        };
+      });
+      const faceCnt = rows.filter(r => r.methodTag === '2D Face-Unlock').length;
+      const gpsCnt = rows.filter(r => r.methodTag === 'GPS + Selfie').length;
+      window._lastFaceGpsAudit = { curMonth, selectedMethod, rows, faceCnt, gpsCnt };
+      showModal(isBn ? `মাসিক 2D ফেস-আনলক ও GPS অডিট রিপোর্ট (${curMonth})` : `Monthly 2D Face-Unlock & GPS Audit Report (${curMonth})`, `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <select class="select" style="width:auto;" onchange="openFaceGpsAuditModal(this.value,'${esc(selectedMethod)}')">
+              ${months.map(m => `<option value="${esc(m)}" ${m===curMonth?'selected':''}>${esc(m)}</option>`).join('')}
+            </select>
+            <select class="select" style="width:auto;" onchange="openFaceGpsAuditModal('${esc(curMonth)}',this.value)">
+              <option value="all" ${selectedMethod==='all'?'selected':''}>${isBn?'সব ভেরিফায়েড':'All Verified'}</option>
+              <option value="face" ${selectedMethod==='face'?'selected':''}>2D Face-Unlock Only</option>
+              <option value="gps" ${selectedMethod==='gps'?'selected':''}>GPS + Selfie Only</option>
+            </select>
+          </div>
+          <button class="btn btn-navy btn-sm" onclick="printFaceGpsAuditReport()">${ico('printer')} ${isBn?'A4 অডিট রিপোর্ট প্রিন্ট / PDF':'Print / Save A4 Audit (PDF)'}</button>
+        </div>
+        <div class="grid-3" style="margin-bottom:14px;">
+          <div class="kpi-card" style="padding:10px;"><div class="kpi-label">${isBn?'মোট ভেরিফায়েড হাজিরা':'Total Verified'}</div><div class="kpi-val" style="font-size:1.15rem;">${rows.length}</div></div>
+          <div class="kpi-card" style="padding:10px;"><div class="kpi-label">2D Face-Unlock</div><div class="kpi-val" style="font-size:1.15rem;color:var(--emerald);">${faceCnt}</div></div>
+          <div class="kpi-card" style="padding:10px;"><div class="kpi-label">GPS + Selfie</div><div class="kpi-val" style="font-size:1.15rem;color:var(--teal);">${gpsCnt}</div></div>
+        </div>
+        <div class="table-wrap" style="max-height:300px;overflow:auto;box-shadow:none;border:1px solid #E2E8F0;">
+          <table>
+            <thead><tr><th>Date</th><th>ID &amp; Name</th><th>Method</th><th>Verification Details</th></tr></thead>
+            <tbody>
+              ${rows.map(r => `<tr>
+                <td style="white-space:nowrap;"><strong>${esc(r.att_date)}</strong></td>
+                <td><span class="badge ${r.target_type==='teacher'?'badge-blue':'badge-green'}">${esc(r.idTag)}</span> <strong>${esc(r.personName)}</strong><br><small style="color:var(--muted);">${esc(r.subInfo)}</small></td>
+                <td><span class="badge ${r.methodTag==='2D Face-Unlock'?'badge-green':'badge-amber'}">${esc(r.methodTag)}</span></td>
+                <td><small>${esc(r.note || 'Verified')}</small></td>
+              </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--muted);">${t('noData')}</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      `);
+    }
+
+    function printFaceGpsAuditReport() {
+      const A = window._lastFaceGpsAudit;
+      if (!A) return;
+      const inst = state.tenant?.institute || {};
+      const win = window.open('', '_blank', 'width=900,height=1050');
+      if (!win) return toast('Please allow popups to print A4 audit report.');
+      win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Biometric & GPS Attendance Audit - ${esc(A.curMonth)}</title>
+        <style>
+          @page { size: A4 portrait; margin: 14mm; }
+          body { font-family: 'Segoe UI', Arial, sans-serif; color: #0F172A; margin: 0; font-size: 11.5px; }
+          .hdr { display:flex; justify-content:space-between; align-items:center; border-bottom:3px solid #0A2647; padding-bottom:10px; margin-bottom:14px; }
+          .hdr h1 { margin:0; font-size:18px; color:#0A2647; }
+          .kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:14px; }
+          .kpi { border:1px solid #CBD5E1; border-radius:8px; padding:10px; text-align:center; }
+          .kpi .lbl { font-size:10px; color:#475569; text-transform:uppercase; font-weight:700; }
+          .kpi .val { font-size:16px; font-weight:800; color:#0A2647; margin-top:4px; }
+          table { width:100%; border-collapse:collapse; font-size:11px; }
+          th, td { border:1px solid #CBD5E1; padding:6px 8px; text-align:left; }
+          th { background:#0A2647; color:#fff; }
+          tr:nth-child(even) { background:#F8FAFC; }
+          .sigs { display:flex; justify-content:space-between; margin-top:36px; }
+          .sig { border-top:1px solid #334155; width:180px; text-align:center; padding-top:5px; font-size:11px; }
+          .no-print { text-align:right; margin-bottom:10px; }
+          @media print { .no-print { display:none; } }
+        </style>
+      </head><body>
+        <div class="no-print"><button onclick="window.print()" style="background:#0A2647;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:700;">Print / Save as PDF</button></div>
+        <div class="hdr">
+          <div><h1>${esc(inst.name_en || 'Institute360')}</h1><div style="color:#475569;">2D Face-Unlock &amp; GPS Selfie Attendance Audit Report — ${esc(A.curMonth)}</div></div>
+          <div style="text-align:right;font-size:11px;color:#475569;">Generated: ${new Date().toISOString().slice(0,10)}</div>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="lbl">Total Verified</div><div class="val">${A.rows.length}</div></div>
+          <div class="kpi"><div class="lbl">2D Face-Unlock</div><div class="val" style="color:#1B8A2F;">${A.faceCnt}</div></div>
+          <div class="kpi"><div class="lbl">GPS + Selfie</div><div class="val" style="color:#0D9488;">${A.gpsCnt}</div></div>
+        </div>
+        <table>
+          <thead><tr><th>Date</th><th>ID</th><th>Name &amp; Details</th><th>Method</th><th>Verification Log</th></tr></thead>
+          <tbody>${A.rows.map(r => `<tr><td>${esc(r.att_date)}</td><td>${esc(r.idTag)}</td><td><strong>${esc(r.personName)}</strong> (${esc(r.subInfo)})</td><td>${esc(r.methodTag)}</td><td>${esc(r.note || 'Verified')}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;">No records</td></tr>'}</tbody>
+        </table>
+        <div class="sigs"><div class="sig">Attendance Officer</div><div class="sig">Principal / Head</div></div>
       </body></html>`);
       win.document.close();
       setTimeout(() => { try { win.print(); } catch {} }, 350);
