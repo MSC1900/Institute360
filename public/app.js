@@ -227,7 +227,8 @@
       college: ['1st Year (HSC)', '2nd Year (HSC)'],
       combined: ['Play', 'Nursery', 'KG', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', '1st Year (HSC)', '2nd Year (HSC)'],
       alia: ['Ebtedayee 1', 'Ebtedayee 2', 'Ebtedayee 3', 'Ebtedayee 4', 'Ebtedayee 5', 'Dakhil 6', 'Dakhil 7', 'Dakhil 8', 'Dakhil 9', 'Dakhil 10', 'Alim 1st Year', 'Alim 2nd Year', 'Fazil'],
-      qawmi: ['Noorani', 'Nazera', 'Hifz Department', 'Mizan', 'Nahbemir', 'Hidayatunnahu', 'Kafiya', 'Sharhe Jami', 'Jalalain', 'Mishkat', 'Dawra-e-Hadith']
+      qawmi: ['Noorani', 'Nazera', 'Hifz Department', 'Mizan', 'Nahbemir', 'Hidayatunnahu', 'Kafiya', 'Sharhe Jami', 'Jalalain', 'Mishkat', 'Dawra-e-Hadith'],
+      alia_qawmi: ['Noorani', 'Nazera', 'Hifz Department', 'Ebtedayee 1', 'Ebtedayee 2', 'Ebtedayee 3', 'Ebtedayee 4', 'Ebtedayee 5', 'Dakhil 6', 'Dakhil 7', 'Dakhil 8', 'Dakhil 9', 'Dakhil 10', 'Alim 1st Year', 'Alim 2nd Year', 'Fazil', 'Mizan', 'Nahbemir', 'Hidayatunnahu', 'Kafiya', 'Sharhe Jami', 'Jalalain', 'Mishkat', 'Dawra-e-Hadith']
     };
     const SUBJECT_PRESETS = {
       science: ['Bangla 1st Paper', 'Bangla 2nd Paper', 'English 1st Paper', 'English 2nd Paper', 'ICT', 'Physics 1st Paper', 'Physics 2nd Paper', 'Chemistry 1st Paper', 'Chemistry 2nd Paper', 'Higher Mathematics 1st Paper', 'Higher Mathematics 2nd Paper', 'Biology 1st Paper', 'Biology 2nd Paper'],
@@ -601,7 +602,7 @@
       if (path === '/api/auth/signup-institute') {
         if (db.users.some(x => x.email.toLowerCase() === String(body.email || '').toLowerCase())) throw new Error('Email already exists');
         const id = ++db.nextId;
-        const prefix = body.type === 'alia' ? 'ALI' : body.type === 'qawmi' ? 'QWM' : 'SCH';
+        const prefix = body.type === 'alia_qawmi' ? 'MAD' : body.type === 'alia' ? 'ALI' : body.type === 'qawmi' ? 'QWM' : 'SCH';
         const code = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
         const hasPay = Boolean(body.trx_id && String(body.trx_id).trim());
         const plan = db.plans.find(p => p.id === Number(body.plan_id)) || db.plans[0];
@@ -1669,6 +1670,7 @@
                 <option value="School & College">School &amp; College</option>
                 <option value="Alia Madrasha" ${targetType === 'alia' ? 'selected' : ''}>Alia Madrasha (আলিয়া)</option>
                 <option value="Qawmi / Hifz Madrasha" ${(targetType === 'qawmi' || targetType === 'hifz') ? 'selected' : ''}>Qawmi / Hifz Madrasha (কওমি/হিফজ)</option>
+                <option value="Alia & Qawmi / Hifz Combined">Alia &amp; Qawmi / Hifz Combined (আলিয়া + কওমি/হিফজ)</option>
               </select>
             </div>
             <div class="field">
@@ -2258,7 +2260,7 @@
           ${renderBarChart(state.lang==='bn' ? 'প্ল্যাটফর্ম অ্যানালিটিক্স (প্রতিষ্ঠানের ধরন ও আয়)' : 'SaaS Analytics (Institution Mix & Revenue)', [
             { label: 'Schools & Colleges', value: institutes.filter(x=>['school','college','combined'].includes(x.type)).length, display: institutes.filter(x=>['school','college','combined'].includes(x.type)).length + ' Schools/Colleges', color: '#1D4ED8' },
             { label: 'Alia Madrashas', value: institutes.filter(x=>x.type==='alia').length, display: institutes.filter(x=>x.type==='alia').length + ' Alia', color: '#1B8A2F' },
-            { label: 'Qawmi / Hifz Madrashas', value: institutes.filter(x=>x.type==='qawmi').length, display: institutes.filter(x=>x.type==='qawmi').length + ' Qawmi/Hifz', color: '#F59E0B' }
+            { label: 'Qawmi / Hifz & Combined Madrashas', value: institutes.filter(x=>x.type==='qawmi'||x.type==='alia_qawmi').length, display: institutes.filter(x=>x.type==='qawmi'||x.type==='alia_qawmi').length + ' Qawmi/Combined', color: '#F59E0B' }
           ])}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
             <input id="saInstSearchInput" class="input" style="flex:1;min-width:220px;" value="${esc(state.saInstSearch || '')}" placeholder="${state.lang==='bn'?'প্রতিষ্ঠানের নাম, কোড (যেমন SCH101), আইডি (#1) বা ফোন দিয়ে খুঁজুন...':'Search by Institute Name, Unique Code (e.g. SCH101), ID (#1), or Phone...'}" oninput="filterSaInstitutesTable(this.value)" />
@@ -2779,8 +2781,8 @@
       const d = state.tenant;
       if (!d || !d.institute) return `<div class="section">Loading...</div>`;
       const inst = d.institute;
-      const isMadrasha = inst.type === 'alia' || inst.type === 'qawmi';
-      const isQawmi = inst.type === 'qawmi';
+      const isMadrasha = inst.type === 'alia' || inst.type === 'qawmi' || inst.type === 'alia_qawmi';
+      const isQawmi = inst.type === 'qawmi' || inst.type === 'alia_qawmi';
 
       const totalFeePaid = d.fees.reduce((a, b) => a + Number(b.paid_amount || 0), 0);
       const totalFeeDue = d.fees.reduce((a, b) => a + Number(b.due_amount || 0), 0);
@@ -3921,6 +3923,7 @@
                   <option value="combined" ${inst.type === 'combined' ? 'selected' : ''}>School &amp; College (Combined: Class 1–10 + 1st &amp; 2nd Year)</option>
                   <option value="alia" ${inst.type === 'alia' ? 'selected' : ''}>Alia Madrasha (Ebtedayee – Fazil)</option>
                   <option value="qawmi" ${inst.type === 'qawmi' ? 'selected' : ''}>Qawmi / Hifz Madrasha</option>
+                  <option value="alia_qawmi" ${inst.type === 'alia_qawmi' ? 'selected' : ''}>Alia &amp; Qawmi / Hifz Combined Madrasha (আলিয়া + কওমি/হিফজ)</option>
                 </select>
                 ${(inst.status === 'active' && state.user?.role !== 'superadmin') ? `<input type="hidden" name="type" value="${esc(inst.type)}" /><small style="color:var(--muted);">${state.lang==='bn'?'প্যাকেজ সাবস্ক্রিপশনের পর প্রতিষ্ঠানের ধরন পরিবর্তন করা যাবে না।':'Locked after subscribing to a package.'}</small>` : ''}
               </div>
@@ -4623,6 +4626,7 @@
                 <option value="combined">School &amp; College (Combined: Class 1–10 + 1st &amp; 2nd Year)</option>
                 <option value="alia">Alia Madrasha (Ebtedayee – Fazil)</option>
                 <option value="qawmi">Qawmi / Hifz Madrasha</option>
+                <option value="alia_qawmi">Alia &amp; Qawmi / Hifz Combined Madrasha (আলিয়া + কওমি/হিফজ)</option>
               </select>
             </div>
             <div class="field"><label>${t('principalName')}</label><input class="input" name="principal_name" required /></div>
@@ -6569,7 +6573,7 @@
       const inst = m.institute;
       const isBn = state.lang === 'bn';
       const classes = CLASS_PRESETS[inst.type] || CLASS_PRESETS.school;
-      const isMadrasha = inst.type === 'qawmi' || inst.type === 'alia';
+      const isMadrasha = inst.type === 'qawmi' || inst.type === 'alia' || inst.type === 'alia_qawmi';
       const isCollege = inst.type === 'college';
       const isCombined = inst.type === 'combined';
       const clsLabel = isMadrasha ? (isBn ? 'জামাত / শ্রেণি *' : 'Jamaat / Class *') : isCollege ? (isBn ? 'বর্ষ (Year) *' : 'Year (HSC) *') : isCombined ? (isBn ? 'শ্রেণি / বর্ষ *' : 'Class / Year *') : (isBn ? 'শ্রেণি (Class) *' : 'Class *');
@@ -10866,7 +10870,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         <tr>
           <td><span class="badge badge-slate" style="cursor:pointer;" title="View Institute Profile" onclick="openSaInstituteProfile(${i.id})">INST #${i.id}</span><br><strong style="cursor:pointer;color:var(--navy);" onclick="openSaInstituteProfile(${i.id})">${esc(i.code)}</strong></td>
           <td><strong style="cursor:pointer;color:var(--navy);" onclick="openSaInstituteProfile(${i.id})">${esc(state.lang === 'bn' ? (i.name_bn || i.name_en) : i.name_en)}</strong><br><small style="color:var(--muted)">${esc(i.email)} • ${esc(i.phone)}</small></td>
-          <td><span class="badge ${i.type === 'qawmi' ? 'badge-amber' : i.type === 'alia' ? 'badge-green' : 'badge-blue'}">${esc(String(i.type||'').toUpperCase())}</span></td>
+          <td><span class="badge ${i.type === 'alia_qawmi' ? 'badge-purple' : i.type === 'qawmi' ? 'badge-amber' : i.type === 'alia' ? 'badge-green' : 'badge-blue'}">${esc(String(i.type||'').toUpperCase())}</span></td>
           <td>${esc(state.lang === 'bn' ? i.plan_name_bn : i.plan_name_en)}<br><small>${esc(i.billing_cycle)}</small></td>
           <td>${i.student_count || 0}</td>
           <td><button class="btn btn-outline btn-sm" style="padding:3px 7px;min-height:26px;font-size:0.78rem;" title="Click to set exact date" onclick="editInstExpiry(${i.id},'${esc(i.subscription_end || '')}')">${esc(i.subscription_end || '-')}</button></td>
