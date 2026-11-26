@@ -575,6 +575,13 @@ async function logStaffActivity(db, instituteId, userObj, action, details, reque
 }
 
 let dbReady = false;
+let lastIssueAlertTs = 0;
+async function notifyIssueAlert(db, title, detail) {
+  const now = Date.now();
+  if (now - lastIssueAlertTs < 300000) return; // 5-minute anti-spam cooldown
+  lastIssueAlertTs = now;
+  try { await sendOwnerAlert(db, title, detail); } catch {}
+}
 const CURRENT_SCHEMA_VERSION = 'v138_final_integrity';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
@@ -978,6 +985,14 @@ async function runAutomaticSnapshot(db, env = {}) {
     const expRes = await db.prepare("UPDATE institutes SET status = 'expired' WHERE status IN ('active', 'trial') AND subscription_end != '' AND subscription_end < ?").bind(todayISO()).run();
     expiredCount = Number(expRes?.meta?.changes || 0);
   } catch {}
+  try {
+    const err24 = (await db.prepare("SELECT COUNT(*) as c FROM error_logs WHERE created_at >= datetime('now', '-1 day')").first())?.c || 0;
+    const orphSt = (await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id NOT IN (SELECT id FROM institutes)').first())?.c || 0;
+    const expSoon = (await db.prepare("SELECT COUNT(*) as c FROM institutes WHERE status IN ('active','trial') AND subscription_end != '' AND subscription_end BETWEEN ? AND ?").bind(todayISO(), addDaysISO(todayISO(), 3)).first())?.c || 0;
+    if (err24 > 0 || orphSt > 0 || expSoon > 0) {
+      await sendOwnerAlert(db, 'Daily Auto Health & Issue Report', `Last 24h Errors: ${err24}\nOrphan Students: ${orphSt}\nInstitutes Expiring (<=3d): ${expSoon}\nAuto-Expired Today: ${expiredCount}`);
+    }
+  } catch {}
   return { backup_date: todayISO(), summary: `${summary} | Auto-Expired: ${expiredCount}`, expired_count: expiredCount, backed_up_tables: Object.keys(tableRows).length, backed_up_rows: totalRows };
 }
 
@@ -1004,7 +1019,9 @@ export default {
         return await handleApi(request, env, url, path);
       } catch (err) {
         try {
-          await env.DB.prepare("INSERT INTO error_logs (path, method, message) VALUES (?, ?, ?)").bind(path, request.method, String(err?.message || err).slice(0, 500)).run();
+          const errMsg = String(err?.message || err).slice(0, 500);
+          await env.DB.prepare("INSERT INTO error_logs (path, method, message) VALUES (?, ?, ?)").bind(path, request.method, errMsg).run();
+          await notifyIssueAlert(env.DB, 'Server 500 Error Detected', `${request.method} ${path}\nError: ${errMsg.slice(0, 220)}`);
         } catch {}
         return jsonRes({ error: err.message || 'Internal Server Error' }, 500);
       }
@@ -1586,6 +1603,21 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/public/clear-maint-bypass' && method === 'POST') {
     return jsonRes({ ok: true }, 200, [`i360_maint_bypass=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${url.protocol === 'https:' ? '; Secure' : ''}`]);
+  }
+
+  if (path === '/api/public/client-error' && method === 'POST') {
+    try {
+      const ip = request.headers.get('CF-Connecting-IP') || 'local';
+      const rl = await consumeRateLimit(db, `cerr::${ip}`, 15, 300);
+      if (rl && rl.blocked) return jsonRes({ ok: false }, 429);
+      const b = await request.json();
+      const msg = String(b.message || '').trim().slice(0, 320);
+      if (!msg) return jsonRes({ ok: true });
+      const viewPath = `[${String(b.role || 'guest').slice(0, 20)}:${String(b.view || 'app').slice(0, 24)}/${String(b.tab || '').slice(0, 24)}] ${String(b.source || '').slice(0, 80)}:${Number(b.line || 0)}`;
+      await db.prepare("INSERT INTO error_logs (path, method, message, actor_email) VALUES (?, 'CLIENT_JS', ?, ?)").bind(viewPath, msg, String(b.role || 'guest').slice(0, 40)).run();
+      await notifyIssueAlert(db, 'Frontend JS Issue Detected', `Location: ${viewPath}\nError: ${msg.slice(0, 220)}`);
+    } catch {}
+    return jsonRes({ ok: true });
   }
 
   // --- v133: PUBLIC CUSTOM STUDENT DATA / BOARD REG FORM ---
@@ -2384,7 +2416,9 @@ async function handleApi(request, env, url, path) {
       const addonCatalog = (await db.prepare('SELECT * FROM addon_catalog ORDER BY sort_order ASC, id ASC').all()).results || [];
       const instituteAddons = (await db.prepare(`SELECT ia.*, i.name_en as institute_name, i.code as institute_code, i.phone as institute_phone, i.email as institute_email, ac.name_en as addon_name_en, ac.name_bn as addon_name_bn, ac.billing_type, ac.price_bdt as catalog_price FROM institute_addons ia LEFT JOIN institutes i ON ia.institute_id = i.id LEFT JOIN addon_catalog ac ON ia.addon_id = ac.id ORDER BY ia.id DESC LIMIT 200`).all()).results || [];
       const supportTickets = (await db.prepare('SELECT * FROM support_tickets ORDER BY CASE status WHEN "open" THEN 0 WHEN "in_progress" THEN 1 ELSE 2 END, id DESC LIMIT 200').all()).results || [];
-      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups, promoCodes, partnerPayouts, addonCatalog, instituteAddons, supportTickets });
+      const errorLogs = (await db.prepare('SELECT * FROM error_logs ORDER BY id DESC LIMIT 60').all()).results || [];
+      const errors24h = (await db.prepare("SELECT COUNT(*) as c FROM error_logs WHERE created_at >= datetime('now', '-1 day')").first())?.c || 0;
+      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups, promoCodes, partnerPayouts, addonCatalog, instituteAddons, supportTickets, errorLogs, errors24h });
     }
 
     if (path === '/api/superadmin/institute-action' && method === 'POST') {
@@ -2414,8 +2448,18 @@ async function handleApi(request, env, url, path) {
       } else if (b.action === 'rotate_key') {
         await db.prepare('UPDATE institutes SET api_key = ? WHERE id = ?').bind(genApiKey(), id).run();
       } else if (b.action === 'delete') {
+        const cascadeTables = [
+          'marks', 'hifz_progress', 'fees', 'attendance', 'payroll', 'expenses', 'donations',
+          'exams', 'notices', 'routines', 'online_admissions', 'homework', 'boarding_rooms',
+          'staff_activity_logs', 'staff_leaves', 'library_books', 'transport_routes',
+          'payments', 'subscription_payments', 'trash_bin', 'institute_addons', 'support_tickets',
+          'custom_form_submissions', 'custom_forms', 'students', 'teachers', 'users'
+        ];
+        for (const tbl of cascadeTables) {
+          try { await db.prepare(`DELETE FROM ${tbl} WHERE institute_id = ?`).bind(id).run(); } catch {}
+        }
         await db.prepare('DELETE FROM institutes WHERE id = ?').bind(id).run();
-        await db.prepare('DELETE FROM users WHERE institute_id = ?').bind(id).run();
+        await logAudit(db, user.email, user.role, 'INSTITUTE_DELETED_CASCADE', `Deleted Institute #${id} and all child records`, request);
       }
       return jsonRes({ ok: true });
     }
@@ -2550,6 +2594,39 @@ async function handleApi(request, env, url, path) {
         issues_count: issues,
         checks: { orphanStudents, orphanFees, orphanPayments, negativeFees, expiredActive, dupTrx, activeIndexes: idxCount }
       });
+    }
+
+    if (path === '/api/superadmin/integrity-clean' && method === 'POST') {
+      let cleaned = 0;
+      const orphanTables = [
+        'marks', 'hifz_progress', 'fees', 'attendance', 'payroll', 'expenses', 'donations',
+        'exams', 'notices', 'routines', 'online_admissions', 'homework', 'boarding_rooms',
+        'staff_activity_logs', 'staff_leaves', 'library_books', 'transport_routes',
+        'subscription_payments', 'trash_bin', 'institute_addons', 'support_tickets',
+        'custom_form_submissions', 'custom_forms', 'students', 'teachers'
+      ];
+      for (const tbl of orphanTables) {
+        try {
+          const r = await db.prepare(`DELETE FROM ${tbl} WHERE institute_id NOT IN (SELECT id FROM institutes)`).run();
+          cleaned += Number(r?.meta?.changes || 0);
+        } catch {}
+      }
+      try {
+        const rf = await db.prepare('DELETE FROM fees WHERE student_id NOT IN (SELECT id FROM students)').run();
+        cleaned += Number(rf?.meta?.changes || 0);
+      } catch {}
+      try {
+        const rp = await db.prepare('DELETE FROM payments WHERE institute_id IS NOT NULL AND institute_id NOT IN (SELECT id FROM institutes)').run();
+        cleaned += Number(rp?.meta?.changes || 0);
+      } catch {}
+      await logAudit(db, user.email, user.role, 'DB_ORPHAN_CLEANUP', `Cleaned ${cleaned} orphan record(s)`, request);
+      return jsonRes({ ok: true, cleaned });
+    }
+
+    if (path === '/api/superadmin/error-logs/clear' && method === 'POST') {
+      await db.prepare('DELETE FROM error_logs').run();
+      await logAudit(db, user.email, user.role, 'ERROR_LOGS_CLEARED', 'Marked all detected website issues as resolved', request);
+      return jsonRes({ ok: true });
     }
 
     if (path === '/api/superadmin/reconciliation' && method === 'GET') {
