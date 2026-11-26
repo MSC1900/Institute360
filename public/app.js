@@ -2071,7 +2071,7 @@
                     [state.lang==='bn'?'অনলাইন ভর্তি ও অভিভাবক পোর্টাল':'Online Admission & Guardian Portal', 'Add-on', 'Add-on', '✓', '✓'],
                     [state.lang==='bn'?'বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)':'Board Reg Forms (Excel + Photo Crop + ZIP)', 'Add-on', 'Add-on', '✓', '✓'],
                     [state.lang==='bn'?'প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও SMS গেটওয়ে':'Principal Handover & SMS Gateway', 'Add-on', 'Add-on', '✓', '✓'],
-                    [state.lang==='bn'?'বায়োমেট্রিক/QR গেট কিয়স্ক, API ও কাস্টম ডোমেইন':'Biometric Kiosk, API & Custom Domain', '—', 'Add-on', 'Add-on', '✓']
+                    [state.lang==='bn'?'বায়োমেট্রিক/QR কিয়স্ক, API ও ডোমেইন সংযোগ (ডোমেইন ফি আলাদা)':'Biometric Kiosk, API & Domain Connection (Domain fee separate)', '—', 'Add-on', 'Add-on', '✓']
                   ].map(([lbl, c0, c1, c2, c3]) => `
                     <tr>
                       <td style="font-weight:600;color:var(--navy);">${lbl}</td>
