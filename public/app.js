@@ -311,7 +311,7 @@
       sa: { institutes: [], payments: [], plans: [], settings: {} },
       tenant: null,
       portalData: null,
-      attDate: new Date().toISOString().slice(0, 10),
+      attDate: new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10),
       attClass: '',
       attType: 'student',
       searchQuery: '',
@@ -355,7 +355,7 @@
       if (d.startsWith('0') && d.length >= 10) return '88' + d;
       return d;
     }
-    function todayISO() { return new Date().toISOString().slice(0, 10); }
+    function todayISO() { return new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10); }
     function addDaysISO(base, days) {
       const d = base ? new Date(base) : new Date();
       d.setUTCDate(d.getUTCDate() + days);
@@ -3069,6 +3069,10 @@
               <button class="btn btn-outline btn-sm" onclick="printMonthlyStudentAttendance()">${ico('print')} ${state.lang==='bn'?'মাসিক শিক্ষার্থী রিপোর্ট':'Monthly Student Report'}</button>
               <button class="btn btn-outline btn-sm" onclick="printMonthlyStaffAttendance()">${ico('print')} ${state.lang==='bn'?'মাসিক স্টাফ হাজিরা রিপোর্ট':'Monthly Staff Report'}</button>
               <button class="btn btn-success btn-sm" onclick="openStaffSelfieCheckinModal()">${ico('camera')} ${state.lang==='bn'?'স্টাফ GPS ও সেলফি হাজিরা':'Staff GPS + Selfie Check-in'}</button>
+              ${(() => {
+                const absCnt = (d.attendance || []).filter(x => x.target_type === 'student' && x.att_date === state.attDate && x.status === 'absent').length;
+                return `<button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="openAbsentWaModal()">${ico('phone')} ${state.lang==='bn'?'অনুপস্থিতদের WhatsApp':'Absent WA Alert'} (${absCnt})</button>`;
+              })()}
               <button class="btn btn-primary btn-sm" onclick="saveAttendanceBulk()">${ico('save')} ${t('save')}</button>
             </div>
           </div>
@@ -4242,7 +4246,7 @@
             </div>
             <div style="border-top:1px solid #64748B;padding-top:6px;width:160px;text-align:center;">Headmaster / Principal</div>
           </div>
-          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:20px;">Generated via Institute360 Parent Portal • ${new Date().toISOString().slice(0,10)}</div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:20px;">Generated via Institute360 Parent Portal • ${todayISO()}</div>
         </div>`;
       printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
     }
@@ -4471,7 +4475,7 @@
     function downloadRecoveryCodesTxt() {
       const codes = window._lastRecoveryCodes || [];
       if (!codes.length) return;
-      const txt = `Institute360 2FA Backup Recovery Codes\nAccount: ${state.user?.email || ''}\nGenerated: ${new Date().toISOString().slice(0,10)}\n\n` + codes.join('\n') + '\n\nKeep these one-time codes in a safe place.\n';
+      const txt = `Institute360 2FA Backup Recovery Codes\nAccount: ${state.user?.email || ''}\nGenerated: ${todayISO()}\n\n` + codes.join('\n') + '\n\nKeep these one-time codes in a safe place.\n';
       const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -5289,6 +5293,20 @@
               <input type="checkbox" name="suspend_previous_admin" value="1" checked /> ${bn ? 'নতুন ইমেইল দিলে পূর্বের অ্যাডমিন লগইন অটো-সাসপেন্ড করুন' : 'Auto-suspend previous admin login(s) when transferring'}
             </label>
           </div>
+          <div style="border-top:1px dashed var(--border);padding-top:10px;">
+            <strong style="font-size:0.88rem;color:var(--navy);">${bn ? 'হাজিরা ও বেতন (Teachers & Staff Payroll সিঙ্ক)' : 'Attendance & Payroll Sync (Teachers & Staff)'}</strong>
+            <div style="display:flex;flex-direction:column;gap:7px;margin-top:7px;">
+              <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+                <input type="checkbox" name="add_to_staff" value="1" onchange="const bx=document.getElementById('hoSalaryBox');if(bx)bx.style.display=this.checked?'block':'none';" /> ${bn ? 'নতুন প্রধানকে হাজিরা ও বেতনের জন্য Teachers & Staff তালিকায় যুক্ত করুন' : 'Add new principal to Teachers & Staff (for Attendance & Payroll)'}
+              </label>
+              <div id="hoSalaryBox" style="display:none;max-width:260px;">
+                <div class="field"><label>${bn ? 'মাসিক মূল বেতন (Basic Salary ৳)' : 'Monthly Basic Salary (৳)'}</label><input class="input" type="number" min="0" name="new_basic_salary" placeholder="e.g. 35000" /></div>
+              </div>
+              <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+                <input type="checkbox" name="deactivate_old_staff" value="1" checked /> ${bn ? 'পুরনো প্রধান Teachers & Staff তালিকায় থাকলে তাকে Inactive করুন' : 'Mark outgoing principal as Inactive in Teachers & Staff (if listed)'}
+              </label>
+            </div>
+          </div>
           <button class="btn btn-primary">${bn ? 'হ্যান্ডওভার সম্পন্ন করুন' : 'Confirm Principal Handover'}</button>
         </form>
       `);
@@ -5299,6 +5317,8 @@
       fd.new_signature_data = window._tempHandoverSig || '';
       fd.clear_old_signature = Boolean(fd.clear_old_signature);
       fd.suspend_previous_admin = Boolean(fd.suspend_previous_admin);
+      fd.add_to_staff = Boolean(fd.add_to_staff);
+      fd.deactivate_old_staff = Boolean(fd.deactivate_old_staff);
       const endpoint = isSuperAdmin ? `/api/superadmin/institutes/${instId}/handover` : '/api/tenant/principal-handover';
       try {
         const res = await api(endpoint, { method: 'POST', body: JSON.stringify(fd) });
@@ -5887,7 +5907,7 @@
           </div>
           <div style="text-align:right;font-size:11px;color:#475569;">
             <strong>Official Payment Ledger</strong><br>
-            Generated: ${new Date().toISOString().slice(0,10)}
+            Generated: ${todayISO()}
           </div>
         </div>
         <div class="meta">${L.metaHtml}</div>
@@ -7893,7 +7913,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           </div>
           <div style="text-align:right;font-size:11px;color:#475569;">
             <strong>${isBn ? 'শিক্ষার্থীর পূর্ণ ফি ও বকেয়া স্টেটমেন্ট' : 'Full Student Fee & Due Statement'}</strong><br>
-            Date: ${new Date().toISOString().slice(0, 10)}
+            Date: ${todayISO()}
           </div>
         </div>
         <div class="meta">
@@ -8125,7 +8145,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           </div>
           <div style="text-align:right;font-size:11px;color:#475569;">
             <strong>${isBn ? 'শিক্ষক/স্টাফ বেতন ও বোনাস স্টেটমেন্ট' : 'Teacher / Staff Salary & Bonus Statement'}</strong><br>
-            Date: ${new Date().toISOString().slice(0, 10)}
+            Date: ${todayISO()}
           </div>
         </div>
         <div class="meta">
@@ -8717,7 +8737,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         <div class="no-print"><button onclick="window.print()" style="background:#0A2647;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:700;">Print / Save as PDF</button></div>
         <div class="hdr">
           <div><h1>${esc(inst.name_en || 'Institute360')}</h1><div style="color:#475569;">2D Face-Unlock &amp; GPS Selfie Attendance Audit Report — ${esc(A.curMonth)}</div></div>
-          <div style="text-align:right;font-size:11px;color:#475569;">Generated: ${new Date().toISOString().slice(0,10)}</div>
+          <div style="text-align:right;font-size:11px;color:#475569;">Generated: ${todayISO()}</div>
         </div>
         <div class="kpis">
           <div class="kpi"><div class="lbl">Total Verified</div><div class="val">${A.rows.length}</div></div>
@@ -9224,13 +9244,65 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
     }
 
     // --- v18: TRANSFER CERTIFICATE (TC) & TESTIMONIAL PRINTER ---
+    // --- v154: ABSENT STUDENTS 1-CLICK WHATSAPP ALERT PANEL ---
+    window._absentWaSent = window._absentWaSent || {};
+    function openAbsentWaModal() {
+      const d = state.tenant || {};
+      const inst = d.institute || {};
+      const dt = state.attDate || todayISO();
+      const cls = state.attClass || '';
+      const absRecs = (d.attendance || []).filter(a => a.target_type === 'student' && a.att_date === dt && a.status === 'absent');
+      const rows = absRecs.map(a => (d.students || []).find(s => Number(s.id) === Number(a.target_id)))
+        .filter(s => s && (!cls || s.class_name === cls));
+      const bn = state.lang === 'bn';
+      if (!rows.length) {
+        return toast(bn ? `${dt} তারিখে কোনো অনুপস্থিত শিক্ষার্থী পাওয়া যায়নি।` : `No absent students found for ${dt}.`);
+      }
+      const instTitle = bn ? (inst.name_bn || inst.name_en) : inst.name_en;
+      const buildMsg = (st) => bn
+        ? `আসসালামু আলাইকুম। ${instTitle} থেকে জানানো যাচ্ছে যে, আপনার সন্তান ${st.name} (শ্রেণি: ${st.class_name}, রোল: ${formatRoll(st.roll_no)}) আজ (${dt}) প্রতিষ্ঠানে অনুপস্থিত রয়েছে। অনুপস্থিতির কারণ জানাতে অনুরোধ করা হলো।`
+        : `Assalamu Alaikum. This is to inform you from ${instTitle} that your child ${st.name} (Class: ${st.class_name}, Roll: ${formatRoll(st.roll_no)}) is absent today (${dt}). Please let us know the reason.`;
+      window._absentWaSummaryText = `${instTitle} — Absent List (${dt}${cls ? ' | ' + cls : ''})\n` + rows.map((st, idx) => `${idx + 1}. ${st.name} (${st.class_name}, Roll ${formatRoll(st.roll_no)}) — ${st.guardian_phone || st.phone || 'No Phone'}`).join('\n');
+      showModal(bn ? `অনুপস্থিত শিক্ষার্থীদের WhatsApp অ্যালার্ট (${dt})` : `Absent Students WhatsApp Alert (${dt})`, `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:9px 12px;font-size:0.84rem;color:#991B1B;">
+            <span>${bn ? `মোট অনুপস্থিত: <strong>${rows.length}</strong> জন (${dt})` : `Total Absent: <strong>${rows.length}</strong> student(s) on ${dt}`}</span>
+            <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText(window._absentWaSummaryText||'');toast('${bn?'তালিকা কপি হয়েছে!':'Absent list copied!'}')">${bn?'তালিকা কপি করুন':'Copy Absent List'}</button>
+          </div>
+          <div style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+            ${rows.map(st => {
+              const rawPh = st.guardian_phone || st.phone || '';
+              const waPh = rawPh ? formatBdWaPhone(rawPh) : '';
+              const key = `${dt}_${st.id}`;
+              const sent = Boolean(window._absentWaSent[key]);
+              const url = waPh ? `https://wa.me/${waPh}?text=${encodeURIComponent(buildMsg(st))}` : '';
+              return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:#fff;">
+                <div style="font-size:0.84rem;">
+                  <strong>${esc(st.name)}</strong> <span class="badge badge-slate">${esc(st.class_name)} • Roll ${esc(formatRoll(st.roll_no))}</span><br>
+                  <small style="color:var(--muted);">${esc(rawPh || 'No guardian phone')}</small>
+                </div>
+                ${url
+                  ? `<a class="btn btn-sm" id="absWaBtn_${st.id}" style="background:${sent ? '#0F766E' : '#16A34A'};color:#fff;white-space:nowrap;" target="_blank" rel="noopener" href="${url}" onclick="window._absentWaSent['${key}']=true;this.style.background='#0F766E';this.textContent='Sent ✓';">${sent ? 'Sent ✓' : (bn ? 'WhatsApp পাঠান' : 'Send WA')}</a>`
+                  : `<span class="badge badge-rose">No Phone</span>`}
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+      `);
+    }
+
     function printCertificateModal(studentId) {
       const st = state.tenant.students.find(s => s.id === studentId);
       if (!st) return;
-      showModal(`Print Official Certificate — ${esc(st.name)}`, `
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn btn-primary" onclick="closeModal();printOfficialCert(${studentId},'testimonial')">Testimonial / Character Certificate</button>
-          <button class="btn btn-navy" onclick="closeModal();printOfficialCert(${studentId},'tc')">Transfer Certificate (TC)</button>
+      const bn = state.lang === 'bn';
+      showModal(bn ? `অফিসিয়াল সার্টিফিকেট প্রিন্ট — ${esc(st.name)}` : `Print Official Certificate — ${esc(st.name)}`, `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <p style="margin:0;font-size:0.84rem;color:var(--muted);">${bn ? 'প্রতিষ্ঠানের লোগো, প্রধানের ডিজিটাল স্বাক্ষর ও ভেরিফিকেশন QR কোডসহ A4 প্রিন্ট করুন:' : 'Print A4 certificate with Institute Logo, Principal Digital Signature & Verification QR:'}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button class="btn btn-primary" onclick="closeModal();printOfficialCert(${studentId},'testimonial')">${bn ? 'প্রশংসাপত্র (Testimonial)' : 'Testimonial / Character Certificate'}</button>
+            <button class="btn btn-navy" onclick="closeModal();printOfficialCert(${studentId},'tc')">${bn ? 'ছাড়পত্র (Transfer Certificate / TC)' : 'Transfer Certificate (TC)'}</button>
+            <button class="btn btn-success" onclick="closeModal();printOfficialCert(${studentId},'bonafide')">${bn ? 'প্রত্যয়নপত্র (Studentship Certificate)' : 'Studentship / Bonafide Certificate'}</button>
+          </div>
         </div>
       `);
     }
@@ -9238,31 +9310,40 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       const inst = state.tenant.institute;
       const st = state.tenant.students.find(s => s.id === studentId);
       if (!st) return;
-      const title = certType === 'tc' ? 'TRANSFER CERTIFICATE (TC)' : 'TESTIMONIAL & CHARACTER CERTIFICATE';
+      const title = certType === 'tc'
+        ? 'TRANSFER CERTIFICATE (TC)'
+        : (certType === 'bonafide' ? 'STUDENTSHIP / BONAFIDE CERTIFICATE' : 'TESTIMONIAL & CHARACTER CERTIFICATE');
       const bodyTxt = certType === 'tc'
-        ? `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(formatRoll(st.roll_no))}</strong>, was a bonafide student of <strong>${esc(st.class_name)} (${esc(st.section)})</strong> at this institution. All institutional dues have been cleared up to ${todayISO()}. He/She leaves the institution with good moral character.`
-        : `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(formatRoll(st.roll_no))}</strong>, is/was a regular student of <strong>${esc(st.class_name)} (${esc(st.section)})</strong> at <strong>${esc(inst.name_en)}</strong>. To the best of my knowledge, he/she bears a good moral character and did not take part in any activity subversive of discipline.`;
+        ? `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(formatRoll(st.roll_no))}</strong>, was a bonafide student of <strong>${esc(st.class_name)} (${esc(st.section || 'A')})</strong> at this institution. All institutional dues have been cleared up to ${todayISO()}. He/She leaves the institution with good moral character.`
+        : (certType === 'bonafide'
+          ? `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(formatRoll(st.roll_no))}</strong>, is a regular and bonafide student of <strong>${esc(st.class_name)} (${esc(st.section || 'A')})</strong> at <strong>${esc(inst.name_en)}</strong> for the current academic session (${todayISO().slice(0,4)}).`
+          : `This is to certify that <strong>${esc(st.name)}</strong>, son/daughter of <strong>${esc(st.father_name || 'N/A')}</strong>, Student ID <strong>${esc(st.student_uid)}</strong>, Roll <strong>${esc(formatRoll(st.roll_no))}</strong>, is/was a regular student of <strong>${esc(st.class_name)} (${esc(st.section || 'A')})</strong> at <strong>${esc(inst.name_en)}</strong>. To the best of my knowledge, he/she bears a good moral character and did not take part in any activity subversive of discipline.`);
+      const pSig = resolveDocSig(inst, 'principal', 'principal');
       printHtml(`
         <div class="print-block" style="max-width:185mm;margin:10mm auto;border:3px double #0A2647;padding:28px;border-radius:10px;line-height:1.8;">
           <div style="text-align:center;border-bottom:2px solid #0A2647;padding-bottom:12px;margin-bottom:22px;">
+            ${inst.logo_data ? `<img src="${esc(inst.logo_data)}" alt="Logo" style="height:48px;object-fit:contain;margin:0 auto 6px;display:block;" />` : ''}
             <h1 style="margin:0;color:#0A2647;font-size:22px;">${esc(inst.name_en)}</h1>
             <div style="font-size:15px;font-weight:600;">${esc(inst.name_bn)}</div>
             <div style="font-size:12px;color:#475569;">${esc(inst.address)} • Tel: ${esc(inst.phone)} • EIIN: ${esc(inst.eiin || '-')}</div>
             <h2 style="margin-top:12px;color:#1B8A2F;font-size:17px;letter-spacing:0.04em;">${title}</h2>
           </div>
           <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:18px;">
-            <span><strong>Ref No:</strong> ${esc(inst.code)}/${new Date().getFullYear()}/${st.id}</span>
+            <span><strong>Ref No:</strong> ${esc(inst.code)}/${todayISO().slice(0,4)}/${st.id}</span>
             <span><strong>Date:</strong> ${todayISO()}</span>
           </div>
           <p style="font-size:14px;text-align:justify;">${bodyTxt}</p>
           <p style="font-size:14px;margin-top:14px;">We wish him/her every success in life.</p>
-          <div style="margin-top:42px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;font-size:13px;">
+          <div style="margin-top:34px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;font-size:13px;">
             <div style="border-top:1px solid #333;padding-top:4px;width:140px;text-align:center;">Office Seal</div>
             <div style="text-align:center;">
-              <img src="${makeQrDataUri(window.location.origin + '/?verify_cert=' + encodeURIComponent(st.student_uid || '') + '&code=' + encodeURIComponent(inst.code || ''))}" alt="Verify Certificate QR" style="width:74px;height:74px;border:1px solid #CBD5E1;border-radius:6px;padding:2px;background:#fff;display:block;margin:0 auto 3px;" />
-              <div style="font-size:9.5px;font-weight:700;color:#0A2647;">Scan QR to Verify TC / Certificate</div>
+              <img src="${makeQrDataUri(window.location.origin + '/?verify_cert=' + encodeURIComponent(st.student_uid || '') + '&code=' + encodeURIComponent(inst.code || ''))}" alt="Verify Certificate QR" style="width:72px;height:72px;border:1px solid #CBD5E1;border-radius:6px;padding:2px;background:#fff;display:block;margin:0 auto 3px;" />
+              <div style="font-size:9.5px;font-weight:700;color:#0A2647;">Scan QR to Verify</div>
             </div>
-            <div style="border-top:1px solid #333;padding-top:4px;width:180px;text-align:center;"><strong>${esc(inst.principal_name)}</strong><br>${esc(inst.principal_title || 'Principal')}</div>
+            <div style="width:190px;text-align:center;">
+              ${pSig && pSig.img ? `<img src="${esc(pSig.img)}" alt="Principal Signature" style="max-height:36px;max-width:170px;object-fit:contain;display:block;margin:0 auto 3px;" />` : '<div style="height:24px;"></div>'}
+              <div style="border-top:1px solid #333;padding-top:4px;"><strong>${esc(inst.principal_name)}</strong><br>${esc(inst.principal_title || 'Principal')}</div>
+            </div>
           </div>
         </div>
       `);
