@@ -356,6 +356,62 @@
       return d;
     }
     function todayISO() { return new Date(Date.now() + 6 * 3600000).toISOString().slice(0, 10); }
+    function getStudentWaiverPct(st) {
+      const wt = String(st?.fee_waiver_type || 'none');
+      if (wt === 'full_free') return 100;
+      if (wt === 'half_free') return 50;
+      if (wt === 'custom') return Math.min(100, Math.max(0, Number(st?.fee_waiver_percent || 0)));
+      return 0;
+    }
+    function getEffectiveMonthlyFee(st) {
+      const base = Number(st?.monthly_fee || 0);
+      const pct = getStudentWaiverPct(st);
+      return Math.max(0, Math.round(base * (100 - pct) / 100));
+    }
+    function getWaiverBadgeHtml(st) {
+      const wt = String(st?.fee_waiver_type || 'none');
+      const pct = getStudentWaiverPct(st);
+      if (wt === 'full_free' || pct >= 100) return `<span class="badge badge-purple" title="${esc(st?.fee_waiver_note || 'Orphan / Lillah Full Free')}">${state.lang==='bn'?'ফুল-ফ্রি (১০০%)':'Full Free (100%)'}</span>`;
+      if (wt === 'half_free' || pct === 50) return `<span class="badge badge-blue" title="${esc(st?.fee_waiver_note || 'Half-Free')}">${state.lang==='bn'?'হাফ-ফ্রি (৫০%)':'Half-Free (50%)'}</span>`;
+      if (pct > 0) return `<span class="badge badge-amber" title="${esc(st?.fee_waiver_note || 'Scholarship / Discount')}">${pct}% Off</span>`;
+      return '';
+    }
+    // Official Bangladesh NCTB 4th Subject (Optional) GPA Calculator
+    function calcNctbGpa(rows) {
+      const list = rows || [];
+      if (!list.length) return { failed: false, gpa: '0.00', baseGpa: '0.00', bonusPts: 0, hasOptional: false };
+      const comp = list.filter(r => Number(r.is_optional || 0) !== 1);
+      const opts = list.filter(r => Number(r.is_optional || 0) === 1);
+      const mainList = comp.length ? comp : list;
+      const failed = mainList.some(r => String(r.grade || '') === 'F');
+      const compSum = mainList.reduce((acc, r) => acc + Number(r.gpa || 0), 0);
+      const baseGpaNum = compSum / mainList.length;
+      const bonusPts = opts.reduce((acc, r) => acc + Math.max(0, Number(r.gpa || 0) - 2.0), 0);
+      const finalGpaNum = failed ? 0 : Math.min(5.0, (compSum + bonusPts) / mainList.length);
+      return {
+        failed,
+        gpa: finalGpaNum.toFixed(2),
+        baseGpa: baseGpaNum.toFixed(2),
+        bonusPts: Number(bonusPts.toFixed(2)),
+        hasOptional: opts.length > 0
+      };
+    }
+    function shareHifzWa(hifzId) {
+      const d = state.tenant || {};
+      const inst = d.institute || {};
+      const h = (d.hifz || []).find(x => Number(x.id) === Number(hifzId));
+      if (!h) return;
+      const st = (d.students || []).find(s => Number(s.id) === Number(h.student_id));
+      const rawPh = st?.guardian_phone || st?.phone || '';
+      if (!rawPh) return toast(state.lang === 'bn' ? 'অভিভাবকের ফোন নম্বর পাওয়া যায়নি।' : 'Guardian phone number not found.');
+      const waPh = formatBdWaPhone(rawPh);
+      const bn = state.lang === 'bn';
+      const instName = bn ? (inst.name_bn || inst.name_en) : inst.name_en;
+      const msg = bn
+        ? `আসসালামু আলাইকুম। ${instName} — দৈনিক হিফজ রিপোর্ট (${h.record_date}):\nশিক্ষার্থী: ${st?.name || ''}\nবর্তমান পারা: ${h.current_para}/৩০\nসবক: ${h.sabak || '-'}\nসবকী: ${h.sabki || '-'}\nআমুখতা: ${h.amokhta || '-'}\nমান: ${h.quality || '-'}${h.teacher_note ? '\nউস্তাদের মন্তব্য: ' + h.teacher_note : ''}`
+        : `Assalamu Alaikum. ${instName} — Daily Hifz Report (${h.record_date}):\nStudent: ${st?.name || ''}\nCurrent Para: ${h.current_para}/30\nSabak: ${h.sabak || '-'}\nSabki: ${h.sabki || '-'}\nAmokhta: ${h.amokhta || '-'}\nQuality: ${h.quality || '-'}${h.teacher_note ? '\nTeacher Note: ' + h.teacher_note : ''}`;
+      window.open(`https://wa.me/${waPh}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
     function addDaysISO(base, days) {
       const d = base ? new Date(base) : new Date();
       d.setUTCDate(d.getUTCDate() + days);
@@ -1960,39 +2016,41 @@
               </div>
             </div>
           </div>
-          <div class="grid-3">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
             ${plans.map((p, idx) => {
+              const isPop = String(p.code || '').toLowerCase() === 'standard' || (plans.length === 3 && idx === 1);
               const isYr = state.billingCycle === 'yearly';
               const price = isYr ? Number(p.price_yearly || 0) : Number(p.price_monthly || 0);
               const regularYr = Number(p.price_monthly || 0) * 12;
               const yearlySave = Math.max(0, regularYr - Number(p.price_yearly || 0));
               const feats = (state.lang === 'bn' ? (p.features_bn || p.features_en) : p.features_en).split('|').filter(Boolean);
               return `
-                <div class="card plan-card ${idx === 1 ? 'popular' : ''}">
+                <div class="card plan-card ${isPop ? 'popular' : ''}">
                   <div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                      <h3>${esc(state.lang === 'bn' ? p.name_bn : p.name_en)}</h3>
-                      ${idx === 1 ? `<span class="badge badge-green">${state.lang === 'bn' ? 'সবচেয়ে জনপ্রিয়' : 'Most Popular'}</span>` : ''}
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <h3 style="margin:0;">${esc(state.lang === 'bn' ? p.name_bn : p.name_en)}</h3>
+                      ${isPop ? `<span class="badge badge-green">${state.lang === 'bn' ? 'সবচেয়ে জনপ্রিয়' : 'Most Popular'}</span>` : (String(p.code||'')==='mini' ? `<span class="badge badge-blue">${state.lang==='bn'?'মক্তব/ছোট':'Maktab/Mini'}</span>` : '')}
                     </div>
                     <div class="plan-price">${t('bdt')}${price.toLocaleString()}<span>${isYr ? t('perYear') : t('perMonth')}</span></div>
                     ${yearlySave > 0 ? (isYr
-                      ? `<div style="margin:-6px 0 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="text-decoration:line-through;color:var(--muted);font-size:0.84rem;">${t('bdt')}${regularYr.toLocaleString()}</span><span class="badge badge-green" style="font-weight:700;">${state.lang==='bn' ? `বছরে ৳${yearlySave.toLocaleString()} সাশ্রয় (২ মাস ফ্রি)` : `Save ৳${yearlySave.toLocaleString()}/yr (2 Months Free)`}</span></div>`
-                      : `<div style="margin:-6px 0 12px;"><span style="display:inline-block;background:#ECFDF5;color:#15803D;border:1px solid #BBF7D0;border-radius:8px;padding:3px 9px;font-size:0.78rem;font-weight:700;cursor:pointer;" onclick="state.billingCycle='yearly';render()">${state.lang==='bn' ? `বার্ষিকে ৳${yearlySave.toLocaleString()} সাশ্রয় (২ মাস ফ্রি)` : `Save ৳${yearlySave.toLocaleString()}/yr on Yearly (2 Months Free)`}</span></div>`
+                      ? `<div style="margin:-6px 0 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="text-decoration:line-through;color:var(--muted);font-size:0.84rem;">${t('bdt')}${regularYr.toLocaleString()}</span><span class="badge badge-green" style="font-weight:700;">${state.lang==='bn' ? `বছরে ৳${yearlySave.toLocaleString()} সাশ্রয়` : `Save ৳${yearlySave.toLocaleString()}/yr`}</span></div>`
+                      : `<div style="margin:-6px 0 12px;"><span style="display:inline-block;background:#ECFDF5;color:#15803D;border:1px solid #BBF7D0;border-radius:8px;padding:3px 9px;font-size:0.78rem;font-weight:700;cursor:pointer;" onclick="state.billingCycle='yearly';render()">${state.lang==='bn' ? `বার্ষিকে ৳${yearlySave.toLocaleString()} সাশ্রয় (২ মাস ফ্রি)` : `Save ৳${yearlySave.toLocaleString()}/yr on Yearly`}</span></div>`
                     ) : ''}
                     <ul class="plan-features">${feats.map((f, fi) => `<li${fi === 0 && idx > 0 ? ' style="font-weight:700;color:var(--navy);"' : ''}>${esc(f)}</li>`).join('')}</ul>
                   </div>
-                  <button class="btn ${idx === 1 ? 'btn-primary' : 'btn-navy'}" style="width:100%" onclick="openSignupModal(${p.id})">${t('choosePlan')}</button>
+                  <button class="btn ${isPop ? 'btn-primary' : 'btn-navy'}" style="width:100%" onclick="openSignupModal(${p.id})">${t('choosePlan')}</button>
                 </div>
               `;
             }).join('')}
           </div>
           <div class="card" style="margin-top:22px;padding:18px;">
-            <h3 style="margin:0 0 12px;color:var(--navy);text-align:center;">${state.lang==='bn' ? 'প্ল্যান তুলনা টেবিল (Starter বনাম Standard বনাম Unlimited Pro)' : 'Compare All Plans Side-by-Side'}</h3>
+            <h3 style="margin:0 0 12px;color:var(--navy);text-align:center;">${state.lang==='bn' ? 'প্ল্যান তুলনা টেবিল (Mini বনাম Starter বনাম Standard বনাম Unlimited Pro)' : 'Compare All 4 Plans Side-by-Side'}</h3>
             <div class="table-wrap" style="box-shadow:none;border:1px solid #E2E8F0;">
               <table>
                 <thead>
                   <tr>
                     <th style="text-align:left;">${state.lang==='bn' ? 'সুবিধা / মডিউল' : 'Feature / Module'}</th>
+                    <th style="text-align:center;">Mini / Maktab</th>
                     <th style="text-align:center;">Starter</th>
                     <th style="text-align:center;background:#ECFDF5;color:#0A2647;">Standard (Popular)</th>
                     <th style="text-align:center;">Unlimited Pro</th>
@@ -2000,26 +2058,26 @@
                 </thead>
                 <tbody>
                   ${[
-                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষার্থী':'Max Students', '250', '800', '10,000'],
-                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষক ও স্টাফ':'Max Teachers & Staff', '25', '70', '500'],
-                    [state.lang==='bn'?'বার্ষিক প্যাকেজে সাশ্রয় (২ মাস ফ্রি)':'Yearly Savings (2 Months Free)', '৳3,000/yr', '৳6,000/yr', '৳11,000/yr'],
-                    [state.lang==='bn'?'শিক্ষার্থী ও শিক্ষক ব্যবস্থাপনা':'Student & Teacher Management', '✓', '✓', '✓'],
-                    [state.lang==='bn'?'ডিজিটাল হাজিরা (2D ফেস-আনলক ও GPS)':'Attendance (2D Face-Unlock & GPS)', '✓', '✓', '✓'],
-                    [state.lang==='bn'?'ফি আদায় ও QR রসিদ':'Fees & QR Receipts', '✓', '✓', '✓'],
-                    [state.lang==='bn'?'বেসিক পরীক্ষা ও ফলাফল':'Basic Examination & Reports', '✓', '✓', '✓'],
-                    [state.lang==='bn'?'অ্যাকাউন্টিং ও বাল্ক বেতন-বোনাস পেরোল':'Accounting & Bulk Payroll', '—', '✓', '✓'],
-                    [state.lang==='bn'?'অনলাইন ভর্তি ও অনুমোদন':'Online Admission', '—', '✓', '✓'],
-                    [state.lang==='bn'?'SMS ও হোয়াটসঅ্যাপ ইন্টিগ্রেশন':'SMS & WhatsApp Integration', '—', '✓', '✓'],
-                    [state.lang==='bn'?'অভিভাবক পোর্টাল ও A4 লেজার PDF':'Guardian Portal & A4 Ledger', '—', '✓', '✓'],
-                    [state.lang==='bn'?'অ্যাডভান্সড রিপোর্ট ও ফুল ব্যাকআপ':'Advanced Reports & Full Backup', '—', '✓', '✓'],
-                    [state.lang==='bn'?'মাল্টি-ব্রাঞ্চ ও কাস্টম ডোমেইন':'Multi-branch & Custom Domain', '—', '—', '✓'],
-                    [state.lang==='bn'?'অ্যাডভান্সড অ্যানালিটিক্স ও অডিট':'Advanced Analytics & Audit', '—', '—', '✓'],
-                    [state.lang==='bn'?'API ইন্টিগ্রেশন ও ২৪/৭ প্রায়োরিটি সাপোর্ট':'API Integration & Priority Support', '—', '—', '✓']
-                  ].map(([lbl, c1, c2, c3]) => `
+                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষার্থী':'Max Students', '100', '300', '1,000', '10,000'],
+                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষক ও স্টাফ':'Max Teachers & Staff', '12', '30', '80', '500'],
+                    [state.lang==='bn'?'বার্ষিক প্যাকেজে সাশ্রয় (২ মাস ফ্রি)':'Yearly Savings (2 Months Free)', '৳1,500/yr', '৳3,000/yr', '৳6,000/yr', '৳11,000/yr'],
+                    [state.lang==='bn'?'ডিজিটাল হাজিরা ও অনুপস্থিত WhatsApp অ্যালার্ট':'Attendance & Absent WhatsApp Alerts', '✓', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'হিফজ ট্র্যাকার, ৩-দিন সবক অ্যালার্ট ও প্যারেন্ট WA':'Hifz Tracker, 3-Day Alert & Parent WA', '✓', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'এতিম/লিল্লাহ ফি মওকুফ ও পণ্যগত দান (In-Kind)':'Orphan/Lillah Fee Waiver & In-Kind Donations', '✓', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'১-ক্লিক মাসিক ফি বিল জেনারেটর ও QR রসিদ':'1-Click Bulk Monthly Bills & QR Receipts', '✓', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'NCTB ৪র্থ বিষয় বোনাস GPA ও রেজাল্ট WA':'NCTB 4th Subject GPA & Result WA Broadcast', '✓', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'কাগজপত্রভিত্তিক আলাদা স্বাক্ষর (প্রধান/কমিটি/হিসাব)':'Role-Based Separate Digital Signatures', '✓', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'অ্যাকাউন্টিং ও বাল্ক বেতন-বোনাস পেরোল':'Accounting & Bulk Payroll', 'Add-on', 'Add-on', '✓', '✓'],
+                    [state.lang==='bn'?'অনলাইন ভর্তি ও অভিভাবক পোর্টাল':'Online Admission & Guardian Portal', 'Add-on', 'Add-on', '✓', '✓'],
+                    [state.lang==='bn'?'বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)':'Board Reg Forms (Excel + Photo Crop + ZIP)', 'Add-on', 'Add-on', '✓', '✓'],
+                    [state.lang==='bn'?'প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও SMS গেটওয়ে':'Principal Handover & SMS Gateway', 'Add-on', 'Add-on', '✓', '✓'],
+                    [state.lang==='bn'?'বায়োমেট্রিক/QR গেট কিয়স্ক, API ও কাস্টম ডোমেইন':'Biometric Kiosk, API & Custom Domain', '—', 'Add-on', 'Add-on', '✓']
+                  ].map(([lbl, c0, c1, c2, c3]) => `
                     <tr>
                       <td style="font-weight:600;color:var(--navy);">${lbl}</td>
-                      <td style="text-align:center;color:${c1==='—'?'#94A3B8':'#15803D'};font-weight:${c1==='—'?'400':'700'};">${c1}</td>
-                      <td style="text-align:center;background:#F0FDF4;color:${c2==='—'?'#94A3B8':'#15803D'};font-weight:${c2==='—'?'400':'700'};">${c2}</td>
+                      <td style="text-align:center;color:${c0==='—'?'#94A3B8':(c0==='Add-on'?'#D97706':'#15803D')};font-weight:${c0==='—'?'400':'700'};">${c0}</td>
+                      <td style="text-align:center;color:${c1==='—'?'#94A3B8':(c1==='Add-on'?'#D97706':'#15803D')};font-weight:${c1==='—'?'400':'700'};">${c1}</td>
+                      <td style="text-align:center;background:#F0FDF4;color:${c2==='—'?'#94A3B8':(c2==='Add-on'?'#D97706':'#15803D')};font-weight:${c2==='—'?'400':'700'};">${c2}</td>
                       <td style="text-align:center;color:${c3==='—'?'#94A3B8':'#0A2647'};font-weight:700;">${c3}</td>
                     </tr>
                   `).join('')}
@@ -2052,20 +2110,20 @@
 
         <section class="section" id="modulesSec" style="padding-top:10px;">
           <div class="section-head">
-            <h2>${state.lang === 'bn' ? 'Institute360-এর ১৫+ শক্তিশালী মডিউল' : '15+ Complete School, College & Madrasha Modules'}</h2>
-            <p>${state.lang === 'bn' ? 'স্কুল, কলেজ, আলিয়া ও কওমি/হিফজ মাদরাসার ভর্তি থেকে রেজাল্ট ও হিসাব—সব সমাধান এক প্ল্যাটফর্মে।' : 'Everything from paperless online admission to 10-second fee receipts, seat plans, Hifz tracking, and parent portal.'}</p>
+            <h2>${state.lang === 'bn' ? 'Institute360-এর ১৮+ আধুনিক স্কুল, কলেজ ও মাদরাসা মডিউল' : '18+ Complete School, College & Madrasha Modules'}</h2>
+            <p>${state.lang === 'bn' ? 'বাংলাদেশ সময় (BST), NCTB ৪র্থ বিষয় GPA, আলাদা ডিজিটাল স্বাক্ষর, হিফজ অ্যালার্ট ও ১-ক্লিক WhatsApp—সব সমাধান এক প্ল্যাটফর্মে।' : 'Built specifically for Bangladesh: BST time, NCTB 4th Subject GPA, Role-Based Digital Signatures, Hifz Alerts & 1-Click WhatsApp.'}</p>
           </div>
           <div class="grid-3">
             ${[
-              ['check', 'ডিজিটাল হাজিরা ও হোয়াটসঅ্যাপ অ্যালার্ট', 'Digital Attendance & WhatsApp Alerts', 'শিক্ষার্থী ও শিক্ষকদের দৈনিক হাজিরা এবং অনুপস্থিতিতে অভিভাবককে ১ ক্লিকে মেসেজ।', 'Daily student/teacher attendance with instant WhatsApp absence alerts.'],
-              ['inbox', 'অনলাইন ভর্তি ও অনুমোদন কিউ', 'Online Admission & 1-Click Enroll', 'প্রতিষ্ঠানের ওয়েবসাইট থেকে আবেদন জমা হবে এবং ১ ক্লিকে শিক্ষার্থী হিসেবে ভর্তি হবে।', 'Paperless online applications embedded on your website with 1-click enrollment.'],
-              ['cash', '১০ সেকেন্ডে মানি রসিদ ও বকেয়া', '10-Second Fee Receipts & Dues', 'টিউশন, ভর্তি, পরীক্ষা ও বোর্ডিং ফি আদায় এবং প্রিন্টেবল রসিদ।', 'Instant tuition, exam, and boarding fee receipts with automatic due tracking.'],
-              ['exam', 'অটো GPA মার্কশিট ও সিট প্ল্যান', 'Auto GPA Marksheets & Seat Plans', 'NCTB GPA ৫.০০ গ্রেডিং, অ্যাডমিট কার্ড এবং পরীক্ষার সিট প্ল্যান প্রিন্ট।', 'Auto-calculated NCTB GPA 5.00 marksheets, admit cards, and exam seat plans.'],
-              ['book', 'হিফজ ও পারা প্রগ্রেস ট্র্যাকার', 'Hifz & Para Progress Tracker', '১–৩০ পারা, সবক, সবকি ও আমুখতার দৈনিক অগ্রগতি অভিভাবক পোর্টালে।', 'Track daily Para 1–30, Sabak, Sabki, and Amokhta for Qawmi & Hifz madrashas.'],
-              ['heart', 'লিল্লাহ, যাকাত ও অনুদান ফান্ড', 'Lillah, Zakat & Donation Fund', 'মাদরাসার লিল্লাহ বোর্ডিং, যাকাত, ফিতরা ও উন্নয়ন ফান্ডের স্বচ্ছ রসিদ।', 'Transparent receipt book for Lillah, Zakat, Fitra, Sadaka & development funds.'],
-              ['edit', 'হোমওয়ার্ক ও দৈনিক ক্লাস ডায়েরি', 'Homework & Daily Lesson Diary', 'শিক্ষক বাড়ির কাজ ও পাঠ পরিকল্পনা দেবেন, অভিভাবক ঘরে বসেই দেখবেন।', 'Post class-wise homework and lesson plans visible live in the Parent Portal.'],
-              ['briefcase', 'শিক্ষক পেরোল ও আয়-ব্যয় হিসাব', 'Teacher Payroll & Day-Closing Accounts', 'মাসিক বেতন স্লিপ, খরচ এবং ১ ক্লিকে দৈনিক ডে-ক্লোজিং রিপোর্ট।', 'Monthly salary slips, expense ledger, and 1-click daily Day-Closing Report.'],
-              ['plug', 'ডাইনামিক ওয়েবসাইট ও নিজস্ব সার্ভার ব্রিজ', 'Dynamic Micro-Site & Own-Server Bridge', 'প্রতিটি প্রতিষ্ঠানের নিজস্ব ওয়েবসাইট ও PHP/Iframe ইন্টিগ্রেশন (পূর্ণ নিয়ন্ত্রণ Institute360-এ)।', 'Branded institution website plus PHP/Iframe bridge with central license control.']
+              ['check', 'ডিজিটাল হাজিরা ও অনুপস্থিত WhatsApp', 'Digital Attendance & Absent WA Alerts', 'QR/GPS/ফেস হাজিরা এবং ১ ক্লিকেই অনুপস্থিত শিক্ষার্থীদের অভিভাবককে WhatsApp অ্যালার্ট।', 'QR/GPS/Face attendance with 1-click WhatsApp absence alerts to guardians.'],
+              ['cash', 'মাসিক বিল জেনারেটর ও এতিম/লিল্লাহ মওকুফ', 'Bulk Monthly Bills & Fee Waivers', '১ ক্লিকে পুরো ক্লাসের মাসিক বিল, এতিম/লিল্লাহ ফুল-ফ্রি বা হাফ-ফ্রি কোটা এবং QR মানি রসিদ।', '1-click monthly bill generation, Orphan/Lillah Full & Half-Free waivers, and QR receipts.'],
+              ['exam', 'NCTB ৪র্থ বিষয় GPA ও রেজাল্ট WhatsApp', 'NCTB 4th Subject GPA & Result WA', 'সঠিক NCTB ৪র্থ বিষয় বোনাস GPA মার্কশিট, মেরিট লিস্ট এবং ১-ক্লিক রেজাল্ট WhatsApp ব্রডকাস্ট।', 'Official Bangladesh 4th Subject bonus GPA marksheets, merit lists & WhatsApp result broadcast.'],
+              ['idcard', 'কাগজপত্রভিত্তিক আলাদা ডিজিটাল স্বাক্ষর', 'Role-Based Separate Digital Signatures', 'আইডি কার্ড, অ্যাডমিট, মার্কশিট ও রসিদে প্রধান, পরীক্ষা কমিটি, শ্রেণি শিক্ষক ও হিসাবরক্ষকের আলাদা স্বাক্ষর।', 'Separate signatures for Principal, Exam Controller, Class Teacher & Accountant across all PDFs.'],
+              ['book', 'হিফজ ৩-দিন সবক অ্যালার্ট ও প্যারেন্ট WA', 'Hifz 3-Day Alert & Parent WhatsApp', '১–৩০ পারা প্রগ্রেস বার, ৩+ দিন সবক না বাড়লে লাল অ্যালার্ট এবং দৈনিক রিপোর্ট WhatsApp-এ।', '30-Para progress bar, 3-day stalled Sabak alerts, and 1-click daily parent WhatsApp updates.'],
+              ['heart', 'নগদ ও পণ্যগত দান (In-Kind) + বার্ষিক PDF', 'Cash & In-Kind Donations + Annual PDF', 'যাকাত, লিল্লাহ, চাল/কুরবানির চামড়াসহ পণ্যগত দান রেকর্ড এবং কমিটির জন্য বার্ষিক দাতা সামারি PDF।', 'Track Zakat, Lillah & In-Kind goods (rice/hides) with annual committee transparency PDFs.'],
+              ['inbox', 'বোর্ড রেজিস্ট্রেশন ফর্ম ও ফটো অটো-ক্রপ', 'Board Reg Forms & Photo Auto-Crop', 'SSC/দাখিল/HSC/আলিম ফর্ম, Excel অটো-বিল্ডার, বোর্ড মাপের (300×300) ফটো ক্রপ ও বাল্ক ZIP।', 'Board reg templates, Excel-to-Form builder, exact board photo auto-crop & bulk photos ZIP.'],
+              ['shield', 'প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস', 'Principal Handover & Staff Sync', 'প্রধান পরিবর্তন হলে ১ ক্লিকে অ্যাক্সেস ট্রান্সফার, পুরনো লগইন সাসপেন্ড, পেরোল সিঙ্ক ও প্রাক্তন প্রধান তালিকা।', '1-click leadership handover with login transfer, staff/payroll sync & Former Principals archive.'],
+              ['edit', 'হোমওয়ার্ক, নোটিশ ও রুটিন A4 PDF + WA', 'Homework, Notice & Routine PDF + WA', 'সব বিষয়ের হোমওয়ার্ক ডায়েরি, অফিসিয়াল নোটিশ ও রুটিন A4 PDF ও ১-ক্লিক WhatsApp শেয়ার।', 'All-subjects homework diary, official notices & class routine A4 PDF with 1-click WhatsApp.']
             ].map(m => `
               <div class="mod-card">
                 <div class="mod-ico">${ico(m[0])}</div>
@@ -2888,7 +2946,7 @@
                     <td><strong>${esc(s.name)}</strong><br><small style="color:var(--muted)">${esc(s.father_name)}</small></td>
                     <td>${esc(s.class_name)} (${esc(s.section || 'A')})<br><span class="badge badge-blue">${esc(s.study_group || 'General')}</span> <span class="badge badge-amber">${esc(s.shift_name || 'Morning')}</span> <span class="badge ${s.boarding_type === 'residential' ? 'badge-purple' : 'badge-slate'}">${s.boarding_type === 'residential' ? t('residential') : t('dayScholar')}</span></td>
                     <td>${esc(s.guardian_phone || s.phone)}</td>
-                    <td>${t('bdt')}${Number(s.monthly_fee || 0).toLocaleString()}${(() => { const sd = d.fees.filter(f => f.student_id === s.id && f.status !== 'rejected').reduce((a,b)=>a+Number(b.due_amount||0),0); return sd > 0 ? `<br><span class="badge badge-rose">Due: ৳${sd.toLocaleString()}</span>` : `<br><span class="badge badge-green">No Due</span>`; })()}</td>
+                    <td>${(() => { const eff = getEffectiveMonthlyFee(s); const wb = getWaiverBadgeHtml(s); const sd = d.fees.filter(f => f.student_id === s.id && f.status !== 'rejected').reduce((a,b)=>a+Number(b.due_amount||0),0); return `<strong>${t('bdt')}${eff.toLocaleString()}</strong>${eff !== Number(s.monthly_fee||0) ? ` <small style="text-decoration:line-through;color:var(--muted);">৳${Number(s.monthly_fee||0).toLocaleString()}</small>` : ''}${wb ? '<br>' + wb : ''}${sd > 0 ? `<br><span class="badge badge-rose">Due: ৳${sd.toLocaleString()}</span>` : `<br><span class="badge badge-green">${getStudentWaiverPct(s) >= 100 ? 'Exempt' : 'No Due'}</span>`}`; })()}</td>
                     <td style="min-width:210px;">
                       <button class="btn btn-success btn-sm" onclick="openEntityPaymentDetails('student',${s.id})" title="Student Payment History">${ico('cash')} ${state.lang==='bn'?'পেমেন্ট':'Payments'}</button>
                       <button class="btn btn-outline btn-sm" onclick="printIdCard(${s.id})">${ico('idcard')} ${t('idCard')}</button>
@@ -3166,6 +3224,7 @@
             <h2>${ico('cash')} ${t('fees')} <span class="badge badge-blue" style="font-size:0.75rem;vertical-align:middle;">INST #${d.institute?.id || ''}</span></h2>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               ${fStuId ? `<button class="btn btn-teal btn-sm" style="background:var(--teal);color:#fff;" onclick="openEntityPaymentDetails('student',${Number(fStuId)})">${ico('cash')} ${state.lang==='bn'?'শিক্ষার্থীর পূর্ণ হিসাব':'Student Ledger'} (STU #${esc(fStuId)})</button>` : ''}
+              <button class="btn btn-navy btn-sm" onclick="openBulkFeeGenModal()">${ico('cash')} ${state.lang==='bn'?'মাসিক বিল জেনারেট':'Generate Monthly Bills'}</button>
               <button class="btn btn-danger btn-sm" onclick="openDefaulterListModal()">${ico('bell')} ${state.lang==='bn'?'বকেয়া তালিকা (Defaulters)':'Defaulter List'}</button>
               <button class="btn btn-navy btn-sm" onclick="openBulkBillModal()">${ico('exam')} ${state.lang==='bn'?'সকল শিক্ষার্থীর বিল তৈরি':'Create Bulk Bill'}</button>
               <button class="btn btn-outline btn-sm" onclick="openFeeHistoryCsvModal()">${ico('inbox')} ${state.lang==='bn'?'পুরাতন ফি/বকেয়া CSV ইম্পোর্ট':'Import Old Fee History'}</button>
@@ -3299,7 +3358,7 @@
         content = `
           <div class="panel-header">
             <h2>${t('donations')} — ${t('bdt')}${totalDonations.toLocaleString()}</h2>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" onclick="printDonationsReport()">${ico('print')} ${state.lang==='bn'?'অনুদান রিপোর্ট প্রিন্ট':'Print Donation Report'}</button><button class="btn btn-primary btn-sm" onclick="openDonationModal()">+ ${t('add')}</button></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" onclick="printDonationsReport()">${ico('print')} ${state.lang==='bn'?'অনুদান রিপোর্ট প্রিন্ট':'Print Donation Report'}</button><button class="btn btn-navy btn-sm" onclick="printAnnualDonorSummary()">${ico('printer')} ${state.lang==='bn'?'বার্ষিক দাতা সামারি (PDF)':'Annual Donor Summary (PDF)'}</button><button class="btn btn-primary btn-sm" onclick="openDonationModal()">+ ${t('add')}</button></div>
           </div>
           <div class="table-wrap">
             <table>
@@ -3332,6 +3391,7 @@
               <button class="btn btn-outline btn-sm" onclick="openMarksCsvModal()">${ico('inbox')} ${state.lang === 'bn' ? 'পুরাতন রেজাল্ট CSV ইম্পোর্ট' : 'Import Marks CSV'}</button>
               <button class="btn btn-outline btn-sm" onclick="openSeatPlanModal()">${ico('grid')} ${t('seatPlan')}</button>
               <button class="btn btn-outline btn-sm" onclick="openTabulationModal()">${ico('printer')} Merit Tabulation</button>
+              <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="openExamResultWaModal()">${ico('phone')} ${state.lang==='bn'?'রেজাল্ট WhatsApp পাঠান':'Result WA Broadcast'}</button>
               <button class="btn btn-navy btn-sm" onclick="openMeritListModal()">${ico('printer')} ${state.lang==='bn'?'মেরিট লিস্ট (PDF)':'Merit List (PDF)'}</button>
             </div>
           </div>
@@ -3369,27 +3429,56 @@
           </div>
         `;
       } else if (state.tab === 'hifz') {
+        const latestByStu = {};
+        (d.hifz || []).forEach(h => {
+          const prev = latestByStu[h.student_id];
+          if (!prev || String(h.record_date || '') > String(prev.record_date || '')) latestByStu[h.student_id] = h;
+        });
+        const todayMs = new Date(todayISO() + 'T00:00:00Z').getTime();
+        const stalled = Object.values(latestByStu).map(h => {
+          const st = (d.students || []).find(s => Number(s.id) === Number(h.student_id));
+          const days = h.record_date ? Math.floor((todayMs - new Date(h.record_date + 'T00:00:00Z').getTime()) / 86400000) : 0;
+          return { h, st, days };
+        }).filter(x => x.st && x.days >= 3).sort((x, y) => y.days - x.days);
         content = `
           <div class="panel-header">
             <h2>${t('hifz')}</h2>
             <button class="btn btn-primary btn-sm" onclick="openHifzModal()">+ ${t('add')}</button>
           </div>
+          ${stalled.length ? `
+          <div class="card" style="margin-bottom:14px;border-left:4px solid #DC2626;background:#FEF2F2;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <strong style="color:#991B1B;font-size:0.9rem;">${state.lang==='bn'?`৩+ দিন সবক আপডেট নেই (${stalled.length} জন শিক্ষার্থী)`:`3+ Days Stalled Sabak Alert (${stalled.length} student(s))`}</strong>
+              <button class="btn btn-primary btn-sm" onclick="openHifzModal()">+ ${state.lang==='bn'?'আজকের সবক যোগ করুন':'Log Daily Sabak'}</button>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${stalled.map(x => `<span class="badge badge-rose">${esc(x.st.name)} — Para ${x.h.current_para}/30 (${x.days}d ago)</span>`).join('')}
+            </div>
+          </div>` : ''}
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Date</th><th>Student</th><th>Para (1–30)</th><th>Sabak</th><th>Sabki</th><th>Amokhta</th><th>Quality</th><th></th></tr></thead>
+              <thead><tr><th>Date</th><th>Student</th><th>Para (1–30)</th><th>Sabak</th><th>Sabki</th><th>Amokhta</th><th>Quality</th><th>${t('actions')}</th></tr></thead>
               <tbody>
                 ${d.hifz.map(h => {
                   const st = d.students.find(s => s.id === h.student_id);
+                  const pct = Math.min(100, Math.max(0, Math.round((Number(h.current_para || 0) / 30) * 100)));
                   return `
                     <tr>
                       <td>${esc(h.record_date)}</td>
                       <td><strong>${esc(st?.name || '')}</strong></td>
-                      <td><span class="badge badge-blue">Para ${h.current_para}/30</span></td>
+                      <td style="min-width:115px;">
+                        <span class="badge badge-blue">Para ${h.current_para}/30 (${pct}%)</span>
+                        <div style="height:5px;background:#E2E8F0;border-radius:99px;margin-top:4px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:#1B8A2F;"></div></div>
+                      </td>
                       <td>${esc(h.sabak)}</td>
                       <td>${esc(h.sabki)}</td>
                       <td>${esc(h.amokhta)}</td>
                       <td><span class="badge ${h.quality === 'excellent' ? 'badge-green' : 'badge-amber'}">${esc(h.quality)}</span></td>
-                      <td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" onclick="printHifzProgressCard(${h.student_id})" title="Print Hifz Report">${ico('print')}</button> <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('hifz',${h.id})" title="Delete">${ico('trash')}</button></td>
+                      <td style="white-space:nowrap;">
+                        <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="shareHifzWa(${h.id})" title="Send Daily Hifz Report via WhatsApp">${ico('phone')} WA</button>
+                        <button class="btn btn-outline btn-sm" onclick="printHifzProgressCard(${h.student_id})" title="Print Hifz Report">${ico('print')}</button>
+                        <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('hifz',${h.id})" title="Delete">${ico('trash')}</button>
+                      </td>
                     </tr>
                   `;
                 }).join('') || `<tr><td colspan="8">${t('noData')}</td></tr>`}
@@ -4712,6 +4801,16 @@
             <div class="field"><label>${t('rollNo')}</label><input class="input" id="studentRollInput" name="roll_no" value="${esc(st ? formatRoll(st.roll_no) : getNextRollForClass(classes[0]))}" placeholder="01" /></div>
             <div class="field"><label>Blood Group</label><input class="input" name="blood_group" value="${esc(st?.blood_group || '')}" placeholder="B+" /></div>
             <div class="field"><label>${t('monthlyFee')}</label><input class="input" type="number" name="monthly_fee" value="${st?.monthly_fee ?? 1000}" /></div>
+            <div class="field"><label>${state.lang==='bn'?'ফি মওকুফ / এতিম-লিল্লাহ কোটা':'Fee Waiver / Orphan-Lillah Quota'}</label>
+              <select class="select" name="fee_waiver_type" onchange="const cw=document.getElementById('stuCustomWaiverWrap');if(cw)cw.style.display=this.value==='custom'?'block':'none';">
+                <option value="none" ${(st?.fee_waiver_type||'none')==='none'?'selected':''}>${state.lang==='bn'?'সাধারণ (০% ছাড়)':'Regular (0% Waiver)'}</option>
+                <option value="full_free" ${st?.fee_waiver_type==='full_free'?'selected':''}>${state.lang==='bn'?'ফুল-ফ্রি — এতিম / লিল্লাহ (১০০%)':'Full Free — Orphan / Lillah (100%)'}</option>
+                <option value="half_free" ${st?.fee_waiver_type==='half_free'?'selected':''}>${state.lang==='bn'?'হাফ-ফ্রি (৫০%)':'Half-Free (50%)'}</option>
+                <option value="custom" ${st?.fee_waiver_type==='custom'?'selected':''}>${state.lang==='bn'?'কাস্টম ডিসকাউন্ট (%)':'Custom Scholarship (%)'}</option>
+              </select>
+            </div>
+            <div class="field" id="stuCustomWaiverWrap" style="display:${st?.fee_waiver_type==='custom'?'block':'none'};"><label>${state.lang==='bn'?'ছাড়ের হার (%)':'Discount (%)'}</label><input class="input" type="number" min="0" max="100" name="fee_waiver_percent" value="${Number(st?.fee_waiver_percent || 0)}" /></div>
+            <div class="field"><label>${state.lang==='bn'?'মওকুফের কারণ (ঐচ্ছিক)':'Waiver Reason (Optional)'}</label><input class="input" name="fee_waiver_note" value="${esc(st?.fee_waiver_note || '')}" placeholder="${state.lang==='bn'?'যেমন: এতিম / মেধাবৃত্তি / ভাই-বোন':'e.g. Orphan / Merit / Sibling'}" /></div>
             <div class="field"><label>${t('boardingType')}</label>
               <select class="select" name="boarding_type">
                 <option value="day" ${st?.boarding_type === 'day' ? 'selected' : ''}>${t('dayScholar')}</option>
@@ -4822,10 +4921,10 @@
           <div class="form-grid">
             <div class="field"><label>Donor Name *</label><input class="input" name="donor_name" required /></div>
             <div class="field"><label>Phone</label><input class="input" name="donor_phone" /></div>
-            <div class="field"><label>Fund Type</label><select class="select" name="fund_type"><option value="lillah">Lillah Boarding</option><option value="zakat">Zakat</option><option value="fitra">Fitra</option><option value="sadaka">Sadaka</option><option value="development">Madrasha Development</option></select></div>
-            <div class="field"><label>${t('amount')} *</label><input class="input" type="number" name="amount" required /></div>
-            <div class="field"><label>${t('method')}</label><select class="select" name="method"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Bank</option></select></div>
-            <div class="field"><label>Note</label><input class="input" name="note" /></div>
+            <div class="field"><label>Fund Type</label><select class="select" name="fund_type"><option value="lillah">Lillah Boarding</option><option value="zakat">Zakat</option><option value="fitra">Fitra</option><option value="sadaka">Sadaka</option><option value="development">Madrasha Development</option><option value="in_kind">${state.lang==='bn'?'পণ্যগত দান — চাল / চামড়া / সামগ্রী (In-Kind)':'In-Kind Goods (Rice / Hide / Books / Materials)'}</option></select></div>
+            <div class="field"><label>${state.lang==='bn'?'পরিমাণ / আনুমানিক মূল্য (৳) *':'Amount / Est. Value (৳) *'}</label><input class="input" type="number" min="0" name="amount" required placeholder="0 if non-cash" /></div>
+            <div class="field"><label>${t('method')}</label><select class="select" name="method"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Bank</option><option value="In-Kind (Goods)">In-Kind (Goods / পণ্য)</option></select></div>
+            <div class="field"><label>${state.lang==='bn'?'বিবরণ / পণ্যের পরিমাণ (যেমন: ৫ বস্তা চাল)':'Note / Item Qty (e.g. 5 Bags Rice / 2 Hides)'}</label><input class="input" name="note" placeholder="e.g. 5 Bags Rice / Qurbani Hide / Zakat" /></div>
           </div>
           <button class="btn btn-primary"> ${t('save')}</button>
         </form>
@@ -4835,6 +4934,168 @@
       e.preventDefault();
       await api('/api/tenant/donations', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
       closeModal(); await loadTenant(); toast('Donation recorded!');
+    }
+
+    // --- v156: BULK MONTHLY FEE GENERATOR ---
+    function openBulkFeeGenModal() {
+      const d = state.tenant || {};
+      const inst = d.institute || {};
+      const bn = state.lang === 'bn';
+      const classes = [...new Set([...(CLASS_PRESETS[inst.type] || CLASS_PRESETS.school), ...(d.students || []).map(s => s.class_name)])];
+      const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      const bdNow = new Date(Date.now() + 6 * 3600000);
+      const defMonth = `${months[bdNow.getUTCMonth()]} ${bdNow.getUTCFullYear()}`;
+      const activeStus = (d.students || []).filter(s => (s.status || 'active') === 'active');
+      const freeCnt = activeStus.filter(s => getEffectiveMonthlyFee(s) <= 0).length;
+      showModal(bn ? '১-ক্লিকে মাসিক ফি বিল জেনারেট করুন' : 'Generate Monthly Student Fee Bills', `
+        <form onsubmit="submitBulkFeeGen(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px 12px;font-size:0.84rem;color:#1E3A8A;">
+            ${bn
+              ? `সক্রিয় শিক্ষার্থী: <strong>${activeStus.length}</strong> জন (এর মধ্যে <strong>${freeCnt}</strong> জন ফুল-ফ্রি/এতিম — তাদের অটো বাদ দেওয়া হবে এবং যাদের এই মাসের বিল আগেই আছে তাদের ডুপ্লিকেট হবে না)।`
+              : `Active Students: <strong>${activeStus.length}</strong> (<strong>${freeCnt}</strong> Full-Free/Exempt students will be automatically skipped; existing bills for the same month will not be duplicated).`}
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>${bn ? 'মাসের নাম *' : 'Month Label *'}</label><input class="input" name="month_label" required value="${esc(defMonth)}" placeholder="e.g. November 2026" /></div>
+            <div class="field"><label>${bn ? 'শ্রেণি (সব বা নির্দিষ্ট)' : 'Class (All or Specific)'}</label>
+              <select class="select" name="class_name">
+                <option value="">${bn ? 'সব শ্রেণি (All Classes)' : 'All Classes'}</option>
+                ${classes.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field"><label>${bn ? 'ফি-এর ধরন' : 'Fee Type'}</label>
+              <select class="select" name="fee_type">
+                <option value="tuition">Monthly Tuition Fee</option>
+                <option value="boarding">Boarding / Hostel Fee</option>
+                <option value="exam">Exam Fee</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-primary">${bn ? 'বিল জেনারেট করুন' : 'Generate Monthly Bills'}</button>
+        </form>
+      `);
+    }
+    async function submitBulkFeeGen(e) {
+      e.preventDefault();
+      try {
+        const res = await api('/api/tenant/fees/generate-monthly', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        closeModal(); await loadTenant();
+        toast(state.lang === 'bn'
+          ? `${res.created || 0}টি নতুন বিল তৈরি হয়েছে! (ফ্রি বাদ: ${res.skipped_free || 0}, আগে ছিল: ${res.skipped_existing || 0})`
+          : `Generated ${res.created || 0} bill(s)! (Skipped Free: ${res.skipped_free || 0}, Existing: ${res.skipped_existing || 0})`);
+      } catch (err) { toast(err.message); }
+    }
+
+    // --- v156: ANNUAL DONOR & IN-KIND TRANSPARENCY REPORT (A4 PDF) ---
+    function printAnnualDonorSummary() {
+      const d = state.tenant || {};
+      const inst = d.institute || {};
+      const dons = d.donations || [];
+      if (!dons.length) return toast(t('noData'));
+      const curYear = todayISO().slice(0, 4);
+      const byFund = {};
+      let cashTotal = 0, inKindCount = 0, inKindEst = 0;
+      dons.forEach(dn => {
+        const ft = String(dn.fund_type || 'lillah').toLowerCase();
+        byFund[ft] = byFund[ft] || { count: 0, amount: 0 };
+        byFund[ft].count++;
+        byFund[ft].amount += Number(dn.amount || 0);
+        if (ft === 'in_kind' || String(dn.method || '').toLowerCase().includes('in-kind')) {
+          inKindCount++;
+          inKindEst += Number(dn.amount || 0);
+        } else {
+          cashTotal += Number(dn.amount || 0);
+        }
+      });
+      const fundRows = Object.entries(byFund).map(([k, v]) => `<tr><td style="padding:7px;text-transform:uppercase;font-weight:700;">${esc(k.replace('_', ' '))}</td><td style="padding:7px;text-align:center;">${v.count}</td><td style="padding:7px;text-align:right;font-weight:700;">৳${v.amount.toLocaleString()}</td></tr>`).join('');
+      const donorRows = dons.slice(0, 150).map((dn, idx) => `<tr><td style="padding:6px;text-align:center;">${idx + 1}</td><td style="padding:6px;">${esc(dn.donation_date)}</td><td style="padding:6px;"><strong>${esc(dn.donor_name)}</strong>${dn.donor_phone ? '<br><small>' + esc(dn.donor_phone) + '</small>' : ''}</td><td style="padding:6px;text-transform:uppercase;">${esc(dn.fund_type)}</td><td style="padding:6px;">${esc(dn.method)}${dn.note ? ' — ' + esc(dn.note) : ''}</td><td style="padding:6px;text-align:right;font-weight:700;">৳${Number(dn.amount || 0).toLocaleString()}</td></tr>`).join('');
+      const html = `
+        <div style="border:2px solid #146C24;border-radius:10px;padding:22px;font-family:sans-serif;color:#0F172A;">
+          <div style="text-align:center;border-bottom:2px solid #146C24;padding-bottom:12px;margin-bottom:16px;">
+            ${inst.logo_data ? `<img src="${esc(inst.logo_data)}" alt="Logo" style="height:44px;object-fit:contain;margin:0 auto 4px;display:block;" />` : ''}
+            <h1 style="margin:0;color:#146C24;font-size:21px;">${esc(inst.name_en || '')}</h1>
+            ${inst.name_bn ? `<div style="color:#0A2647;font-weight:700;font-size:15px;">${esc(inst.name_bn)}</div>` : ''}
+            <div style="font-size:12px;color:#475569;margin-top:3px;">${esc(inst.address || '')}${inst.phone ? ' • ' + esc(inst.phone) : ''}</div>
+            <div style="display:inline-block;margin-top:8px;background:#146C24;color:#fff;padding:4px 16px;border-radius:999px;font-size:12px;font-weight:700;">ANNUAL DONOR &amp; LILLAH / IN-KIND SUMMARY (${curYear})</div>
+          </div>
+          <div style="display:flex;gap:10px;margin-bottom:14px;font-size:12.5px;">
+            <div style="flex:1;border:1px solid #BBF7D0;background:#F0FDF4;border-radius:8px;padding:10px;text-align:center;"><div style="color:#166534;">Cash / Mobile Donations</div><strong style="font-size:16px;color:#15803D;">৳${cashTotal.toLocaleString()}</strong></div>
+            <div style="flex:1;border:1px solid #FDE68A;background:#FFFBEB;border-radius:8px;padding:10px;text-align:center;"><div style="color:#92400E;">In-Kind Goods (${inKindCount})</div><strong style="font-size:16px;color:#B45309;">Est. ৳${inKindEst.toLocaleString()}</strong></div>
+            <div style="flex:1;border:1px solid #CBD5E1;background:#F8FAFC;border-radius:8px;padding:10px;text-align:center;"><div style="color:#334155;">Total Receipts</div><strong style="font-size:16px;color:#0A2647;">${dons.length}</strong></div>
+          </div>
+          <h3 style="margin:0 0 6px;color:#0A2647;font-size:13.5px;">Fund-Wise Summary</h3>
+          <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px;" border="1" bordercolor="#CBD5E1">
+            <thead><tr style="background:#0A2647;color:#fff;"><th style="padding:7px;text-align:left;">Fund Category</th><th style="padding:7px;">Entries</th><th style="padding:7px;text-align:right;">Total Amount / Est. Value</th></tr></thead>
+            <tbody>${fundRows}</tbody>
+          </table>
+          <h3 style="margin:0 0 6px;color:#0A2647;font-size:13.5px;">Donor Register (Latest ${Math.min(150, dons.length)})</h3>
+          <table style="width:100%;border-collapse:collapse;font-size:11.5px;" border="1" bordercolor="#CBD5E1">
+            <thead><tr style="background:#F1F5F9;"><th style="padding:6px;">#</th><th style="padding:6px;">Date</th><th style="padding:6px;text-align:left;">Donor</th><th style="padding:6px;">Fund</th><th style="padding:6px;text-align:left;">Method / Goods Detail</th><th style="padding:6px;text-align:right;">Amount</th></tr></thead>
+            <tbody>${donorRows}</tbody>
+          </table>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:28px;font-size:12px;color:#475569;">
+            ${renderDocSigHtml(inst, 'receipt_left', 'accountant', 155, 28)}
+            ${renderDocSigHtml(inst, 'donation_right', 'principal', 180, 28)}
+          </div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:14px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || '')} • Printed ${todayISO()}` : `Generated via Institute360 • Printed ${todayISO()}`}</div>
+        </div>`;
+      printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
+    }
+
+    // --- v156: 1-CLICK EXAM RESULT WHATSAPP BROADCAST PANEL ---
+    window._resWaSent = window._resWaSent || {};
+    function openExamResultWaModal(selectedExamId = null) {
+      const d = state.tenant || {};
+      const inst = d.institute || {};
+      const exams = d.exams || [];
+      const bn = state.lang === 'bn';
+      if (!exams.length) return toast(bn ? 'আগে একটি পরীক্ষা তৈরি করুন।' : 'Create an exam first.');
+      const examId = Number(selectedExamId || exams[0].id);
+      const ex = exams.find(x => Number(x.id) === examId) || exams[0];
+      const exMarks = (d.marks || []).filter(m => Number(m.exam_id) === Number(ex.id));
+      const stuIds = [...new Set(exMarks.map(m => Number(m.student_id)))];
+      const instName = bn ? (inst.name_bn || inst.name_en) : inst.name_en;
+      const exTitle = bn ? (ex.title_bn || ex.title_en) : ex.title_en;
+      const rows = stuIds.map(sid => {
+        const st = (d.students || []).find(s => Number(s.id) === sid);
+        const sm = exMarks.filter(m => Number(m.student_id) === sid);
+        const nctb = calcNctbGpa(sm);
+        const totObt = sm.reduce((a, b) => a + Number(b.obtained_marks || 0), 0);
+        const totFull = sm.reduce((a, b) => a + Number(b.full_marks || 100), 0);
+        return { st, sm, nctb, totObt, totFull };
+      }).filter(x => x.st);
+      const buildResMsg = (r) => bn
+        ? `আসসালামু আলাইকুম। ${instName} — পরীক্ষার ফলাফল (${exTitle}):\nশিক্ষার্থী: ${r.st.name} (${r.st.class_name}, রোল: ${formatRoll(r.st.roll_no)})\nমোট নম্বর: ${r.totObt}/${r.totFull}\nফলাফল: ${r.nctb.failed ? 'অকৃতকার্য (F)' : 'উত্তীর্ণ (PASSED)'}\nGPA: ${r.nctb.failed ? '0.00' : r.nctb.gpa}`
+        : `Assalamu Alaikum. ${instName} — Exam Result (${exTitle}):\nStudent: ${r.st.name} (${r.st.class_name}, Roll: ${formatRoll(r.st.roll_no)})\nTotal Marks: ${r.totObt}/${r.totFull}\nResult: ${r.nctb.failed ? 'FAILED (F)' : 'PASSED'}\nGPA: ${r.nctb.failed ? '0.00' : r.nctb.gpa}`;
+      showModal(bn ? '১-ক্লিকে অভিভাবকদের রেজাল্ট WhatsApp পাঠান' : '1-Click Exam Result WhatsApp Broadcast', `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select class="select" style="flex:1;" onchange="openExamResultWaModal(this.value)">
+              ${exams.map(e => `<option value="${e.id}" ${Number(e.id)===Number(ex.id)?'selected':''}>${esc(e.title_en)} (${esc(e.class_name)})</option>`).join('')}
+            </select>
+            <span class="badge badge-blue">${rows.length} ${bn?'জন শিক্ষার্থী':'student(s)'}</span>
+          </div>
+          ${rows.length ? `
+          <div style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+            ${rows.map(r => {
+              const rawPh = r.st.guardian_phone || r.st.phone || '';
+              const waPh = rawPh ? formatBdWaPhone(rawPh) : '';
+              const key = `${ex.id}_${r.st.id}`;
+              const sent = Boolean(window._resWaSent[key]);
+              const url = waPh ? `https://wa.me/${waPh}?text=${encodeURIComponent(buildResMsg(r))}` : '';
+              return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:#fff;">
+                <div style="font-size:0.84rem;">
+                  <strong>${esc(r.st.name)}</strong> <span class="badge badge-slate">Roll ${esc(formatRoll(r.st.roll_no))}</span>
+                  <span class="badge ${r.nctb.failed ? 'badge-rose' : 'badge-green'}">${r.nctb.failed ? 'F (0.00)' : 'GPA ' + r.nctb.gpa}</span><br>
+                  <small style="color:var(--muted);">Marks: ${r.totObt}/${r.totFull} • ${esc(rawPh || 'No phone')}</small>
+                </div>
+                ${url
+                  ? `<a class="btn btn-sm" style="background:${sent ? '#0F766E' : '#16A34A'};color:#fff;white-space:nowrap;" target="_blank" rel="noopener" href="${url}" onclick="window._resWaSent['${key}']=true;this.style.background='#0F766E';this.textContent='Sent ✓';">${sent ? 'Sent ✓' : (bn ? 'WhatsApp পাঠান' : 'Send WA')}</a>`
+                  : `<span class="badge badge-rose">No Phone</span>`}
+              </div>`;
+            }).join('')}
+          </div>` : `<div style="text-align:center;color:var(--muted);padding:18px;">${bn ? 'এই পরীক্ষায় এখনো কোনো নম্বর এন্ট্রি করা হয়নি।' : 'No marks entered for this exam yet.'}</div>`}
+        </div>
+      `);
     }
 
     function openExamModal() {
@@ -4869,6 +5130,9 @@
             <div class="field"><label>Full Marks</label><input class="input" type="number" name="full_marks" value="100" /></div>
             <div class="field"><label>Obtained Marks *</label><input class="input" type="number" name="obtained_marks" required /></div>
           </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;color:var(--navy);">
+            <input type="checkbox" name="is_optional" value="1" /> ${state.lang==='bn'?'এটি ৪র্থ / ঐচ্ছিক বিষয় (NCTB নিয়ম: ২.০০-এর উপরের পয়েন্ট বোনাস GPA হবে, ফেল করলে রেজাল্ট ফেল হবে না)':'4th / Optional Subject (NCTB rule: points above 2.00 add bonus GPA; F does not fail result)'}
+          </label>
           <button class="btn btn-primary"> ${t('save')}</button>
         </form>
       `);
@@ -4876,6 +5140,7 @@
     async function saveMarksSingle(e) {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target));
+      fd.is_optional = fd.is_optional ? 1 : 0;
       await api('/api/tenant/marks/bulk', { method: 'POST', body: JSON.stringify({ exam_id: Number(fd.exam_id), entries: [fd] }) });
       closeModal(); await loadTenant(); toast('Marks saved & GPA calculated!');
     }
@@ -6151,8 +6416,9 @@
       const ex = state.tenant.exams.find(e => e.id === examId);
       const st = state.tenant.students.find(s => s.id === studentId);
       const rows = state.tenant.marks.filter(m => m.exam_id === examId && m.student_id === studentId);
-      const avgGpa = rows.length ? (rows.reduce((a, b) => a + Number(b.gpa), 0) / rows.length).toFixed(2) : '0.00';
-      const failed = rows.some(r => r.grade === 'F');
+      const nctb = calcNctbGpa(rows);
+      const avgGpa = nctb.gpa;
+      const failed = nctb.failed;
       printHtml(`
         <div class="print-block" style="max-width:185mm;margin:0 auto;border:2px solid #0A2647;padding:20px;border-radius:10px;">
           <div style="text-align:center;border-bottom:2px solid #0A2647;padding-bottom:10px;margin-bottom:14px;">
@@ -6165,9 +6431,9 @@
           <p><strong>Student:</strong> ${esc(st?.name)} | <strong>ID:</strong> ${esc(st?.student_uid)} | <strong>Class:</strong> ${esc(st?.class_name)} (${esc(st?.section)}) | <strong>Roll:</strong> ${esc(formatRoll(st?.roll_no))}</p>
           <table style="width:100%;margin-top:12px;border-collapse:collapse;">
             <tr><th style="border:1px solid #CBD5E1;padding:8px;">Subject</th><th style="border:1px solid #CBD5E1;padding:8px;">Full</th><th style="border:1px solid #CBD5E1;padding:8px;">Obtained</th><th style="border:1px solid #CBD5E1;padding:8px;">Grade</th><th style="border:1px solid #CBD5E1;padding:8px;">GPA</th></tr>
-            ${rows.map(r => `<tr><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.subject)}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.full_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.obtained_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.grade)}</td><td style="border:1px solid #CBD5E1;padding:8px;">${Number(r.gpa).toFixed(2)}</td></tr>`).join('')}
+            ${rows.map(r => `<tr><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.subject)}${Number(r.is_optional||0)===1 ? ' <span style="font-size:10px;background:#DBEAFE;color:#1E40AF;padding:1px 6px;border-radius:99px;font-weight:700;">4th / Optional</span>' : ''}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.full_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.obtained_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.grade)}</td><td style="border:1px solid #CBD5E1;padding:8px;">${Number(r.gpa).toFixed(2)}</td></tr>`).join('')}
           </table>
-          <div style="margin-top:14px;font-size:16px;"><strong>Final Result:</strong> ${failed ? 'FAILED (F)' : 'PASSED'} • <strong>GPA: ${failed ? '0.00' : avgGpa}</strong></div>
+          <div style="margin-top:14px;font-size:16px;"><strong>Final Result:</strong> ${failed ? 'FAILED (F)' : 'PASSED'} • <strong>GPA: ${failed ? '0.00' : avgGpa}</strong>${!failed && nctb.hasOptional ? ` <span style="font-size:12px;color:#1B8A2F;">(Incl. 4th Subject Bonus +${nctb.bonusPts.toFixed(2)})</span>` : ''}</div>
           <div style="margin-top:22px;display:flex;justify-content:space-between;align-items:flex-end;gap:10px;font-size:11.5px;">
             ${renderDocSigHtml(inst, 'marksheet_left', 'class_teacher', 135, 28)}
             ${resolveDocSig(inst, 'marksheet_center', 'exam_controller') ? renderDocSigHtml(inst, 'marksheet_center', 'exam_controller', 140, 28) : ''}
