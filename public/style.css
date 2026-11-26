@@ -1,4 +1,8 @@
 :root {
+  --z-navbar: 70;
+  --z-sidebar: 95;
+  --z-modal: 100;
+  --z-toast: 200;
       --navy: #0A2647;
       --navy-dark: #071930;
       --teal: #1B8A2F;
@@ -18,7 +22,7 @@
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body {
       max-width: 100%;
-      overflow-x: hidden;
+      overflow-x: clip;
       scroll-behavior: smooth;
     }
     body {
@@ -450,4 +454,11 @@ body[data-role="accountant"] button[onclick*="leaveAction"][onclick*="delete"],
 body[data-role="manager"] button[onclick*="leaveAction"][onclick*="delete"],
 body[data-role="manager"] button[onclick*="admissionAction"][onclick*="delete"] {
   display: none !important;
+}
+
+/* Accessible Focus & Mobile Tap Feedback */
+.btn:active { transform: scale(0.98); opacity: 0.94; }
+.btn:focus-visible, a:focus-visible, .nav-item:focus-visible, .brand:focus-visible {
+  outline: 2px solid var(--emerald, #1B8A2F);
+  outline-offset: 2px;
 }

@@ -9807,16 +9807,15 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       render();
     }
 
-    async function handlePublicFormPhoto(input, fieldKey) {
+    function handlePublicFormPhoto(input, fieldKey) {
       const file = input.files?.[0];
       if (!file) return;
-      try {
-        const dataUrl = await compressImageFile(file, 360, 0.78);
+      compressImageFile(file, 320, (dataUrl) => {
         window._pubFormPhotos = window._pubFormPhotos || {};
         window._pubFormPhotos[fieldKey] = dataUrl;
         const prev = document.getElementById('pf_prev_' + fieldKey);
         if (prev) { prev.src = dataUrl; prev.style.display = 'block'; }
-      } catch { toast('Could not read photo.'); }
+      });
     }
 
     async function submitPublicCustomForm(e) {

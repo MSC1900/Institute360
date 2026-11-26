@@ -1,23 +1,38 @@
 {
-  "name": "Institute360 \u2014 School, College & Madrasha Management",
+  "id": "/",
+  "name": "Institute360 — School, College & Madrasha Management",
   "short_name": "Institute360",
   "description": "Bilingual School, College, Alia & Qawmi/Hifz Madrasha Management Cloud Software",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#0A2647",
   "theme_color": "#0A2647",
-  "orientation": "portrait-primary",
+  "lang": "bn",
+  "dir": "ltr",
+  "categories": [
+    "education",
+    "productivity"
+  ],
   "icons": [
     {
-      "src": "/favicon.png",
-      "sizes": "128x128",
+      "src": "/icon-192.png",
+      "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/logo.png",
+      "src": "/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
