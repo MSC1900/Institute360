@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS institutes (
   principal_title TEXT DEFAULT 'Principal / Headmaster',
   principal_speech TEXT DEFAULT '',
   signature_data TEXT DEFAULT '',
+  document_signatures TEXT DEFAULT '{}',
   plan_id INTEGER DEFAULT 1,
   billing_cycle TEXT DEFAULT 'monthly',
   status TEXT NOT NULL DEFAULT 'trial', -- 'active' | 'trial' | 'pending' | 'suspended' | 'expired'
@@ -526,3 +527,20 @@ BEGIN SELECT RAISE(ABORT, 'Attendance student must belong to the same institute'
 CREATE TRIGGER IF NOT EXISTS trg_attendance_teacher_same_institute_update BEFORE UPDATE OF target_id, target_type, institute_id ON attendance
 WHEN lower(NEW.target_type) IN ('teacher','staff') AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.target_id AND t.institute_id = NEW.institute_id) AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = NEW.target_id AND u.institute_id = NEW.institute_id)
 BEGIN SELECT RAISE(ABORT, 'Attendance teacher must belong to the same institute'); END;
+
+
+-- Principal / Head of Institution Tenure History (v152)
+CREATE TABLE IF NOT EXISTS principal_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  institute_id INTEGER NOT NULL,
+  principal_name TEXT NOT NULL,
+  principal_title TEXT DEFAULT 'Principal',
+  phone TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  from_date TEXT DEFAULT '',
+  to_date TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY (institute_id) REFERENCES institutes(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_principal_history_inst ON principal_history (institute_id, id DESC);

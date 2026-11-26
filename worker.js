@@ -1,4 +1,4 @@
-// Institute360 v151 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v152 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -78,6 +78,8 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, fail_count INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS error_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT DEFAULT '', method TEXT DEFAULT '', message TEXT DEFAULT '', actor_email TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS principal_history (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, principal_name TEXT NOT NULL, principal_title TEXT DEFAULT 'Principal', phone TEXT DEFAULT '', email TEXT DEFAULT '', from_date TEXT DEFAULT '', to_date TEXT DEFAULT '', note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')), FOREIGN KEY (institute_id) REFERENCES institutes(id) ON DELETE CASCADE)`,
+  `CREATE INDEX IF NOT EXISTS idx_principal_history_inst ON principal_history (institute_id, id DESC)`,
   `CREATE TABLE IF NOT EXISTS boarding_rooms (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, room_no TEXT NOT NULL, building_name TEXT DEFAULT 'Main Boarding', capacity INTEGER DEFAULT 10, warden_name TEXT DEFAULT '', monthly_seat_fee INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS staff_activity_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, staff_uid TEXT DEFAULT '', actor_name TEXT DEFAULT '', actor_email TEXT NOT NULL, actor_role TEXT DEFAULT '', action TEXT NOT NULL, details TEXT DEFAULT '', ip_address TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS staff_leaves (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, user_id INTEGER NOT NULL, staff_uid TEXT DEFAULT '', staff_name TEXT NOT NULL, staff_role TEXT DEFAULT 'teacher', from_date TEXT NOT NULL, to_date TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT (datetime('now')))`,
@@ -608,7 +610,7 @@ async function notifyIssueAlert(db, title, detail) {
   lastIssueAlertTs = now;
   try { await sendOwnerAlert(db, title, detail); } catch {}
 }
-const CURRENT_SCHEMA_VERSION = 'v151_unique_indexes';
+const CURRENT_SCHEMA_VERSION = 'v152_handover_signatures';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
@@ -625,6 +627,7 @@ async function ensureDbInitialized(db, env = {}) {
   // Safe migrations for existing v1 databases
   const alters = [
     `ALTER TABLE institutes ADD COLUMN principal_speech TEXT DEFAULT ''`,
+    `ALTER TABLE institutes ADD COLUMN document_signatures TEXT DEFAULT '{}'`,
     `ALTER TABLE institutes ADD COLUMN api_key TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN allowed_domains TEXT DEFAULT '*'`,
     `ALTER TABLE institutes ADD COLUMN integration_enabled INTEGER NOT NULL DEFAULT 1`,
@@ -1416,6 +1419,80 @@ async function applyPaymentSideEffectsOnce(db, paymentRow) {
     return Number(result?.meta?.changes || 0) > 0;
   }
   return false;
+}
+
+async function performPrincipalHandover(db, targetInstId, b, actor, request) {
+  const inst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(targetInstId).first();
+  if (!inst) return { error: 'Institute not found.', status: 404 };
+  const newName = String(b.new_principal_name || '').trim().slice(0, 120);
+  if (newName.length < 2) return { error: 'New Principal / Head name is required.', status: 400 };
+  const newTitle = String(b.new_principal_title || inst.principal_title || 'Principal').trim().slice(0, 80);
+  const newPhone = String(b.new_phone || '').trim().slice(0, 30);
+  const newEmail = String(b.new_email || '').trim().toLowerCase().slice(0, 120);
+  const newPassword = String(b.new_password || '').trim();
+  const handoverDate = String(b.handover_date || todayISO()).trim().slice(0, 20);
+  const fromDate = String(b.from_date || inst.created_at || '').slice(0, 10);
+  const note = String(b.note || '').trim().slice(0, 260);
+  const suspendPrev = b.suspend_previous_admin !== false && b.suspend_previous_admin !== 'false' && b.suspend_previous_admin !== 0;
+
+  if (newEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) return { error: 'Please enter a valid email address for the new admin.', status: 400 };
+    if (newPassword.length < 6) return { error: 'New admin password must be at least 6 characters.', status: 400 };
+    const existingOther = await db.prepare('SELECT id, institute_id FROM users WHERE lower(email) = ?').bind(newEmail).first();
+    if (existingOther && Number(existingOther.institute_id || 0) !== Number(targetInstId)) {
+      return { error: 'This email is already registered with another institute.', status: 409 };
+    }
+  }
+
+  // 1. Archive outgoing principal in principal_history
+  if (inst.principal_name) {
+    await db.prepare(`INSERT INTO principal_history (institute_id, principal_name, principal_title, phone, email, from_date, to_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(targetInstId, inst.principal_name, inst.principal_title || 'Principal', inst.phone || '', inst.email || '', fromDate, handoverDate, note || 'Principal handover').run();
+  }
+
+  // 2. Update institutes profile (and signature if provided)
+  let nextSig = inst.signature_data || '';
+  let nextDocSigs = inst.document_signatures || '{}';
+  if (b.new_signature_data && String(b.new_signature_data).startsWith('data:image/')) {
+    nextSig = String(b.new_signature_data).slice(0, 350000);
+    try {
+      const parsed = JSON.parse(nextDocSigs || '{}');
+      parsed.principal_sig = nextSig;
+      nextDocSigs = JSON.stringify(parsed);
+    } catch {}
+  } else if (b.clear_old_signature) {
+    nextSig = '';
+    try {
+      const parsed = JSON.parse(nextDocSigs || '{}');
+      parsed.principal_sig = '';
+      nextDocSigs = JSON.stringify(parsed);
+    } catch {}
+  }
+  await db.prepare('UPDATE institutes SET principal_name = ?, principal_title = ?, signature_data = ?, document_signatures = ? WHERE id = ?')
+    .bind(newName, newTitle, nextSig, nextDocSigs, targetInstId).run();
+
+  // 3. Optional Admin Login Transfer (suspend old admin + activate new admin with 100k PBKDF2)
+  let transferredLogin = false;
+  if (newEmail) {
+    if (suspendPrev) {
+      await db.prepare("UPDATE users SET status = 'suspended' WHERE institute_id = ? AND role = 'admin' AND lower(email) != ?")
+        .bind(targetInstId, newEmail).run();
+    }
+    const passHash = await hashPassword(newPassword);
+    const sameInstUser = await db.prepare('SELECT id FROM users WHERE institute_id = ? AND lower(email) = ?').bind(targetInstId, newEmail).first();
+    if (sameInstUser) {
+      await db.prepare("UPDATE users SET role = 'admin', name = ?, phone = ?, password_hash = ?, status = 'active', login_approved = 1 WHERE id = ?")
+        .bind(newName, newPhone || inst.phone || '', passHash, sameInstUser.id).run();
+    } else {
+      await db.prepare("INSERT INTO users (institute_id, role, name, email, phone, password_hash, status, login_approved) VALUES (?, 'admin', ?, ?, ?, ?, 'active', 1)")
+        .bind(targetInstId, newName, newEmail, newPhone || inst.phone || '', passHash).run();
+    }
+    transferredLogin = true;
+  }
+
+  await logAudit(db, actor.email, actor.role, 'PRINCIPAL_HANDOVER', `INST #${targetInstId} (${inst.code}): ${inst.principal_name || '-'} -> ${newName} (${newTitle})${transferredLogin ? ' | Admin login transferred to ' + newEmail : ''}`, request);
+  const principalHistory = (await db.prepare('SELECT * FROM principal_history WHERE institute_id = ? ORDER BY id DESC LIMIT 30').bind(targetInstId).all()).results || [];
+  return { ok: true, transferred_login: transferredLogin, principalHistory };
 }
 
 async function handleApi(request, env, url, path) {
@@ -2547,7 +2624,7 @@ async function handleApi(request, env, url, path) {
           'marks', 'hifz_progress', 'fees', 'attendance', 'payroll', 'expenses', 'donations',
           'exams', 'notices', 'routines', 'online_admissions', 'homework', 'boarding_rooms',
           'staff_activity_logs', 'staff_leaves', 'library_books', 'transport_routes',
-          'payments', 'subscription_payments', 'trash_bin', 'institute_addons', 'support_tickets',
+          'payments', 'subscription_payments', 'trash_bin', 'institute_addons', 'support_tickets', 'principal_history',
           'custom_form_submissions', 'custom_forms', 'students', 'teachers', 'users'
         ];
         for (const tbl of cascadeTables) {
@@ -2589,6 +2666,14 @@ async function handleApi(request, env, url, path) {
       await db.prepare('DELETE FROM subscription_payments').run();
       await logAudit(db, user.email, user.role, 'LEGACY_PAYMENTS_CLEARED', `Cleared ${deleted} legacy subscription payment record(s)`, request);
       return jsonRes({ ok: true, deleted });
+    }
+
+    if (path.match(/^\/api\/superadmin\/institutes\/\d+\/handover$/) && method === 'POST') {
+      const targetId = Number(path.split('/')[4]);
+      const b = await request.json();
+      const res = await performPrincipalHandover(db, targetId, b, user, request);
+      if (res.error) return jsonRes({ error: res.error }, res.status || 400);
+      return jsonRes(res);
     }
 
     if (path === '/api/superadmin/plan-save' && method === 'POST') {
@@ -2943,12 +3028,12 @@ async function handleApi(request, env, url, path) {
   // --- SERVER-SIDE RBAC ENFORCEMENT (Teacher & Accountant Restrictions) ---
   if (method !== 'GET') {
     const isFinancePath = path.startsWith('/api/tenant/fees') || path.startsWith('/api/tenant/donations') || path.startsWith('/api/tenant/payroll') || path.startsWith('/api/tenant/expenses') || path === '/api/tenant/subscription-pay';
-    const isAdminOnlyPath = path === '/api/tenant/institute-profile' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users') || path.startsWith('/api/tenant/admissions') || path.startsWith('/api/tenant/teachers');
+    const isAdminOnlyPath = path === '/api/tenant/institute-profile' || path === '/api/tenant/document-signatures' || path === '/api/tenant/principal-handover' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users') || path.startsWith('/api/tenant/admissions') || path.startsWith('/api/tenant/teachers');
     const isAcademicPath = path.startsWith('/api/tenant/students') || path.startsWith('/api/tenant/attendance') || path.startsWith('/api/tenant/exams') || path.startsWith('/api/tenant/marks') || path.startsWith('/api/tenant/hifz') || path.startsWith('/api/tenant/homework') || path.startsWith('/api/tenant/boarding-rooms');
     if (user.role === 'teacher' && (isFinancePath || isAdminOnlyPath)) {
       return jsonRes({ error: 'Teachers do not have permission for financial or admin settings.' }, 403);
     }
-    if (user.role === 'manager' && (path === '/api/tenant/institute-profile' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users'))) {
+    if (user.role === 'manager' && (path === '/api/tenant/institute-profile' || path === '/api/tenant/document-signatures' || path === '/api/tenant/principal-handover' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users'))) {
       return jsonRes({ error: 'Only Institute Admin can modify branding, integration, or staff login accounts.' }, 403);
     }
     if (user.role === 'accountant' && (isAcademicPath || isAdminOnlyPath)) {
@@ -3093,7 +3178,8 @@ async function handleApi(request, env, url, path) {
     const formSubmissions = ['admin', 'manager', 'superadmin'].includes(user.role)
       ? ((await db.prepare('SELECT * FROM custom_form_submissions WHERE institute_id = ? ORDER BY id DESC LIMIT 500').bind(instId).all()).results || [])
       : [];
-    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash, addonCatalog, myAddons, effectiveLimits, supportTickets, customForms, formSubmissions });
+    const principalHistory = (await db.prepare('SELECT * FROM principal_history WHERE institute_id = ? ORDER BY id DESC LIMIT 30').bind(instId).all()).results || [];
+    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash, addonCatalog, myAddons, effectiveLimits, supportTickets, customForms, formSubmissions, principalHistory });
   }
 
   // --- v133: TENANT CUSTOM STUDENT DATA / BOARD REG FORMS ---
@@ -3297,6 +3383,49 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, fee_charge_percent=?, fee_payment_mode=?, fee_payment_methods=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
       .bind(b.name_en, b.name_bn, finalType, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), String(b.logo_data || '').slice(0, 350000), String(b.signature_data || '').slice(0, 350000), instId).run();
     return jsonRes({ ok: true });
+  }
+
+  if (path === '/api/tenant/document-signatures' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
+    const b = await request.json();
+    const capImg = (v) => {
+      const s = String(v || '').trim();
+      return s.startsWith('data:image/') ? s.slice(0, 350000) : '';
+    };
+    const allowedRoles = ['principal', 'exam_controller', 'class_teacher', 'accountant', 'none'];
+    const pickRole = (v, def) => allowedRoles.includes(String(v || '')) ? String(v) : def;
+    const payload = {
+      principal_sig: capImg(b.principal_sig),
+      exam_controller_sig: capImg(b.exam_controller_sig),
+      exam_controller_title: String(b.exam_controller_title || 'Exam Controller').trim().slice(0, 80),
+      class_teacher_sig: capImg(b.class_teacher_sig),
+      class_teacher_title: String(b.class_teacher_title || 'Class Teacher').trim().slice(0, 80),
+      accountant_sig: capImg(b.accountant_sig),
+      accountant_title: String(b.accountant_title || 'Cashier / Accountant').trim().slice(0, 80),
+      doc_map: {
+        id_card: pickRole(b.doc_map?.id_card, 'principal'),
+        admit_left: pickRole(b.doc_map?.admit_left, 'class_teacher'),
+        admit_right: pickRole(b.doc_map?.admit_right, 'principal'),
+        marksheet_left: pickRole(b.doc_map?.marksheet_left, 'class_teacher'),
+        marksheet_center: pickRole(b.doc_map?.marksheet_center, 'exam_controller'),
+        marksheet_right: pickRole(b.doc_map?.marksheet_right, 'principal'),
+        receipt_left: pickRole(b.doc_map?.receipt_left, 'accountant'),
+        receipt_right: pickRole(b.doc_map?.receipt_right, 'principal'),
+        donation_right: pickRole(b.doc_map?.donation_right, 'principal')
+      }
+    };
+    await db.prepare('UPDATE institutes SET signature_data = ?, document_signatures = ? WHERE id = ?')
+      .bind(payload.principal_sig, JSON.stringify(payload), instId).run();
+    await logAudit(db, user.email, user.role, 'DOCUMENT_SIGNATURES_UPDATED', `Updated role-based document signatures for INST #${instId}`, request);
+    return jsonRes({ ok: true, document_signatures: payload });
+  }
+
+  if (path === '/api/tenant/principal-handover' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
+    const b = await request.json();
+    const res = await performPrincipalHandover(db, instId, b, user, request);
+    if (res.error) return jsonRes({ error: res.error }, res.status || 400);
+    return jsonRes(res);
   }
 
   if (path === '/api/tenant/integration-settings' && method === 'POST') {
