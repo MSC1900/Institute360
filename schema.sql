@@ -473,6 +473,9 @@ CREATE INDEX IF NOT EXISTS idx_inst_addons ON institute_addons (institute_id, fe
 CREATE INDEX IF NOT EXISTS idx_tickets_inst ON support_tickets (institute_id, status);
 CREATE INDEX IF NOT EXISTS idx_custom_forms_inst ON custom_forms (institute_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_form_subs_form ON custom_form_submissions (form_id, institute_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fees_inst_receipt_uniq ON fees (institute_id, receipt_no) WHERE receipt_no IS NOT NULL AND trim(receipt_no) != '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_students_inst_uid_uniq ON students (institute_id, student_uid) WHERE student_uid IS NOT NULL AND trim(student_uid) != '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_inst_emp_uniq ON teachers (institute_id, emp_code) WHERE emp_code IS NOT NULL AND trim(emp_code) != '';
 
 
 -- Backwards-compatible tenant relationship guards. These triggers protect new writes

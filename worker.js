@@ -1,4 +1,4 @@
-// Institute360 v137 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v151 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -200,21 +200,27 @@ async function sha256Hex(str) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// Atomic fixed-window limiter. A D1 error fails closed rather than silently disabling protection.
 async function consumeRateLimit(db, key, limit = 30, windowSec = 900) {
   const nowSec = Math.floor(Date.now() / 1000);
   try {
-    const row = await db.prepare('SELECT fail_count, locked_until FROM login_attempts WHERE key = ?').bind(key).first();
-    if (!row || Number(row.locked_until || 0) <= nowSec) {
-      await db.prepare('INSERT INTO login_attempts (key, fail_count, locked_until) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET fail_count = 1, locked_until = excluded.locked_until')
-        .bind(key, nowSec + windowSec).run();
-      return true;
-    }
-    const next = Number(row.fail_count || 0) + 1;
-    if (next > limit) return false;
-    await db.prepare('UPDATE login_attempts SET fail_count = ? WHERE key = ?').bind(next, key).run();
-    return true;
+    const row = await db.prepare(`
+      INSERT INTO login_attempts (key, fail_count, locked_until)
+      VALUES (?, 1, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        fail_count = CASE
+          WHEN login_attempts.locked_until <= ? THEN 1
+          ELSE login_attempts.fail_count + 1
+        END,
+        locked_until = CASE
+          WHEN login_attempts.locked_until <= ? THEN ?
+          ELSE login_attempts.locked_until
+        END
+      RETURNING fail_count, locked_until
+    `).bind(key, nowSec + windowSec, nowSec, nowSec, nowSec + windowSec).first();
+    return Boolean(row) && Number(row.fail_count || 0) <= limit;
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -247,7 +253,10 @@ function safePublicAttendance(rows) {
   }));
 }
 
-async function pbkdf2Hex(password, saltHex, iterations = 100000) {
+// Cloudflare Workers Web Crypto enforces a hard 100,000-iteration ceiling for PBKDF2.
+const PASSWORD_HASH_ITERATIONS = 100000;
+
+async function pbkdf2Hex(password, saltHex, iterations = PASSWORD_HASH_ITERATIONS) {
   const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(password || '')), { name: 'PBKDF2' }, false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(saltHex), iterations, hash: 'SHA-256' }, keyMat, 256);
   return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -319,15 +328,20 @@ async function hashPassword(password) {
   const saltArr = new Uint8Array(16);
   crypto.getRandomValues(saltArr);
   const saltHex = Array.from(saltArr).map(b => b.toString(16).padStart(2, '0')).join('');
-  const hash = await pbkdf2Hex(password, saltHex, 100000);
-  return `pbkdf2$100000$${saltHex}$${hash}`;
+  const hash = await pbkdf2Hex(password, saltHex, PASSWORD_HASH_ITERATIONS);
+  return `pbkdf2$${PASSWORD_HASH_ITERATIONS}$${saltHex}$${hash}`;
 }
 
 async function verifyPassword(password, storedHash) {
   if (!storedHash) return false;
   if (storedHash.startsWith('pbkdf2$')) {
     const [, iterStr, saltHex, expected] = storedHash.split('$');
-    const derived = await pbkdf2Hex(password, saltHex, Number(iterStr) || 100000);
+    const iterations = Number(iterStr);
+    if (!Number.isSafeInteger(iterations) || iterations < 10000 || iterations > 100000 ||
+        !/^[a-f0-9]{32}$/i.test(String(saltHex || '')) || !/^[a-f0-9]{64}$/i.test(String(expected || ''))) {
+      return false;
+    }
+    const derived = await pbkdf2Hex(password, saltHex, iterations);
     return timingSafeEqual(derived, expected);
   }
   const legacy = await sha256Hex('i360_salt_v1::' + String(password || ''));
@@ -594,7 +608,7 @@ async function notifyIssueAlert(db, title, detail) {
   lastIssueAlertTs = now;
   try { await sendOwnerAlert(db, title, detail); } catch {}
 }
-const CURRENT_SCHEMA_VERSION = 'v138_final_integrity';
+const CURRENT_SCHEMA_VERSION = 'v151_unique_indexes';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
@@ -819,6 +833,15 @@ async function ensureDbInitialized(db, env = {}) {
       await db.prepare("INSERT INTO users (institute_id, role, name, email, phone, password_hash, status) VALUES (NULL, 'superadmin', 'Institute360 Super Admin', ?, '', ?, 'active')").bind(adminEmail, newHash).run();
     }
   }
+  // v151: Partial UNIQUE indexes to prevent duplicate receipt_no, student_uid, emp_code per institute
+  const uniqIndexes = [
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_fees_inst_receipt_uniq ON fees(institute_id, receipt_no) WHERE receipt_no IS NOT NULL AND trim(receipt_no) != ''`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_students_inst_uid_uniq ON students(institute_id, student_uid) WHERE student_uid IS NOT NULL AND trim(student_uid) != ''`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_inst_emp_uniq ON teachers(institute_id, emp_code) WHERE emp_code IS NOT NULL AND trim(emp_code) != ''`
+  ];
+  for (const idxSql of uniqIndexes) {
+    try { await db.prepare(idxSql).run(); } catch {}
+  }
   try { await db.prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)').bind(CURRENT_SCHEMA_VERSION).run(); } catch {}
   dbReady = true;
 }
@@ -1020,7 +1043,30 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    if (request.method === 'OPTIONS') return jsonRes({ ok: true });
+    if (request.method === 'OPTIONS') {
+      if (path.startsWith('/api/v1/widget/')) {
+        if (!env.DB) return jsonRes({ error: 'Database is not configured.' }, 500);
+        try {
+          await ensureDbInitialized(env.DB, env);
+          const code = decodeURIComponent(path.replace('/api/v1/widget/', '').split('/')[0] || '').trim().toUpperCase();
+          const origin = request.headers.get('Origin') || '';
+          const inst = await env.DB.prepare('SELECT allowed_domains FROM institutes WHERE upper(code) = ?').bind(code).first();
+          if (!inst || !origin || !isDomainAllowed(inst.allowed_domains, origin)) {
+            return jsonRes({ error: 'Origin is not allowed for this institute integration.' }, 403);
+          }
+          const headers = new Headers(securityHeaders(true));
+          headers.set('Access-Control-Allow-Origin', origin);
+          headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Institute-Key');
+          headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+          headers.set('Access-Control-Max-Age', '600');
+          headers.set('Vary', 'Origin');
+          return new Response(null, { status: 204, headers });
+        } catch (err) {
+          return jsonRes({ error: err?.message || 'CORS preflight failed.' }, 500);
+        }
+      }
+      return new Response(null, { status: 204, headers: securityHeaders() });
+    }
     if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\nSitemap: ' + url.origin + '/sitemap.xml\n', { headers: { 'Content-Type': 'text/plain' } });
     if (path === '/sitemap.xml') {
       const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${url.origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url></urlset>`;
@@ -1031,7 +1077,21 @@ export default {
       if (!env.DB) return jsonRes({ error: 'Cloudflare D1 database binding (DB) is not configured yet.' }, 500);
       try {
         await ensureDbInitialized(env.DB, env);
-        return await handleApi(request, env, url, path);
+        const apiResponse = await handleApi(request, env, url, path);
+        if (path.startsWith('/api/v1/widget/')) {
+          const origin = request.headers.get('Origin') || '';
+          if (origin) {
+            const code = decodeURIComponent(path.replace('/api/v1/widget/', '').split('/')[0] || '').trim().toUpperCase();
+            const inst = await env.DB.prepare('SELECT allowed_domains FROM institutes WHERE upper(code) = ?').bind(code).first();
+            if (inst && isDomainAllowed(inst.allowed_domains, origin)) {
+              const headers = new Headers(apiResponse.headers);
+              headers.set('Access-Control-Allow-Origin', origin);
+              headers.set('Vary', 'Origin');
+              return new Response(apiResponse.body, { status: apiResponse.status, statusText: apiResponse.statusText, headers });
+            }
+          }
+        }
+        return apiResponse;
       } catch (err) {
         try {
           const errMsg = String(err?.message || err).slice(0, 500);
@@ -1623,12 +1683,16 @@ async function handleApi(request, env, url, path) {
   if (path === '/api/public/client-error' && method === 'POST') {
     try {
       const ip = request.headers.get('CF-Connecting-IP') || 'local';
-      const rl = await consumeRateLimit(db, `cerr::${ip}`, 15, 300);
-      if (rl && rl.blocked) return jsonRes({ ok: false }, 429);
+      const allowed = await consumeRateLimit(db, `cerr::${ip}`, 15, 300);
+      if (!allowed) return jsonRes({ ok: false }, 429);
       const b = await request.json();
-      const msg = String(b.message || '').trim().slice(0, 320);
+      const sanitizeErr = (s) => String(s || '')
+        .replace(/(bearer\s+)[a-z0-9._~+/=-]+/gi, '$1[REDACTED]')
+        .replace(/(password|passwd|pwd|token|secret|cookie|authorization|i360_session|api_key)\s*[:=]\s*[^\s,;'"&}]+/gi, '$1=[REDACTED]')
+        .trim();
+      const msg = sanitizeErr(b.message).slice(0, 320);
       if (!msg) return jsonRes({ ok: true });
-      const viewPath = `[${String(b.role || 'guest').slice(0, 20)}:${String(b.view || 'app').slice(0, 24)}/${String(b.tab || '').slice(0, 24)}] ${String(b.source || '').slice(0, 80)}:${Number(b.line || 0)}`;
+      const viewPath = `[${String(b.role || 'guest').slice(0, 20)}:${String(b.view || 'app').slice(0, 24)}/${String(b.tab || '').slice(0, 24)}] ${sanitizeErr(b.source).slice(0, 80)}:${Number(b.line || 0)}`;
       await db.prepare("INSERT INTO error_logs (path, method, message, actor_email) VALUES (?, 'CLIENT_JS', ?, ?)").bind(viewPath, msg, String(b.role || 'guest').slice(0, 40)).run();
       await notifyIssueAlert(db, 'Frontend JS Issue Detected', `Location: ${viewPath}\nError: ${msg.slice(0, 220)}`);
     } catch {}
@@ -1702,6 +1766,12 @@ async function handleApi(request, env, url, path) {
     const expectedGate = String(env.ADMIN_GATE || '').trim();
     const ip = request.headers.get('CF-Connecting-IP') || 'local';
     const rlKey = `${ip}::${email}`;
+    const ipLimitKey = 'login-ip:' + await sha256Hex(ip);
+    const accountLimitKey = 'login-account:' + await sha256Hex(rlKey);
+    if (!await consumeRateLimit(db, ipLimitKey, 30, 900) ||
+        !await consumeRateLimit(db, accountLimitKey, 8, 900)) {
+      return jsonRes({ error: 'Too many login attempts. Try again in 15 minutes.' }, 429);
+    }
     const nowSec = Math.floor(Date.now() / 1000);
     const rl = await db.prepare('SELECT * FROM login_attempts WHERE key = ?').bind(rlKey).first();
     if (rl && rl.locked_until > nowSec) {
@@ -1722,6 +1792,15 @@ async function handleApi(request, env, url, path) {
       return jsonRes({ error: 'Invalid email or password' }, 401);
     }
     if (user.status !== 'active') return jsonRes({ error: 'Account is suspended' }, 403);
+    // Transparently upgrade legacy SHA-256 or lower-iteration hashes to 100,000-iteration PBKDF2
+    const storedIterations = user.password_hash?.startsWith('pbkdf2$')
+      ? Number(user.password_hash.split('$')[1] || 0)
+      : 0;
+    if (storedIterations < PASSWORD_HASH_ITERATIONS) {
+      const upgradedHash = await hashPassword(password);
+      await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(upgradedHash, user.id).run();
+      user.password_hash = upgradedHash;
+    }
     if (user.role !== 'superadmin' && Number(user.login_approved ?? 1) === 0) {
       await logAudit(db, email, user.role, 'FIRST_LOGIN_PENDING_APPROVAL', 'Awaiting Admin approval', request);
       if (user.institute_id) await logStaffActivity(db, user.institute_id, user, 'FIRST_LOGIN_REQUEST', 'First-time login requested — awaiting Admin approval', request);
@@ -1761,7 +1840,8 @@ async function handleApi(request, env, url, path) {
         return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
       }
     }
-    await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(rlKey).run();
+    await db.prepare('DELETE FROM login_attempts WHERE key IN (?, ?, ?)')
+      .bind(rlKey, ipLimitKey, accountLimitKey).run();
     let institute = null;
     if (user.institute_id) institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(user.institute_id).first();
     const token = await signToken({ uid: user.id, role: user.role, institute_id: user.institute_id }, env.JWT_SECRET);
