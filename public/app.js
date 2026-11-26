@@ -1775,6 +1775,7 @@
       else if (state.view === 'portal') root.innerHTML = renderPortalView();
       else if (state.view === 'microsite') root.innerHTML = renderMicroSiteView();
       else if (state.view === 'public_admission') root.innerHTML = renderPublicAdmissionView();
+      else if (state.view === 'public_form') root.innerHTML = renderPublicFormView();
       else if (state.view === 'verify_receipt') root.innerHTML = renderVerifyReceiptView();
       else if (state.view === 'verify_marksheet') root.innerHTML = renderVerifyMarksheetView();
       else if (state.view === 'verify_cert') root.innerHTML = renderVerifyCertView();
@@ -3735,8 +3736,8 @@
         const curPlan = (d.plans || []).find(p => Number(p.id) === Number(inst.plan_id || 1)) || { code: 'starter' };
         const pCode = String(curPlan.code || 'starter').toLowerCase();
         const planIncluded = (fk) => {
-          if (pCode === 'enterprise' && ['sms','admission','payroll','integration','biometric_kiosk'].includes(fk)) return true;
-          if (pCode === 'standard' && ['sms','admission','payroll'].includes(fk)) return true;
+          if (pCode === 'enterprise' && ['sms','admission','payroll','integration','biometric_kiosk','custom_forms'].includes(fk)) return true;
+          if (pCode === 'standard' && ['sms','admission','payroll','custom_forms'].includes(fk)) return true;
           return false;
         };
         content = `
@@ -3815,6 +3816,108 @@
             </div>
           </div>
         `;
+      } else if (state.tab === 'customForms') {
+        const forms = d.customForms || [];
+        const allSubs = d.formSubmissions || [];
+        const activeFormId = Number(state.selectedFormId || forms[0]?.id || 0);
+        const selForm = forms.find(f => Number(f.id) === activeFormId) || forms[0] || null;
+        const selFields = selForm ? (() => { try { return JSON.parse(selForm.fields_json || '[]'); } catch { return []; } })() : [];
+        const selSubs = selForm ? allSubs.filter(s => Number(s.form_id) === Number(selForm.id)) : [];
+        content = `
+          ${subBanner}
+          <div class="panel-header">
+            <h2>${ico('exam')} ${state.lang==='bn'?'কাস্টম স্টুডেন্ট ফর্ম (SSC / HSC / Alim / Fazil রেজিঃ)':'Custom Student Data &amp; Board Reg Forms'}</h2>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="openCustomFormModal(null, 'blank')">+ ${state.lang==='bn'?'নতুন কাস্টম ফর্ম':'Blank Form'}</button>
+              <button class="btn btn-navy btn-sm" onclick="openCustomFormModal(null, 'ssc')">+ SSC / Dakhil</button>
+              <button class="btn btn-navy btn-sm" onclick="openCustomFormModal(null, 'hsc')">+ HSC / Alim</button>
+              <button class="btn btn-navy btn-sm" onclick="openCustomFormModal(null, 'fazil')">+ Fazil / Degree</button>
+            </div>
+          </div>
+          ${forms.length ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;margin-bottom:18px;">
+            ${forms.map(f => {
+              const fUrl = `${window.location.origin}/?form=${encodeURIComponent(f.form_code)}`;
+              const isSel = selForm && Number(selForm.id) === Number(f.id);
+              const isClosed = Number(f.is_active) !== 1 || (f.deadline && f.deadline < todayISO());
+              return `
+                <div class="card" style="border:2px solid ${isSel?'var(--emerald)':'var(--border)'};display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                      <strong style="color:var(--navy);font-size:0.96rem;">${esc(f.title)}</strong>
+                      <span class="badge ${isClosed?'badge-rose':'badge-green'}">${isClosed?(state.lang==='bn'?'বন্ধ':'Closed'):(state.lang==='bn'?'চালু':'Open')}</span>
+                    </div>
+                    <div style="font-size:0.8rem;color:var(--muted);">
+                      Code: <strong>${esc(f.form_code)}</strong> • Class: <strong>${esc(f.target_class || 'ALL')}</strong>${f.deadline ? ` • Last Date: <strong>${esc(f.deadline)}</strong>` : ''}
+                    </div>
+                    <div style="margin-top:6px;"><span class="badge badge-blue">${Number(f.submission_count || 0)} ${state.lang==='bn'?'টি আবেদন জমা':'Submissions'}</span></div>
+                  </div>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
+                    <button class="btn btn-primary btn-sm" onclick="selectCustomForm(${f.id})">${state.lang==='bn'?'তথ্য দেখুন':'View Data'}</button>
+                    <button class="btn btn-outline btn-sm" onclick="copyText('${esc(fUrl)}','Form link copied!')">${ico('copy')} Link</button>
+                    <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="shareCustomFormWa('${esc(f.form_code)}','${esc(f.title)}')">${ico('phone')} WA</button>
+                    <button class="btn btn-outline btn-sm" onclick="openCustomFormModal(${f.id})">Edit</button>
+                    <button class="btn btn-outline btn-sm" onclick="toggleCustomForm(${f.id},'toggle')">${Number(f.is_active)===1?'Close':'Reopen'}</button>
+                    ${state.user?.role === 'admin' ? `<button class="btn btn-rose btn-sm" onclick="toggleCustomForm(${f.id},'delete')">${ico('trash')}</button>` : ''}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+          ${selForm ? `
+          <div class="card">
+            <div class="panel-header" style="margin-bottom:12px;">
+              <div>
+                <h3 style="margin:0;color:var(--navy);">${esc(selForm.title)} — ${state.lang==='bn'?'জমাকৃত তথ্য':'Submissions'} (${selSubs.length})</h3>
+                <small style="color:var(--muted);">Public Link: <code>${esc(window.location.origin + '/?form=' + selForm.form_code)}</code></small>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-navy btn-sm" onclick="exportCustomFormCsv(${selForm.id})">${ico('download')} ${state.lang==='bn'?'Excel / CSV ডাউনলোড':'Export Excel / CSV'}</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Class / Roll / Phone</th>
+                    ${selFields.slice(0, 5).map(fl => `<th>${esc(fl.label)}</th>`).join('')}
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${selSubs.length ? selSubs.map(s => {
+                    const ans = (() => { try { return JSON.parse(s.answers_json || '{}'); } catch { return {}; } })();
+                    return `
+                      <tr>
+                        <td><strong>${esc(s.student_name)}</strong>${s.student_uid ? `<br><small style="color:var(--muted);">${esc(s.student_uid)}</small>` : ''}</td>
+                        <td>${esc(s.class_name || '-')} • Roll: ${esc(s.roll_no || '-')}<br><small style="color:var(--muted);">${esc(s.phone || '')}</small></td>
+                        ${selFields.slice(0, 5).map(fl => {
+                          const v = ans[fl.key] || '';
+                          return `<td>${fl.type === 'photo' && v ? `<img src="${esc(v)}" alt="photo" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" />` : esc(String(v).slice(0, 60) || '-')}</td>`;
+                        }).join('')}
+                        <td><span class="badge ${s.status==='verified'?'badge-green':s.status==='rejected'?'badge-rose':'badge-amber'}">${esc(s.status)}</span></td>
+                        <td style="white-space:nowrap;">
+                          <button class="btn btn-navy btn-sm" onclick="printCustomSubmissionPdf(${s.id})">${ico('print')} A4</button>
+                          ${s.status !== 'verified' ? `<button class="btn btn-primary btn-sm" onclick="customSubmissionAction(${s.id},'verified')">Verify</button>` : ''}
+                          ${state.user?.role === 'admin' ? `<button class="btn btn-rose btn-sm" onclick="customSubmissionAction(${s.id},'delete')">${ico('trash')}</button>` : ''}
+                        </td>
+                      </tr>`;
+                  }).join('') : `<tr><td colspan="${selFields.slice(0,5).length + 4}" style="text-align:center;color:var(--muted);">${state.lang==='bn'?'এখনও কোনো শিক্ষার্থী ফর্ম জমা দেয়নি। উপরের লিংকটি WhatsApp-এ শেয়ার করুন।':'No submissions yet. Share the public form link with your students!'}</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>` : ''}` : `
+          <div class="card" style="text-align:center;padding:32px 20px;">
+            <h3 style="margin:0 0 8px;color:var(--navy);">${state.lang==='bn'?'এখনও কোনো কাস্টম স্টুডেন্ট ফর্ম তৈরি করা হয়নি':'No Custom Student Forms Created Yet'}</h3>
+            <p style="margin:0 0 16px;color:var(--muted);max-width:520px;margin-inline:auto;">${state.lang==='bn'?'SSC, HSC, Alim, Fazil বোর্ড রেজিস্ট্রেশন বা যেকোনো প্রয়োজনে ইচ্ছামতো ফিল্ড দিয়ে ফর্ম বানান এবং শিক্ষার্থীদের লিংক দিন — সব তথ্য এক্সেল (CSV) ও A4 PDF হিসেবে পেয়ে যাবেন।':'Create custom forms for SSC, HSC, Alim, Fazil registration or any data collection, share the link with students, and export all responses to Excel/CSV or A4 PDF.'}</p>
+            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="openCustomFormModal(null, 'hsc')">+ HSC / Alim Reg Form</button>
+              <button class="btn btn-navy" onclick="openCustomFormModal(null, 'ssc')">+ SSC / Dakhil Reg Form</button>
+              <button class="btn btn-outline" onclick="openCustomFormModal(null, 'blank')">+ Blank Custom Form</button>
+            </div>
+          </div>`}
+        `;
       }
 
       return `
@@ -3832,6 +3935,7 @@
             <button class="nav-item ${state.tab === 'overview' ? 'active' : ''}" onclick="setTab('overview')">${ico('dashboard')} ${t('overview')}</button>
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'students' ? 'active' : ''}" onclick="setTab('students')">${ico('students')} ${t('students')}</button>` : ''}
             ${(state.user?.role === 'admin' || state.user?.role === 'manager') ? `<button class="nav-item ${state.tab === 'admissions' ? 'active' : ''}" onclick="setTab('admissions')">${ico('inbox')} ${t('admissions')} ${(d.admissions||[]).filter(a=>a.status==='pending').length ? `<span class="badge badge-amber">${(d.admissions||[]).filter(a=>a.status==='pending').length}</span>` : ''}</button>` : ''}
+            ${(state.user?.role === 'admin' || state.user?.role === 'manager') ? `<button class="nav-item ${state.tab === 'customForms' ? 'active' : ''}" onclick="setTab('customForms')">${ico('exam')} ${state.lang==='bn'?'স্টুডেন্ট ফর্ম / রেজিঃ':'Student Forms / Reg'}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'attendance' ? 'active' : ''}" onclick="setTab('attendance')">${ico('check')} ${t('attendance')}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'exams' ? 'active' : ''}" onclick="setTab('exams')">${ico('exam')} ${t('exams')}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'hifz' ? 'active' : ''}" onclick="setTab('hifz')">${ico('book')} ${t('hifz')}</button>` : ''}
@@ -9109,7 +9213,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
     (async function init() {
       document.documentElement.lang = state.lang;
       const qpInit = new URLSearchParams(window.location.search);
-      const isDirectSubRoute = Boolean(qpInit.get('admission') || qpInit.get('apply') || qpInit.get('site') || qpInit.get('admin') || qpInit.get('verify') || qpInit.get('verify_result') || qpInit.get('verify_cert') || qpInit.get('demo'));
+      const isDirectSubRoute = Boolean(qpInit.get('form') || qpInit.get('admission') || qpInit.get('apply') || qpInit.get('site') || qpInit.get('admin') || qpInit.get('verify') || qpInit.get('verify_result') || qpInit.get('verify_cert') || qpInit.get('demo'));
       try {
         const cachedPub = JSON.parse(localStorage.getItem('i360_pub_cache') || 'null');
         if (cachedPub && Array.isArray(cachedPub.plans) && cachedPub.plans.length) {
@@ -9196,6 +9300,10 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           const rh = await api('/api/public/resolve-host?host=' + encodeURIComponent(window.location.hostname));
           if (rh?.matched && rh.code) { await openMicroSite(rh.code); return; }
         } catch {}
+      }
+      if (qp.get('form')) {
+        await openPublicCustomForm(qp.get('form'));
+        return;
       }
       const admCode = qp.get('admission') || qp.get('apply');
       if (admCode) {
@@ -9446,6 +9554,347 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       const statusTxt = dl <= 0 ? 'ইতিমধ্যে মেয়াদ শেষ হয়ে গেছে' : `আর মাত্র ${dl} দিন বাকি আছে (${o.expires_at})`;
       const msg = `আসসালামু আলাইকুম ${o.institute_name || ''} (${o.institute_code || ''}),\n\nInstitute360-এ আপনার চালু থাকা এক্সট্রা ফিচার "${addonName}"-এর মেয়াদ ${statusTxt}।\nনবায়ন ফি: ৳${Number(o.fee_paid || o.catalog_price || 0).toLocaleString()}।\nনিরবচ্ছিন্ন সেবার জন্য অনুগ্রহ করে Feature Store থেকে রিনিউ করুন অথবা এই নম্বরে যোগাযোগ করুন।\n\nধন্যবাদ — Institute360 Team`;
       window.open(`https://wa.me/${formatBdWaPhone(o.institute_phone)}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
+
+    
+    // --- v133: CUSTOM STUDENT DATA / BOARD REGISTRATION FORMS ---
+    const CUSTOM_FORM_TEMPLATES = {
+      ssc: {
+        title: 'SSC / Dakhil Board Registration Form',
+        description: 'Fill all required fields accurately according to Birth Certificate & JSC/JDC record.',
+        target_class: 'Class 9',
+        fields: [
+          { key: 'birth_reg_no', label: 'Birth Registration No (17-digit)', type: 'text', required: true },
+          { key: 'dob', label: 'Date of Birth', type: 'date', required: true },
+          { key: 'father_name_en', label: 'Father Name (English - Block Letters)', type: 'text', required: true },
+          { key: 'father_nid', label: 'Father NID Number', type: 'text', required: true },
+          { key: 'mother_name_en', label: 'Mother Name (English - Block Letters)', type: 'text', required: true },
+          { key: 'mother_nid', label: 'Mother NID Number', type: 'text', required: true },
+          { key: 'group_name', label: 'Group / Department', type: 'select', options: 'Science,Humanities,Business Studies,General (Dakhil),Mujabbid', required: true },
+          { key: 'fourth_subject', label: '4th / Optional Subject', type: 'text', required: true },
+          { key: 'jsc_roll', label: 'JSC / JDC Roll & Passing Year (if applicable)', type: 'text', required: false },
+          { key: 'student_photo', label: 'Passport Size Photo', type: 'photo', required: true }
+        ]
+      },
+      hsc: {
+        title: 'HSC / Alim Board Registration Form',
+        description: 'Provide accurate SSC/Dakhil board information and subject choices for HSC/Alim registration.',
+        target_class: 'HSC 1st Year',
+        fields: [
+          { key: 'ssc_board', label: 'SSC / Dakhil Board Name', type: 'select', options: 'Chattogram,Dhaka,Cumilla,Rajshahi,Jashore,Barishal,Sylhet,Dinajpur,Mymensingh,Madrasah,Technical', required: true },
+          { key: 'ssc_roll', label: 'SSC / Dakhil Roll No', type: 'text', required: true },
+          { key: 'ssc_reg', label: 'SSC / Dakhil Registration No', type: 'text', required: true },
+          { key: 'ssc_year', label: 'SSC / Dakhil Passing Year', type: 'number', required: true },
+          { key: 'ssc_gpa', label: 'SSC / Dakhil GPA', type: 'text', required: true },
+          { key: 'group_name', label: 'HSC / Alim Group', type: 'select', options: 'Science,Humanities,Business Studies,General (Alim),Mujabbid', required: true },
+          { key: 'elective_subjects', label: 'Selected Compulsory & 4th Subject (with codes)', type: 'textarea', required: true },
+          { key: 'birth_reg_no', label: 'Birth Registration / NID No', type: 'text', required: true },
+          { key: 'father_nid', label: 'Father NID No', type: 'text', required: false },
+          { key: 'mother_nid', label: 'Mother NID No', type: 'text', required: false },
+          { key: 'student_photo', label: 'Passport Size Photo', type: 'photo', required: true }
+        ]
+      },
+      fazil: {
+        title: 'Fazil / Degree Registration Data Form',
+        description: 'Submit Alim/HSC academic details & NID for Islamic Arabic University / National University registration.',
+        target_class: 'Fazil 1st Year',
+        fields: [
+          { key: 'alim_board', label: 'Alim / HSC Board Name', type: 'select', options: 'Madrasah,Chattogram,Dhaka,Cumilla,Rajshahi,Jashore,Barishal,Sylhet,Dinajpur,Mymensingh', required: true },
+          { key: 'alim_roll', label: 'Alim / HSC Roll No', type: 'text', required: true },
+          { key: 'alim_reg', label: 'Alim / HSC Registration No', type: 'text', required: true },
+          { key: 'alim_year', label: 'Passing Year & GPA', type: 'text', required: true },
+          { key: 'dakhil_info', label: 'Dakhil / SSC Roll, Reg & GPA', type: 'text', required: true },
+          { key: 'nid_or_brn', label: 'Student NID / Birth Reg No', type: 'text', required: true },
+          { key: 'department', label: 'Fazil / Degree Track', type: 'select', options: 'Fazil Pass,Fazil Honours,BA,BSS,BBS,BSc', required: true },
+          { key: 'student_photo', label: 'Passport Size Photo', type: 'photo', required: true }
+        ]
+      },
+      blank: {
+        title: '',
+        description: '',
+        target_class: 'ALL',
+        fields: [
+          { key: 'field_1', label: 'Birth Registration No', type: 'text', required: true }
+        ]
+      }
+    };
+
+    window._cfDraftFields = [];
+    function selectCustomForm(fid) {
+      state.selectedFormId = Number(fid);
+      render();
+    }
+
+    function openCustomFormModal(editId = null, preset = 'blank') {
+      const existing = editId ? (state.tenant?.customForms || []).find(f => Number(f.id) === Number(editId)) : null;
+      const tpl = existing ? {
+        title: existing.title,
+        description: existing.description || '',
+        target_class: existing.target_class || 'ALL',
+        deadline: existing.deadline || '',
+        fields: (() => { try { return JSON.parse(existing.fields_json || '[]'); } catch { return []; } })()
+      } : (CUSTOM_FORM_TEMPLATES[preset] || CUSTOM_FORM_TEMPLATES.blank);
+      window._cfDraftFields = JSON.parse(JSON.stringify(tpl.fields || []));
+      showModal(existing ? 'Edit Student Data Form' : 'Create Custom Student Data Form', `
+        <form onsubmit="saveCustomForm(event, ${existing ? existing.id : 'null'})" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="form-grid">
+            <div class="field" style="grid-column:1/-1;"><label>Form Title *</label><input class="input" name="title" value="${esc(tpl.title || '')}" required placeholder="e.g. HSC 2027 Registration Data" /></div>
+            <div class="field"><label>Target Class</label><input class="input" name="target_class" value="${esc(tpl.target_class || 'ALL')}" placeholder="ALL or Class 9 / HSC 1st Year" /></div>
+            <div class="field"><label>Submission Deadline (Optional)</label><input class="input" type="date" name="deadline" value="${esc(tpl.deadline || '')}" /></div>
+            <div class="field" style="grid-column:1/-1;"><label>Instructions for Students</label><input class="input" name="description" value="${esc(tpl.description || '')}" placeholder="Short note shown at the top of the form..." /></div>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong style="color:var(--navy);">Custom Fields (Student Name, Class, Roll &amp; Phone are auto-included)</strong>
+              <button type="button" class="btn btn-outline btn-sm" onclick="addCfFieldRow()">+ Add Field</button>
+            </div>
+            <div id="cfFieldsBox" style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;padding-right:4px;"></div>
+          </div>
+          <button class="btn btn-primary" type="submit">${existing ? 'Update Form' : 'Create &amp; Get Share Link'}</button>
+        </form>
+      `);
+      renderCfFieldRows();
+    }
+
+    function renderCfFieldRows() {
+      const box = document.getElementById('cfFieldsBox');
+      if (!box) return;
+      box.innerHTML = window._cfDraftFields.map((f, idx) => `
+        <div style="display:grid;grid-template-columns:1.6fr 1fr 1.2fr auto auto;gap:6px;align-items:center;background:#F8FAFC;padding:6px 8px;border-radius:8px;border:1px solid var(--border);">
+          <input class="input" style="padding:6px 8px;font-size:0.84rem;" value="${esc(f.label)}" placeholder="Field Label" oninput="window._cfDraftFields[${idx}].label=this.value;window._cfDraftFields[${idx}].key=this.value.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||('f_${idx+1}')" />
+          <select class="select" style="padding:6px 6px;font-size:0.82rem;" onchange="window._cfDraftFields[${idx}].type=this.value;renderCfFieldRows()">
+            <option value="text" ${f.type==='text'?'selected':''}>Text</option>
+            <option value="number" ${f.type==='number'?'selected':''}>Number</option>
+            <option value="date" ${f.type==='date'?'selected':''}>Date</option>
+            <option value="select" ${f.type==='select'?'selected':''}>Dropdown</option>
+            <option value="textarea" ${f.type==='textarea'?'selected':''}>Long Text</option>
+            <option value="photo" ${f.type==='photo'?'selected':''}>Photo Upload</option>
+          </select>
+          <input class="input" style="padding:6px 8px;font-size:0.8rem;" value="${esc(f.options || '')}" placeholder="${f.type==='select'?'Opt1,Opt2,Opt3':'(Options if Dropdown)'}" ${f.type==='select'?'':'disabled'} oninput="window._cfDraftFields[${idx}].options=this.value" />
+          <label style="font-size:0.78rem;display:flex;align-items:center;gap:3px;white-space:nowrap;"><input type="checkbox" ${f.required?'checked':''} onchange="window._cfDraftFields[${idx}].required=this.checked" /> Req</label>
+          <button type="button" class="btn btn-rose btn-sm" style="padding:4px 8px;" onclick="window._cfDraftFields.splice(${idx},1);renderCfFieldRows()">&times;</button>
+        </div>`).join('');
+    }
+
+    function addCfFieldRow() {
+      const n = window._cfDraftFields.length + 1;
+      window._cfDraftFields.push({ key: 'field_' + n, label: '', type: 'text', options: '', required: false });
+      renderCfFieldRows();
+    }
+
+    async function saveCustomForm(e, editId) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      const fields = (window._cfDraftFields || []).filter(f => String(f.label || '').trim());
+      if (!fields.length) return toast('Add at least 1 custom field with a label.');
+      try {
+        const res = await api('/api/tenant/custom-forms', { method: 'POST', body: JSON.stringify({ id: editId || undefined, ...fd, fields }) });
+        closeModal(); toast(editId ? 'Form updated!' : `Form created (${res.form_code})! Share link is ready.`);
+        await loadTenant();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function toggleCustomForm(id, action) {
+      if (action === 'delete' && !confirm('Delete this form and all its submissions?')) return;
+      try {
+        await api('/api/tenant/custom-forms/toggle', { method: 'POST', body: JSON.stringify({ id, action }) });
+        toast(action === 'delete' ? 'Form deleted.' : 'Form status updated.');
+        await loadTenant();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function customSubmissionAction(id, statusOrAction) {
+      if (statusOrAction === 'delete' && !confirm('Delete this submission?')) return;
+      try {
+        const body = statusOrAction === 'delete' ? { id, action: 'delete' } : { id, status: statusOrAction };
+        await api('/api/tenant/custom-forms/submission-action', { method: 'POST', body: JSON.stringify(body) });
+        toast(statusOrAction === 'delete' ? 'Submission deleted.' : 'Submission verified!');
+        await loadTenant();
+      } catch (err) { toast(err.message); }
+    }
+
+    function shareCustomFormWa(code, title) {
+      const link = `${window.location.origin}/?form=${encodeURIComponent(code)}`;
+      const instName = state.tenant?.institute?.name_bn || state.tenant?.institute?.name_en || '';
+      const msg = `${instName}\n${title}\n\nঅনুগ্রহ করে নিচের লিংকে ক্লিক করে আপনার সঠিক তথ্য জমা দিন:\n${link}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
+
+    function exportCustomFormCsv(formId) {
+      const form = (state.tenant?.customForms || []).find(f => Number(f.id) === Number(formId));
+      if (!form) return;
+      const fields = (() => { try { return JSON.parse(form.fields_json || '[]'); } catch { return []; } })();
+      const nonPhotoFields = fields.filter(f => f.type !== 'photo');
+      const subs = (state.tenant?.formSubmissions || []).filter(s => Number(s.form_id) === Number(formId));
+      const headers = ['Submitted At', 'Student UID', 'Student Name', 'Class', 'Roll No', 'Phone', 'Status', ...nonPhotoFields.map(f => f.label)];
+      const rows = subs.map(s => {
+        const ans = (() => { try { return JSON.parse(s.answers_json || '{}'); } catch { return {}; } })();
+        return [s.created_at, s.student_uid, s.student_name, s.class_name, s.roll_no, s.phone, s.status, ...nonPhotoFields.map(f => ans[f.key] || '')];
+      });
+      const csv = [headers, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${form.form_code}_submissions.csv`;
+      a.click();
+    }
+
+    function printCustomSubmissionPdf(subId) {
+      const s = (state.tenant?.formSubmissions || []).find(x => Number(x.id) === Number(subId));
+      if (!s) return;
+      const form = (state.tenant?.customForms || []).find(f => Number(f.id) === Number(s.form_id));
+      const fields = (() => { try { return JSON.parse(form?.fields_json || '[]'); } catch { return []; } })();
+      const ans = (() => { try { return JSON.parse(s.answers_json || '{}'); } catch { return {}; } })();
+      const inst = state.tenant?.institute || {};
+      const photoField = fields.find(f => f.type === 'photo' && ans[f.key]);
+      const photoData = photoField ? ans[photoField.key] : '';
+      const html = `
+        <div style="max-width:720px;margin:0 auto;border:2px solid #0A2647;border-radius:10px;padding:26px;font-family:sans-serif;color:#0F172A;">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0A2647;padding-bottom:12px;margin-bottom:16px;">
+            <div>
+              <h2 style="margin:0;color:#0A2647;">${esc(inst.name_en || '')}</h2>
+              ${inst.name_bn ? `<div style="color:#1B8A2F;font-weight:700;">${esc(inst.name_bn)}</div>` : ''}
+              <div style="font-size:12px;color:#475569;">${esc(inst.address || '')}${inst.phone ? ' • ' + esc(inst.phone) : ''}</div>
+              <div style="display:inline-block;margin-top:8px;background:#0A2647;color:#fff;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;">${esc(form?.title || 'STUDENT REGISTRATION DATA')}</div>
+            </div>
+            ${photoData ? `<img src="${esc(photoData)}" alt="Student Photo" style="width:96px;height:112px;object-fit:cover;border:2px solid #0A2647;border-radius:6px;" />` : ''}
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;" border="1" bordercolor="#CBD5E1">
+            <tbody>
+              <tr><td style="padding:8px;width:36%;background:#F8FAFC;font-weight:700;">Student Name</td><td style="padding:8px;">${esc(s.student_name)}</td></tr>
+              <tr><td style="padding:8px;background:#F8FAFC;font-weight:700;">Class &amp; Roll No</td><td style="padding:8px;">${esc(s.class_name || '-')} • Roll: ${esc(s.roll_no || '-')} ${s.student_uid ? '(' + esc(s.student_uid) + ')' : ''}</td></tr>
+              <tr><td style="padding:8px;background:#F8FAFC;font-weight:700;">Mobile Number</td><td style="padding:8px;">${esc(s.phone || '-')}</td></tr>
+              ${fields.filter(f => f.type !== 'photo').map(f => `<tr><td style="padding:8px;background:#F8FAFC;font-weight:700;">${esc(f.label)}</td><td style="padding:8px;">${esc(ans[f.key] || '-')}</td></tr>`).join('')}
+            </tbody>
+          </table>
+          <div style="display:flex;justify-content:space-between;margin-top:44px;font-size:12px;color:#475569;">
+            <div style="border-top:1px solid #64748B;padding-top:5px;width:160px;text-align:center;">Student Signature</div>
+            <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">Principal / Headmaster Signature</div>
+          </div>
+        </div>`;
+      printHtml(html, '@page { size: A4 portrait; margin: 14mm; }');
+    }
+
+    async function openPublicCustomForm(code) {
+      state.view = 'public_form';
+      state.publicForm = null;
+      state.publicFormDone = null;
+      window._pubFormPhotos = {};
+      render();
+      try {
+        state.publicForm = await api('/api/public/form?code=' + encodeURIComponent(code));
+      } catch (err) {
+        state.publicForm = { error: err.message };
+      }
+      render();
+    }
+
+    async function handlePublicFormPhoto(input, fieldKey) {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageFile(file, 360, 0.78);
+        window._pubFormPhotos = window._pubFormPhotos || {};
+        window._pubFormPhotos[fieldKey] = dataUrl;
+        const prev = document.getElementById('pf_prev_' + fieldKey);
+        if (prev) { prev.src = dataUrl; prev.style.display = 'block'; }
+      } catch { toast('Could not read photo.'); }
+    }
+
+    async function submitPublicCustomForm(e) {
+      e.preventDefault();
+      const pf = state.publicForm;
+      if (!pf?.form) return;
+      const fd = new FormData(e.target);
+      const fields = (() => { try { return JSON.parse(pf.form.fields_json || '[]'); } catch { return []; } })();
+      const answers = {};
+      for (const f of fields) {
+        if (f.type === 'photo') answers[f.key] = (window._pubFormPhotos || {})[f.key] || '';
+        else answers[f.key] = String(fd.get('cf_' + f.key) || '').trim();
+        if (f.required && !answers[f.key]) return toast('Please fill required field: ' + f.label);
+      }
+      try {
+        const res = await api('/api/public/form-submit', {
+          method: 'POST',
+          body: JSON.stringify({
+            form_code: pf.form.form_code,
+            student_uid: String(fd.get('student_uid') || '').trim(),
+            student_name: String(fd.get('student_name') || '').trim(),
+            class_name: String(fd.get('class_name') || '').trim(),
+            roll_no: String(fd.get('roll_no') || '').trim(),
+            phone: String(fd.get('phone') || '').trim(),
+            answers
+          })
+        });
+        state.publicFormDone = { tracking_no: res.tracking_no, student_name: fd.get('student_name'), form_title: pf.form.title };
+        render();
+      } catch (err) { toast(err.message); }
+    }
+
+    function renderPublicFormView() {
+      const pf = state.publicForm;
+      if (!pf) return `<div class="section" style="text-align:center;padding:60px 20px;">Loading form...</div>`;
+      if (pf.error) return `<div class="section" style="max-width:520px;margin:40px auto;"><div class="card" style="text-align:center;padding:30px;"><h3>Form Unavailable</h3><p style="color:var(--muted);">${esc(pf.error)}</p></div></div>`;
+      const inst = pf.institute || {};
+      const form = pf.form;
+      if (state.publicFormDone) {
+        return `
+          <div class="section" style="max-width:560px;margin:30px auto;">
+            <div class="card" style="text-align:center;padding:32px 24px;border-top:5px solid var(--emerald);">
+              <h2 style="margin:0 0 8px;color:var(--emerald);">${state.lang==='bn'?'আপনার তথ্য সফলভাবে জমা হয়েছে!':'Form Submitted Successfully!'}</h2>
+              <p style="color:var(--muted);margin:0 0 14px;"><strong>${esc(state.publicFormDone.student_name)}</strong> — ${esc(state.publicFormDone.form_title)}</p>
+              <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:12px;margin-bottom:18px;">
+                <div style="font-size:0.8rem;color:var(--muted);">Tracking Reference</div>
+                <div style="font-size:1.3rem;font-weight:800;color:var(--navy);">${esc(state.publicFormDone.tracking_no)}</div>
+              </div>
+              <button class="btn btn-outline" onclick="state.publicFormDone=null;render()">${state.lang==='bn'?'আরেকটি ফর্ম জমা দিন':'Submit Another Response'}</button>
+            </div>
+          </div>`;
+      }
+      const fields = (() => { try { return JSON.parse(form.fields_json || '[]'); } catch { return []; } })();
+      return `
+        <div class="section" style="max-width:680px;margin:24px auto;">
+          <div class="card" style="border-top:5px solid var(--navy);">
+            <div style="text-align:center;border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:16px;">
+              ${inst.logo_data ? `<img src="${esc(inst.logo_data)}" alt="logo" style="height:56px;margin-bottom:8px;border-radius:8px;" />` : ''}
+              <h2 style="margin:0;color:var(--navy);">${esc(inst.name_en || '')}</h2>
+              ${inst.name_bn ? `<div style="color:var(--emerald);font-weight:700;">${esc(inst.name_bn)}</div>` : ''}
+              <h3 style="margin:10px 0 4px;color:var(--navy);">${esc(form.title)}</h3>
+              ${form.description ? `<p style="margin:0;font-size:0.86rem;color:var(--muted);">${esc(form.description)}</p>` : ''}
+              ${form.deadline ? `<div style="margin-top:8px;"><span class="badge badge-amber">Deadline: ${esc(form.deadline)}</span></div>` : ''}
+            </div>
+            ${pf.closed ? `<div style="text-align:center;padding:20px;color:var(--rose);font-weight:700;">This form is currently closed or past its deadline.</div>` : `
+            <form onsubmit="submitPublicCustomForm(event)" style="display:flex;flex-direction:column;gap:12px;">
+              <div class="form-grid">
+                <div class="field"><label>Student Full Name *</label><input class="input" name="student_name" required /></div>
+                <div class="field"><label>Class / Year *</label><input class="input" name="class_name" value="${esc(form.target_class && form.target_class !== 'ALL' ? form.target_class : '')}" required /></div>
+                <div class="field"><label>Class Roll No *</label><input class="input" name="roll_no" required /></div>
+                <div class="field"><label>Student / Guardian Mobile *</label><input class="input" name="phone" required placeholder="01XXXXXXXXX" /></div>
+                <div class="field" style="grid-column:1/-1;"><label>Student ID (Optional — e.g. STD-2026-1234)</label><input class="input" name="student_uid" placeholder="Optional" /></div>
+              </div>
+              <div style="border-top:1px solid var(--border);padding-top:12px;">
+                <div class="form-grid">
+                  ${fields.map(f => {
+                    const reqAttr = f.required ? 'required' : '';
+                    const lbl = `${esc(f.label)}${f.required ? ' *' : ''}`;
+                    if (f.type === 'select') {
+                      const opts = String(f.options || '').split(',').map(x => x.trim()).filter(Boolean);
+                      return `<div class="field"><label>${lbl}</label><select class="select" name="cf_${esc(f.key)}" ${reqAttr}><option value="">-- Select --</option>${opts.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></div>`;
+                    }
+                    if (f.type === 'textarea') {
+                      return `<div class="field" style="grid-column:1/-1;"><label>${lbl}</label><textarea class="textarea" rows="3" name="cf_${esc(f.key)}" ${reqAttr}></textarea></div>`;
+                    }
+                    if (f.type === 'photo') {
+                      return `<div class="field" style="grid-column:1/-1;"><label>${lbl}</label><input type="file" accept="image/*" class="input" onchange="handlePublicFormPhoto(this,'${esc(f.key)}')" /><img id="pf_prev_${esc(f.key)}" style="display:none;width:84px;height:96px;object-fit:cover;border-radius:8px;margin-top:6px;border:1px solid var(--border);" /></div>`;
+                    }
+                    return `<div class="field"><label>${lbl}</label><input class="input" type="${f.type==='date'?'date':(f.type==='number'?'number':'text')}" name="cf_${esc(f.key)}" ${reqAttr} /></div>`;
+                  }).join('')}
+                </div>
+              </div>
+              <button class="btn btn-primary" type="submit" style="margin-top:8px;">${state.lang==='bn'?'তথ্য জমা দিন (Submit)':'Submit Information'}</button>
+            </form>`}
+          </div>
+        </div>`;
     }
 
     
