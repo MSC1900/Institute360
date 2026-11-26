@@ -3837,7 +3837,7 @@
           ${forms.length ? `
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;margin-bottom:18px;">
             ${forms.map(f => {
-              const fUrl = `${window.location.origin}/?form=${encodeURIComponent(f.form_code)}`;
+              const fUrl = `${window.location.origin}/form/${encodeURIComponent(f.form_code)}`;
               const isSel = selForm && Number(selForm.id) === Number(f.id);
               const isClosed = Number(f.is_active) !== 1 || (f.deadline && f.deadline < todayISO());
               return `
@@ -3868,7 +3868,7 @@
             <div class="panel-header" style="margin-bottom:12px;">
               <div>
                 <h3 style="margin:0;color:var(--navy);">${esc(selForm.title)} — ${state.lang==='bn'?'জমাকৃত তথ্য':'Submissions'} (${selSubs.length})</h3>
-                <small style="color:var(--muted);">Public Link: <code>${esc(window.location.origin + '/?form=' + selForm.form_code)}</code></small>
+                <small style="color:var(--muted);">Public Link: <code>${esc(window.location.origin + '/form/' + selForm.form_code)}</code></small>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button class="btn btn-navy btn-sm" onclick="exportCustomFormCsv(${selForm.id})">${ico('download')} ${state.lang==='bn'?'Excel / CSV ডাউনলোড':'Export Excel / CSV'}</button>
@@ -9213,7 +9213,16 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
     (async function init() {
       document.documentElement.lang = state.lang;
       const qpInit = new URLSearchParams(window.location.search);
-      const isDirectSubRoute = Boolean(qpInit.get('form') || qpInit.get('admission') || qpInit.get('apply') || qpInit.get('site') || qpInit.get('admin') || qpInit.get('verify') || qpInit.get('verify_result') || qpInit.get('verify_cert') || qpInit.get('demo'));
+      const pathSegs = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+      let shortRoute = null;
+      if (pathSegs.length === 2 && pathSegs[0].toLowerCase() === 'form') {
+        shortRoute = { type: 'form', code: pathSegs[1].toUpperCase() };
+      } else if (pathSegs.length === 2 && ['apply', 'admission'].includes(pathSegs[1].toLowerCase())) {
+        shortRoute = { type: 'admission', code: pathSegs[0].toUpperCase() };
+      } else if (pathSegs.length === 1 && /^[A-Za-z0-9_-]{3,20}$/.test(pathSegs[0]) && !['index', 'login', 'admin', 'api', 'app'].includes(pathSegs[0].toLowerCase())) {
+        shortRoute = { type: 'site', code: pathSegs[0].toUpperCase() };
+      }
+      const isDirectSubRoute = Boolean(shortRoute || qpInit.get('form') || qpInit.get('admission') || qpInit.get('apply') || qpInit.get('site') || qpInit.get('admin') || qpInit.get('verify') || qpInit.get('verify_result') || qpInit.get('verify_cert') || qpInit.get('demo'));
       try {
         const cachedPub = JSON.parse(localStorage.getItem('i360_pub_cache') || 'null');
         if (cachedPub && Array.isArray(cachedPub.plans) && cachedPub.plans.length) {
@@ -9300,6 +9309,18 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           const rh = await api('/api/public/resolve-host?host=' + encodeURIComponent(window.location.hostname));
           if (rh?.matched && rh.code) { await openMicroSite(rh.code); return; }
         } catch {}
+      }
+      if (shortRoute?.type === 'form') {
+        await openPublicCustomForm(shortRoute.code);
+        return;
+      }
+      if (shortRoute?.type === 'admission') {
+        await openPublicAdmission(shortRoute.code);
+        return;
+      }
+      if (shortRoute?.type === 'site') {
+        await openMicroSite(shortRoute.code);
+        return;
       }
       if (qp.get('form')) {
         await openPublicCustomForm(qp.get('form'));
@@ -9714,7 +9735,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
     }
 
     function shareCustomFormWa(code, title) {
-      const link = `${window.location.origin}/?form=${encodeURIComponent(code)}`;
+      const link = `${window.location.origin}/form/${encodeURIComponent(code)}`;
       const instName = state.tenant?.institute?.name_bn || state.tenant?.institute?.name_en || '';
       const msg = `${instName}\n${title}\n\nঅনুগ্রহ করে নিচের লিংকে ক্লিক করে আপনার সঠিক তথ্য জমা দিন:\n${link}`;
       window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
@@ -9970,7 +9991,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       const openTickets = tickets.filter(tk => tk.status !== 'resolved').length;
       const daysLeft = i.subscription_end ? Math.ceil((new Date(i.subscription_end) - new Date(todayISO())) / 86400000) : 0;
       const waLink = i.phone ? `https://wa.me/${formatBdWaPhone(i.phone)}` : '';
-      const micrositeUrl = `${window.location.origin}/?site=${encodeURIComponent(i.code)}`;
+      const micrositeUrl = `${window.location.origin}/${encodeURIComponent(i.code)}`;
 
       showModal(`Institute Profile — ${i.code}`, `
         <div style="display:flex;flex-direction:column;gap:14px;">
