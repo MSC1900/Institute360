@@ -442,6 +442,18 @@ async function hasMaintenanceBypass(request, env) {
   } catch { return false; }
 }
 
+function isDemoInstituteCode(code) {
+  return ['SCH101', 'ALI202', 'QWM303'].includes(String(code || '').trim().toUpperCase());
+}
+
+async function isWhiteLabelActive(db, instId) {
+  if (!instId) return false;
+  try {
+    const row = await db.prepare("SELECT id FROM institute_addons WHERE institute_id = ? AND feature_key = 'white_label' AND status = 'active' AND (expires_at = '' OR expires_at >= ?) LIMIT 1").bind(instId, todayISO()).first();
+    return Boolean(row);
+  } catch { return false; }
+}
+
 async function getActiveInstituteAddons(db, instId) {
   if (!instId) return [];
   const today = todayISO();
@@ -993,6 +1005,9 @@ async function runAutomaticSnapshot(db, env = {}) {
       await sendOwnerAlert(db, 'Daily Auto Health & Issue Report', `Last 24h Errors: ${err24}\nOrphan Students: ${orphSt}\nInstitutes Expiring (<=3d): ${expSoon}\nAuto-Expired Today: ${expiredCount}`);
     }
   } catch {}
+  if (env.DEMO_LOGIN_ENABLED === 'true') {
+    try { await seedRichDemoData(db); } catch {}
+  }
   return { backup_date: todayISO(), summary: `${summary} | Auto-Expired: ${expiredCount}`, expired_count: expiredCount, backed_up_tables: Object.keys(tableRows).length, backed_up_rows: totalRows };
 }
 
@@ -2982,6 +2997,7 @@ async function handleApi(request, env, url, path) {
     const addonCatalog = (await db.prepare('SELECT * FROM addon_catalog WHERE is_active = 1 ORDER BY sort_order ASC, id ASC').all()).results || [];
     const myAddons = (await db.prepare('SELECT ia.*, ac.name_en as addon_name_en, ac.name_bn as addon_name_bn, ac.billing_type, ac.quota_students, ac.quota_teachers FROM institute_addons ia LEFT JOIN addon_catalog ac ON ia.addon_id = ac.id WHERE ia.institute_id = ? ORDER BY ia.id DESC').bind(instId).all()).results || [];
     const effectiveLimits = await getEffectiveLimits(db, institute);
+    if (institute) institute.white_label = await isWhiteLabelActive(db, instId);
     const supportTickets = (await db.prepare('SELECT * FROM support_tickets WHERE institute_id = ? ORDER BY id DESC LIMIT 50').bind(instId).all()).results || [];
     const customForms = ['admin', 'manager', 'superadmin'].includes(user.role)
       ? ((await db.prepare('SELECT cf.*, (SELECT COUNT(*) FROM custom_form_submissions s WHERE s.form_id = cf.id) as submission_count FROM custom_forms cf WHERE cf.institute_id = ? ORDER BY cf.id DESC').bind(instId).all()).results || [])
@@ -3065,7 +3081,7 @@ async function handleApi(request, env, url, path) {
     await db.prepare(`INSERT INTO institute_addons (institute_id, addon_id, feature_key, status, fee_paid, payment_method, trx_id, note, starts_at, expires_at) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, '', '')`)
       .bind(instId, addon.id, addon.feature_key, Number(addon.price_bdt || 0), methodPay, trx, note).run();
     await logAudit(db, user.email, user.role, 'ADDON_REQUESTED', `${inst.code} | ${addon.name_en} | ৳${addon.price_bdt} | Trx: ${trx || 'Pending'}`, request);
-    try { await sendOwnerAlert(db, 'New Feature Store Order', `Institute: ${inst.name_en} (${inst.code})
+    if (!isDemoInstituteCode(inst.code)) try { await sendOwnerAlert(db, 'New Feature Store Order', `Institute: ${inst.name_en} (${inst.code})
 Add-on: ${addon.name_en} (৳${addon.price_bdt})
 Method: ${methodPay} | TrxID: ${trx || 'Not provided'}`); } catch {}
     return jsonRes({ ok: true, message: 'Add-on request submitted! Super Admin will verify & unlock it shortly.' }, 201);
@@ -3080,7 +3096,7 @@ Method: ${methodPay} | TrxID: ${trx || 'Not provided'}`); } catch {}
     await db.prepare(`INSERT INTO support_tickets (institute_id, institute_code, institute_name, created_by_email, subject, category, message, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')`)
       .bind(instId, inst.code || '', inst.name_en || '', user.email, subj, cat, msg).run();
     await logAudit(db, user.email, user.role, 'SUPPORT_TICKET_CREATED', `${inst.code} | ${subj}`, request);
-    try { await sendOwnerAlert(db, 'New Support Ticket', `Institute: ${inst.name_en} (${inst.code})
+    if (!isDemoInstituteCode(inst.code)) try { await sendOwnerAlert(db, 'New Support Ticket', `Institute: ${inst.name_en} (${inst.code})
 Category: ${cat}
 Subject: ${subj}
 Message: ${msg.slice(0, 200)}`); } catch {}
@@ -3278,7 +3294,7 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'under_review')`)
       .bind(instId, plan.id, cycle, calc.total_amount, String(b.method || 'bKash'), trx, String(b.sender_phone || ''), `${noteStr}Base ৳${calc.base_amount} + ${calc.charge_percent}% (৳${calc.charge_amount}) = ৳${calc.total_amount}`).run();
     await logAudit(db, user.email, user.role, 'SUBSCRIPTION_PAYMENT_SUBMITTED', `${pRef} | TrxID: ${trx} | ৳${calc.total_amount}`, request);
-    await sendOwnerAlert(db, 'New Subscription Payment', `Ref: ${pRef}\nAmount: ৳${calc.total_amount} (${String(b.method || 'bKash')})\nTrxID: ${trx}\nBy: ${user.email}`);
+    if (!isDemoInstituteCode(inst.code)) await sendOwnerAlert(db, 'New Subscription Payment', `Ref: ${pRef}\nAmount: ৳${calc.total_amount} (${String(b.method || 'bKash')})\nTrxID: ${trx}\nBy: ${user.email}`);
     return jsonRes({ ok: true, payment_ref: pRef, ...calc });
   }
 
