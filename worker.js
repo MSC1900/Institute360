@@ -1,4 +1,4 @@
-// Institute360 v159 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v162 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -410,12 +410,14 @@ function isDomainAllowed(allowedDomainsStr, originOrReferer) {
   const raw = String(allowedDomainsStr || '*').trim();
   if (!raw || raw === '*') return true;
   if (!originOrReferer) return true;
+  const normHost = (v) => String(v || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0].replace(/^www\./, '');
   try {
-    const host = new URL(originOrReferer).hostname.toLowerCase();
-    const list = raw.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
-    return list.some(d => host === d || host.endsWith('.' + d));
+    const host = normHost(new URL(originOrReferer).hostname);
+    const list = raw.split(',').map(normHost).filter(Boolean);
+    if (!host || !list.length) return false;
+    return list.some(d => d === '*' || host === d || host.endsWith('.' + d));
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -2002,9 +2004,9 @@ async function handleApi(request, env, url, path) {
     if (exists) return jsonRes({ error: 'This email is already registered.' }, 409);
 
     const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id) || 1).first();
-    const validTypes = ['school', 'college', 'combined', 'alia', 'qawmi'];
+    const validTypes = ['school', 'college', 'combined', 'alia', 'qawmi', 'alia_qawmi'];
     const instType = validTypes.includes(b.type) ? b.type : 'school';
-    const prefixMap = { school: 'SCH', college: 'CLG', combined: 'CMB', alia: 'ALI', qawmi: 'QWM' };
+    const prefixMap = { school: 'SCH', college: 'CLG', combined: 'CMB', alia: 'ALI', qawmi: 'QWM', alia_qawmi: 'MAD' };
     const prefix = prefixMap[instType] || 'SCH';
     const code = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
     const today = todayISO();
@@ -2016,7 +2018,7 @@ async function handleApi(request, env, url, path) {
 
     const intEnabled = (String(plan?.code || '').toLowerCase() === 'enterprise' || status === 'trial') ? 1 : 0;
     const instRes = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', ${intEnabled})`)
-      .bind(code, String(b.name_en).trim(), String(b.name_bn || b.name_en).trim(), instType, String(b.eiin || '').trim(), String(b.phone || '').trim(), email, String(b.address || '').trim(), String(b.division || 'Chattogram').trim(), String(b.principal_name || 'Admin').trim(), instType === 'qawmi' ? 'Muhtamim (মুহতামিম)' : (instType === 'alia' || instType === 'college' || instType === 'combined') ? 'Principal (অধ্যক্ষ)' : 'Headmaster / Principal', plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', status, today, subEnd, apiKey).run();
+      .bind(code, String(b.name_en).trim(), String(b.name_bn || b.name_en).trim(), instType, String(b.eiin || '').trim(), String(b.phone || '').trim(), email, String(b.address || '').trim(), String(b.division || 'Chattogram').trim(), String(b.principal_name || 'Admin').trim(), instType === 'alia_qawmi' ? 'Principal / Muhtamim (অধ্যক্ষ / মুহতামিম)' : instType === 'qawmi' ? 'Muhtamim (মুহতামিম)' : (instType === 'alia' || instType === 'college' || instType === 'combined') ? 'Principal (অধ্যক্ষ)' : 'Headmaster / Principal', plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', status, today, subEnd, apiKey).run();
     const instId = instRes.meta.last_row_id;
 
     const passHash = await hashPassword(b.password);
@@ -3432,7 +3434,7 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     }
     const finalType = isSubscribed
       ? curInst.type
-      : (['school','college','combined','alia','qawmi'].includes(b.type) ? b.type : (curInst?.type || 'school'));
+      : (['school','college','combined','alia','qawmi','alia_qawmi'].includes(b.type) ? b.type : (curInst?.type || 'school'));
     await db.prepare(`UPDATE institutes SET name_en=?, name_bn=?, type=?, eiin=?, phone=?, address=?, division=?, principal_name=?, principal_title=?, principal_speech=?, fee_payment_info=?, fee_charge_percent=?, fee_payment_mode=?, fee_payment_methods=?, sms_provider=?, sms_api_key=?, sms_sender_id=?, campus_lat=?, campus_lng=?, campus_radius_m=?, logo_data=?, signature_data=? WHERE id=?`)
       .bind(b.name_en, b.name_bn, finalType, b.eiin || '', b.phone || '', b.address || '', b.division || 'Chattogram', b.principal_name || '', b.principal_title || '', b.principal_speech || '', b.fee_payment_info || '', Math.min(25, Math.max(0, Number(b.fee_charge_percent ?? 1.5))), ['manual','gateway','both','offline_only'].includes(b.fee_payment_mode) ? b.fee_payment_mode : 'manual', String(b.fee_payment_methods || 'bKash,Nagad,Rocket,Bank').trim(), b.sms_provider || 'bulksmsbd', b.sms_api_key || '', b.sms_sender_id || '', Number(b.campus_lat || 0), Number(b.campus_lng || 0), Math.max(15, Number(b.campus_radius_m || 50)), String(b.logo_data || '').slice(0, 350000), String(b.signature_data || '').slice(0, 350000), instId).run();
     return jsonRes({ ok: true });
@@ -3496,7 +3498,14 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     const adm = await db.prepare('SELECT * FROM online_admissions WHERE id = ? AND institute_id = ?').bind(Number(b.id), instId).first();
     if (!adm) return jsonRes({ error: 'Application not found' }, 404);
     if (b.action === 'approve') {
-      const uid = `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      if (user.role !== 'superadmin') {
+        const lim = await getEffectiveLimits(db, inst);
+        const cnt = (await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id = ?').bind(instId).first())?.c || 0;
+        if (cnt >= lim.max_students) {
+          return jsonRes({ error: `Student limit (${lim.max_students}) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Student Quota add-on in Feature Store.`, upgrade_required: true }, 403);
+        }
+      }
+      const uid = `STD-${todayISO().slice(0, 4)}-${Math.floor(1000 + Math.random() * 9000)}`;
       const existingRolls = (await db.prepare('SELECT roll_no FROM students WHERE institute_id = ? AND class_name = ?').bind(instId, adm.class_name).all()).results;
       let maxRoll = 0;
       for (const er of existingRolls) {
