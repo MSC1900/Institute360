@@ -2436,6 +2436,29 @@
               <button class="btn btn-primary btn-sm" onclick="openChangePasswordModal()">${ico('lock')} Change Password</button>
             </div>
           </div>
+          ${(() => {
+            const errLogs = state.sa.errorLogs || [];
+            const err24 = Number(state.sa.errors24h || 0);
+            return `
+            <div class="card" style="margin-bottom:18px;border-left:4px solid ${err24 > 0 ? '#DC2626' : '#16A34A'};">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                <div>
+                  <h3 style="margin:0;color:var(--navy);">${ico('bell')} ${state.lang==='bn'?'অটো ওয়েবসাইট ইস্যু ডিটেকশন (Live Issue Monitor)':'Auto Website Issue Detection (Live Monitor)'}</h3>
+                  <small style="color:${err24 > 0 ? '#B91C1C' : '#15803D'};font-weight:700;">${err24 > 0 ? `${err24} issue(s) detected in last 24h` : (state.lang==='bn'?'গত ২৪ ঘণ্টায় কোনো ইস্যু পাওয়া যায়নি — ওয়েবসাইট সম্পূর্ণ সুস্থ!':'0 issues detected in last 24h — Website Healthy!')}</small>
+                </div>
+                ${errLogs.length ? `<button class="btn btn-outline btn-sm" onclick="clearSaErrorLogs()">${ico('check')} ${state.lang==='bn'?'সব রিজলভ / ক্লিয়ার':'Clear / Mark Resolved'}</button>` : ''}
+              </div>
+              ${errLogs.length ? `
+              <div class="table-wrap" style="box-shadow:none;max-height:240px;overflow-y:auto;">
+                <table>
+                  <thead><tr><th>Time</th><th>Type</th><th>Path / Location</th><th>Error Message</th></tr></thead>
+                  <tbody>
+                    ${errLogs.slice(0, 20).map(er => `<tr><td><small>${esc(er.created_at)}</small></td><td><span class="badge ${er.method==='CLIENT_JS'?'badge-amber':'badge-rose'}">${esc(er.method || 'ERR')}</span></td><td><small><code>${esc(er.path || '')}</code></small></td><td><small style="color:#991B1B;">${esc(er.message || '')}</small></td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>` : ''}
+            </div>`;
+          })()}
           <div class="card" style="margin-bottom:18px;">
             <h3 style="margin-bottom:8px;">Automatic Daily Cloud Backups (Cron: Daily 2:00 AM BD Time • Last 14 Days)</h3>
             <div class="table-wrap" style="box-shadow:none;">
@@ -2648,7 +2671,7 @@
             <button class="nav-item ${state.tab === 'saStore' ? 'active' : ''}" onclick="setTab('saStore')">${ico('plug')} ${state.lang==='bn'?'ফিচার স্টোর':'Feature Store'} ${(state.sa.instituteAddons||[]).filter(x=>x.status==='pending').length ? `<span class="badge badge-amber">${(state.sa.instituteAddons||[]).filter(x=>x.status==='pending').length}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saTickets' ? 'active' : ''}" onclick="setTab('saTickets')">${ico('bell')} ${state.lang==='bn'?'সাপোর্ট টিকিট':'Support Tickets'} ${(state.sa.supportTickets||[]).filter(x=>x.status==='open').length ? `<span class="badge badge-amber">${(state.sa.supportTickets||[]).filter(x=>x.status==='open').length}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saLeads' ? 'active' : ''}" onclick="setTab('saLeads')">${ico('inbox')} ${t('saLeads')} ${(state.sa.leads||[]).filter(l=>l.status==='new').length ? `<span class="badge badge-amber">${(state.sa.leads||[]).filter(l=>l.status==='new').length}</span>` : ''}</button>
-            <button class="nav-item ${state.tab === 'saSecurity' ? 'active' : ''}" onclick="setTab('saSecurity')">${ico('shield')} ${t('saSecurity')}</button>
+            <button class="nav-item ${state.tab === 'saSecurity' ? 'active' : ''}" onclick="setTab('saSecurity')">${ico('shield')} ${t('saSecurity')} ${Number(state.sa.errors24h || 0) > 0 ? `<span class="badge badge-rose">${Number(state.sa.errors24h)}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saSettings' ? 'active' : ''}" onclick="setTab('saSettings')">${ico('settings')} ${t('saSettings')}</button>
           </aside>
           <main class="main-content">${saMaintAlert}${body}</main>
@@ -8508,6 +8531,10 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
               <tr><td>Overdue Active/Trial Subscriptions</td><td><strong>${c.expiredActive}</strong></td></tr>
             </tbody></table>
           </div>
+          ${(Number(c.orphanStudents||0) + Number(c.orphanFees||0) + Number(c.orphanPayments||0)) > 0 ? `
+          <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+            <button class="btn btn-primary btn-sm" onclick="cleanSaOrphanRecords()">${ico('trash')} ${state.lang==='bn'?'১ ক্লিকে Orphan রেকর্ড ক্লিন করুন':'1-Click Clean Orphan Records'}</button>
+          </div>` : ''}
         `);
       } catch (e) { toast(e.message || 'Integrity check failed'); }
     }
@@ -10472,6 +10499,52 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         const res = await api('/api/superadmin/maintenance-broadcast', { method: 'POST', body: JSON.stringify({ message }) });
         toast(`Broadcast done! Sent: ${res.sent || 0}, Failed: ${res.failed || 0}`);
       } catch (err) { toast(err.message); }
+    }
+
+    
+    async function cleanSaOrphanRecords() {
+      if (!confirm(state.lang==='bn' ? 'ডিলিট হওয়া প্রতিষ্ঠানের বাকি থাকা সব Orphan রেকর্ড স্থায়ীভাবে পরিষ্কার করবেন?' : 'Permanently clean all orphan records from deleted institutes?')) return;
+      try {
+        const res = await api('/api/superadmin/integrity-clean', { method: 'POST' });
+        toast(`Cleaned ${res.cleaned || 0} orphan record(s)!`);
+        await runSaIntegrityCheck();
+      } catch (e) { toast(e.message || 'Cleanup failed'); }
+    }
+
+    
+    // --- v144: AUTO WEBSITE ISSUE DETECTION (GLOBAL CLIENT ERROR MONITOR) ---
+    window._reportedClientErrs = window._reportedClientErrs || new Set();
+    function reportClientIssue(msg, source = '', line = 0) {
+      try {
+        const clean = String(msg || '').trim().slice(0, 300);
+        if (!clean || clean === 'Script error.' || window._reportedClientErrs.has(clean)) return;
+        if (window._reportedClientErrs.size >= 8) return;
+        window._reportedClientErrs.add(clean);
+        if (state.mode === 'local') return;
+        fetch('/api/public/client-error', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({ message: clean, source: String(source || '').split('/').pop(), line: Number(line || 0), view: state.view, tab: state.tab, role: state.user?.role || 'guest' })
+        }).catch(() => {});
+      } catch {}
+    }
+    window.addEventListener('error', (ev) => {
+      reportClientIssue(ev.message || (ev.error && ev.error.message), ev.filename || '', ev.lineno || 0);
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      const r = ev.reason;
+      const msg = r ? (r.message || String(r)) : 'Unhandled Promise Rejection';
+      if (!/Unauthorized|Failed to fetch|NetworkError/i.test(msg)) reportClientIssue(msg, 'promise', 0);
+    });
+
+    async function clearSaErrorLogs() {
+      if (!confirm(state.lang==='bn' ? 'সব ডিটেক্টেড এরর লগ ক্লিয়ার করে রিজলভ মার্ক করবেন?' : 'Clear all detected error logs and mark resolved?')) return;
+      try {
+        await api('/api/superadmin/error-logs/clear', { method: 'POST' });
+        toast(state.lang==='bn' ? 'সব এরর লগ ক্লিয়ার করা হয়েছে!' : 'All error logs cleared!');
+        await loadSuperAdmin();
+      } catch (e) { toast(e.message || 'Failed to clear logs'); }
     }
 
     
