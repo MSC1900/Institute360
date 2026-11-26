@@ -2,11 +2,11 @@
 
 **Institute360** হলো বাংলাদেশের **স্কুল, কলেজ, কম্বাইন্ড স্কুল অ্যান্ড কলেজ, আলিয়া মাদরাসা এবং কওমি/হিফজ মাদরাসার** জন্য তৈরি আধুনিক মাল্টি-টেন্যান্ট (Multi-Tenant) ক্লাউড SaaS সফটওয়্যার (**Cloudflare Workers + D1 SQLite**, **৩৯টি টেবিল**, **১৭টি পারফরম্যান্স ইনডেক্স**)। প্রতিটি প্রতিষ্ঠান সম্পূর্ণ আলাদা আইসোলেটেড ড্যাশবোর্ড, নিজস্ব মাইক্রোসাইট ও ওয়েবসাইট ইন্টিগ্রেশন সুবিধা পাবে, আর পুরো প্ল্যাটফর্মের সাবস্ক্রিপশন, অ্যাড-অন, নিরাপত্তা ও মেইনটেন্যান্স কন্ট্রোল থাকবে **Super Admin**-এর হাতে।
 
-## মূল ফিচারসমূহ (Enterprise Edition)
+## মূল ফিচারসমূহ (Enterprise Cloud SaaS)
 
 ### ১. একাডেমিক, বোর্ড রেজিস্ট্রেশন ও স্মার্ট প্রোমোশন
 - **সব ধরনের প্রতিষ্ঠান সাপোর্ট:** School, College, Combined School & College, Alia Madrasha এবং Qawmi/Hifz Madrasha (সাবস্ক্রিপশন অ্যাক্টিভ হলে ইনস্টিটিউট টাইপ অটো লক থাকে)।
-- **Custom Student Data & Board Registration Forms (`/?form=CODE`):** SSC/Dakhil, HSC/Alim, Fazil/Degree রেডি টেমপ্লেট বা যেকোনো কাস্টম ফিল্ড (Text, Number, Date, Dropdown, Long Text, Auto-Compressed Photo) দিয়ে ফর্ম তৈরি, WhatsApp শেয়ার, লগইন ছাড়াই শিক্ষার্থীদের তথ্য জমা, ভেরিফিকেশন, **A4 Registration Sheet PDF** এবং **Excel/CSV Export**।
+- **Custom Student Data & Board Registration Forms (`/form/CODE` এবং প্রতি প্রতিষ্ঠানের শর্ট লিংক `/CODE` ও `/CODE/apply`):** SSC/Dakhil, HSC/Alim, Fazil/Degree রেডি টেমপ্লেট বা যেকোনো কাস্টম ফিল্ড (Text, Number, Date, Dropdown, Long Text, Auto-Compressed Photo) দিয়ে ফর্ম তৈরি, WhatsApp শেয়ার, লগইন ছাড়াই শিক্ষার্থীদের তথ্য জমা, ভেরিফিকেশন, **A4 Registration Sheet PDF** এবং **Excel/CSV Export**।
 - **Smart Selective Class Promotion:** পরীক্ষার ফলাফল অনুযায়ী অটো Pass/Fail চেক, মেরিট সিরিয়াল অনুযায়ী নতুন রোল নম্বর, **Alumni** স্ট্যাটাস এবং **Merit & Promotion Register A4 PDF**।
 - **হাজিরা ও বায়োমেট্রিক কিয়স্ক:** 2D ফেস হাজিরা, কন্টিনিউয়াস QR স্ক্যানার, জিরো-মোবাইল গেট কিয়স্ক এবং **ZKTeco Biometric Push Webhook**।
 - **হিফজ ও মাদরাসা মডিউল:** সবক, সাত-সবক, আমুখতা ও পারা ট্র্যাকিং, হোমওয়ার্ক এবং হিফজ প্রগ্রেস রিপোর্ট।
