@@ -1749,7 +1749,7 @@
         }
       }
       const pubSet = state.pub?.settings || {};
-      if (String(pubSet.maintenance_mode || '0') === '1' && state.user?.role !== 'superadmin' && state.view !== 'secret_admin_login') {
+      if (String(pubSet.maintenance_mode || '0') === '1' && state.user?.role !== 'superadmin' && !state.pub?.maintenance_bypass && state.view !== 'secret_admin_login') {
         const rawWa = (pubSet.support_whatsapp || '+8801935149079').replace(/[^0-9]/g, '');
         root.innerHTML = `
           <div style="min-height:80vh;display:flex;align-items:center;justify-content:center;padding:24px;">
@@ -2132,6 +2132,18 @@
             { label: 'Alia Madrashas', value: institutes.filter(x=>x.type==='alia').length, display: institutes.filter(x=>x.type==='alia').length + ' Alia', color: '#1B8A2F' },
             { label: 'Qawmi / Hifz Madrashas', value: institutes.filter(x=>x.type==='qawmi').length, display: institutes.filter(x=>x.type==='qawmi').length + ' Qawmi/Hifz', color: '#F59E0B' }
           ])}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+            <input id="saInstSearchInput" class="input" style="flex:1;min-width:220px;" value="${esc(state.saInstSearch || '')}" placeholder="${state.lang==='bn'?'প্রতিষ্ঠানের নাম, কোড (যেমন SCH101), আইডি (#1) বা ফোন দিয়ে খুঁজুন...':'Search by Institute Name, Unique Code (e.g. SCH101), ID (#1), or Phone...'}" oninput="filterSaInstitutesTable(this.value)" />
+            <select id="saInstStatusFilter" class="select" style="width:auto;min-width:140px;" onchange="filterSaInstitutesTable()">
+              <option value="ALL" ${(state.saInstStatus||'ALL')==='ALL'?'selected':''}>All Statuses</option>
+              <option value="active" ${state.saInstStatus==='active'?'selected':''}>Active</option>
+              <option value="trial" ${state.saInstStatus==='trial'?'selected':''}>Trial</option>
+              <option value="pending" ${state.saInstStatus==='pending'?'selected':''}>Pending</option>
+              <option value="expired" ${state.saInstStatus==='expired'?'selected':''}>Expired</option>
+              <option value="suspended" ${state.saInstStatus==='suspended'?'selected':''}>Suspended</option>
+            </select>
+            <span id="saInstMatchCount" class="badge badge-slate">${institutes.length} shown</span>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -2139,28 +2151,8 @@
                   <th>Code</th><th>${t('instNameEn')}</th><th>${t('instType')}</th><th>Plan</th><th>Students</th><th>Expiry</th><th>${t('status')}</th><th>${t('actions')}</th>
                 </tr>
               </thead>
-              <tbody>
-                ${institutes.map(i => `
-                  <tr>
-                    <td><span class="badge badge-slate" style="cursor:pointer;" title="View Institute Payment Details" onclick="openEntityPaymentDetails('institute',${i.id})">INST #${i.id}</span><br><strong>${esc(i.code)}</strong></td>
-                    <td><strong>${esc(state.lang === 'bn' ? (i.name_bn || i.name_en) : i.name_en)}</strong><br><small style="color:var(--muted)">${esc(i.email)} • ${esc(i.phone)}</small></td>
-                    <td><span class="badge ${i.type === 'qawmi' ? 'badge-amber' : i.type === 'alia' ? 'badge-green' : 'badge-blue'}">${i.type.toUpperCase()}</span></td>
-                    <td>${esc(state.lang === 'bn' ? i.plan_name_bn : i.plan_name_en)}<br><small>${esc(i.billing_cycle)}</small></td>
-                    <td>${i.student_count || 0}</td>
-                    <td><button class="btn btn-outline btn-sm" style="padding:3px 7px;min-height:26px;font-size:0.78rem;" title="Click to set exact date" onclick="editInstExpiry(${i.id},'${esc(i.subscription_end || '')}')">${esc(i.subscription_end || '-')}</button></td>
-                    <td><span class="badge ${i.status === 'active' ? 'badge-green' : i.status === 'trial' ? 'badge-blue' : i.status === 'pending' ? 'badge-amber' : 'badge-rose'}">${esc(i.status)}</span></td>
-                    <td style="min-width:190px;">
-                      ${Number(i.pending_login_count || 0) > 0 ? `<button class="btn btn-primary btn-sm" onclick="saInstAction(${i.id},'approve_login')">${ico('check')} ${state.lang==='bn'?'লগইন অনুমোদন':'Approve Login'}</button> ` : ''}<button class="btn btn-success btn-sm" onclick="saInstAction(${i.id},'extend',30)">+30d</button>
-                      <button class="btn btn-outline btn-sm" onclick="saInstAction(${i.id},'extend',365)">+1yr</button>
-                      <button class="btn btn-amber btn-sm" onclick="saInstAction(${i.id},'status','${i.status === 'suspended' ? 'active' : 'suspended'}')">${i.status === 'suspended' ? 'Activate' : 'Suspend'}</button>
-                      <button class="btn btn-outline btn-sm" title="Reset Institute Admin 2FA" onclick="if(confirm('Reset 2FA for this institute admin?'))saInstAction(${i.id},'reset_2fa')">2FA Reset</button>
-                      <button class="btn ${Number(i.integration_enabled) === 0 ? 'btn-danger' : 'btn-outline'} btn-sm" title="Toggle Own-Server Integration" onclick="saInstAction(${i.id},'toggle_integration')">${ico('plug')} ${Number(i.integration_enabled) === 0 ? 'OFF' : 'ON'}</button>
-                      <button class="btn btn-outline btn-sm" title="Rotate API Key" onclick="saInstAction(${i.id},'rotate_key')">${ico('key')}</button>
-                      <button class="btn btn-outline btn-sm" onclick="openEntityPaymentDetails('institute',${i.id})" title="View Payment History">${ico('cash')}</button>
-                      <button class="btn btn-danger btn-sm" onclick="saInstAction(${i.id},'delete')" title="Delete">${ico('trash')}</button>
-                    </td>
-                  </tr>
-                `).join('') || `<tr><td colspan="8">${t('noData')}</td></tr>`}
+              <tbody id="saInstTableBody">
+                ${renderSaInstituteRows(institutes)}
               </tbody>
             </table>
           </div>
@@ -2587,7 +2579,10 @@
       const saMaintAlert = String(settings.maintenance_mode || '0') === '1' ? `
         <div style="background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;padding:10px 14px;border-radius:10px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <strong>${ico('shield')} ${state.lang==='bn'?'মেইনটেন্যান্স মোড চালু আছে — সাধারণ ইউজার ও প্রতিষ্ঠানগুলো সাইটে ঢুকতে পারবে না।':'MAINTENANCE MODE IS ACTIVE — Visitors & Institutes see the Maintenance Screen.'}</strong>
-          <button class="btn btn-sm btn-amber" onclick="quickToggleMaintenance(false)">${state.lang==='bn'?'মেইনটেন্যান্স বন্ধ করুন':'Turn OFF Maintenance'}</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-navy" onclick="startLiveDemo('school')">${state.lang==='bn'?'ডেমো স্কুলে টেস্ট করুন':'Test in Demo School'}</button>
+            <button class="btn btn-sm btn-amber" onclick="quickToggleMaintenance(false)">${state.lang==='bn'?'মেইনটেন্যান্স বন্ধ করুন':'Turn OFF Maintenance'}</button>
+          </div>
         </div>` : '';
 
       return `
@@ -2661,7 +2656,12 @@
           </div>
           ${state.user?.role === 'admin' ? `<button class="btn btn-sm" style="background:#fff;color:#92400E;font-weight:700;" onclick="openRenewModal()">${state.lang==='bn'?'এখনই আপগ্রেড করুন':'Upgrade Now'}</button>` : ''}
         </div>` : '';
-      const subBanner = globalAnnBar + trialBanner + demoModeBar + `
+      const maintPreviewBar = (String(d.settings?.maintenance_mode || '0') === '1' && state.pub?.maintenance_bypass) ? `
+        <div style="background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;padding:8px 14px;border-radius:10px;margin-bottom:10px;font-size:0.84rem;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong>${ico('shield')} ${state.lang==='bn'?'মেইনটেন্যান্স টেস্ট প্রিভিউ (শুধু আপনার ব্রাউজারে খোলা — বাইরের কেউ ঢুকতে পারবে না)':'MAINTENANCE TEST PREVIEW (Only open in Super Admin browser)'}</strong>
+          <button class="btn btn-sm btn-outline" onclick="exitMaintPreview()">${state.lang==='bn'?'প্রিভিউ বন্ধ':'Exit Preview'}</button>
+        </div>` : '';
+      const subBanner = maintPreviewBar + globalAnnBar + trialBanner + demoModeBar + `
         <div class="sub-banner ${subExpired || inst.status === 'pending' || expiringSoon ? 'warn' : ''}">
           <div>
             <strong>${esc(state.lang === 'bn' ? (inst.name_bn || inst.name_en) : inst.name_en)}</strong>
@@ -9895,6 +9895,136 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
             </form>`}
           </div>
         </div>`;
+    }
+
+    
+    async function exitMaintPreview() {
+      try { await api('/api/public/clear-maint-bypass', { method: 'POST' }); } catch {}
+      location.reload();
+    }
+
+    
+    // --- v135: SUPER ADMIN INSTITUTE SEARCH & PRIVACY-SAFE INSTITUTE PROFILE ---
+    function renderSaInstituteRows(institutes) {
+      const q = String(state.saInstSearch || '').trim().toLowerCase();
+      const stFilter = String(state.saInstStatus || 'ALL').toLowerCase();
+      const filtered = (institutes || []).filter(i => {
+        if (stFilter !== 'all' && String(i.status || '').toLowerCase() !== stFilter) return false;
+        if (!q) return true;
+        const hay = `${i.id} #${i.id} inst #${i.id} ${i.code || ''} ${i.name_en || ''} ${i.name_bn || ''} ${i.email || ''} ${i.phone || ''} ${i.eiin || ''} ${i.division || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
+      if (!filtered.length) return `<tr><td colspan="8" style="text-align:center;color:var(--muted);">${state.lang==='bn'?'কোনো প্রতিষ্ঠান খুঁজে পাওয়া যায়নি।':'No matching institute found.'}</td></tr>`;
+      return filtered.map(i => `
+        <tr>
+          <td><span class="badge badge-slate" style="cursor:pointer;" title="View Institute Profile" onclick="openSaInstituteProfile(${i.id})">INST #${i.id}</span><br><strong style="cursor:pointer;color:var(--navy);" onclick="openSaInstituteProfile(${i.id})">${esc(i.code)}</strong></td>
+          <td><strong style="cursor:pointer;color:var(--navy);" onclick="openSaInstituteProfile(${i.id})">${esc(state.lang === 'bn' ? (i.name_bn || i.name_en) : i.name_en)}</strong><br><small style="color:var(--muted)">${esc(i.email)} • ${esc(i.phone)}</small></td>
+          <td><span class="badge ${i.type === 'qawmi' ? 'badge-amber' : i.type === 'alia' ? 'badge-green' : 'badge-blue'}">${esc(String(i.type||'').toUpperCase())}</span></td>
+          <td>${esc(state.lang === 'bn' ? i.plan_name_bn : i.plan_name_en)}<br><small>${esc(i.billing_cycle)}</small></td>
+          <td>${i.student_count || 0}</td>
+          <td><button class="btn btn-outline btn-sm" style="padding:3px 7px;min-height:26px;font-size:0.78rem;" title="Click to set exact date" onclick="editInstExpiry(${i.id},'${esc(i.subscription_end || '')}')">${esc(i.subscription_end || '-')}</button></td>
+          <td><span class="badge ${i.status === 'active' ? 'badge-green' : i.status === 'trial' ? 'badge-blue' : i.status === 'pending' ? 'badge-amber' : 'badge-rose'}">${esc(i.status)}</span></td>
+          <td style="min-width:210px;">
+            <button class="btn btn-navy btn-sm" onclick="openSaInstituteProfile(${i.id})" title="View Institute Profile">${ico('building')} ${state.lang==='bn'?'প্রোফাইল':'Profile'}</button>
+            ${Number(i.pending_login_count || 0) > 0 ? `<button class="btn btn-primary btn-sm" onclick="saInstAction(${i.id},'approve_login')">${ico('check')} ${state.lang==='bn'?'লগইন অনুমোদন':'Approve Login'}</button> ` : ''}<button class="btn btn-success btn-sm" onclick="saInstAction(${i.id},'extend',30)">+30d</button>
+            <button class="btn btn-outline btn-sm" onclick="saInstAction(${i.id},'extend',365)">+1yr</button>
+            <button class="btn btn-amber btn-sm" onclick="saInstAction(${i.id},'status','${i.status === 'suspended' ? 'active' : 'suspended'}')">${i.status === 'suspended' ? 'Activate' : 'Suspend'}</button>
+            <button class="btn btn-outline btn-sm" title="Reset Institute Admin 2FA" onclick="if(confirm('Reset 2FA for this institute admin?'))saInstAction(${i.id},'reset_2fa')">2FA Reset</button>
+            <button class="btn ${Number(i.integration_enabled) === 0 ? 'btn-danger' : 'btn-outline'} btn-sm" title="Toggle Own-Server Integration" onclick="saInstAction(${i.id},'toggle_integration')">${ico('plug')} ${Number(i.integration_enabled) === 0 ? 'OFF' : 'ON'}</button>
+            <button class="btn btn-outline btn-sm" title="Rotate API Key" onclick="saInstAction(${i.id},'rotate_key')">${ico('key')}</button>
+            <button class="btn btn-outline btn-sm" onclick="openEntityPaymentDetails('institute',${i.id})" title="View Payment History">${ico('cash')}</button>
+            <button class="btn btn-danger btn-sm" onclick="saInstAction(${i.id},'delete')" title="Delete">${ico('trash')}</button>
+          </td>
+        </tr>`).join('');
+    }
+
+    function filterSaInstitutesTable(val) {
+      if (typeof val === 'string') state.saInstSearch = val;
+      const stEl = document.getElementById('saInstStatusFilter');
+      if (stEl) state.saInstStatus = stEl.value;
+      const tb = document.getElementById('saInstTableBody');
+      const insts = state.sa?.institutes || [];
+      if (tb) tb.innerHTML = renderSaInstituteRows(insts);
+      const cntEl = document.getElementById('saInstMatchCount');
+      if (cntEl) {
+        const q = String(state.saInstSearch || '').trim().toLowerCase();
+        const stF = String(state.saInstStatus || 'ALL').toLowerCase();
+        const c = insts.filter(i => {
+          if (stF !== 'all' && String(i.status || '').toLowerCase() !== stF) return false;
+          if (!q) return true;
+          return `${i.id} #${i.id} inst #${i.id} ${i.code || ''} ${i.name_en || ''} ${i.name_bn || ''} ${i.email || ''} ${i.phone || ''} ${i.eiin || ''} ${i.division || ''}`.toLowerCase().includes(q);
+        }).length;
+        cntEl.textContent = `${c} / ${insts.length} shown`;
+      }
+    }
+
+    function openSaInstituteProfile(instId) {
+      const sa = state.sa || {};
+      const i = (sa.institutes || []).find(x => Number(x.id) === Number(instId));
+      if (!i) return toast('Institute not found.');
+      const plan = (sa.plans || []).find(p => Number(p.id) === Number(i.plan_id || 1)) || { name_en: 'Starter', max_students: 250, max_teachers: 25 };
+      const addons = (sa.instituteAddons || []).filter(a => Number(a.institute_id) === Number(i.id) && a.status === 'active');
+      const pays = (sa.payments || []).filter(p => Number(p.institute_id) === Number(i.id));
+      const totalPaid = pays.filter(p => p.status === 'approved').reduce((s, p) => s + Number(p.amount || 0), 0);
+      const tickets = (sa.supportTickets || []).filter(tk => Number(tk.institute_id) === Number(i.id));
+      const openTickets = tickets.filter(tk => tk.status !== 'resolved').length;
+      const daysLeft = i.subscription_end ? Math.ceil((new Date(i.subscription_end) - new Date(todayISO())) / 86400000) : 0;
+      const waLink = i.phone ? `https://wa.me/${formatBdWaPhone(i.phone)}` : '';
+      const micrositeUrl = `${window.location.origin}/?site=${encodeURIComponent(i.code)}`;
+
+      showModal(`Institute Profile — ${i.code}`, `
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#F8FAFC;border:1px solid var(--border);border-radius:12px;padding:14px;">
+            ${i.logo_data ? `<img src="${esc(i.logo_data)}" alt="Logo" style="width:62px;height:62px;object-fit:contain;border-radius:10px;background:#fff;border:1px solid var(--border);padding:4px;" />` : `<div style="width:62px;height:62px;border-radius:10px;background:var(--navy);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.1rem;">${esc((i.code||'IN').slice(0,3))}</div>`}
+            <div style="flex:1;min-width:200px;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <strong style="font-size:1.08rem;color:var(--navy);">${esc(i.name_en)}</strong>
+                <span class="badge ${i.status==='active'?'badge-green':i.status==='trial'?'badge-blue':'badge-rose'}">${esc(String(i.status||'').toUpperCase())}</span>
+              </div>
+              ${i.name_bn ? `<div style="color:var(--emerald);font-weight:600;font-size:0.9rem;">${esc(i.name_bn)}</div>` : ''}
+              <div style="font-size:0.82rem;color:var(--muted);margin-top:3px;">ID: <strong>INST #${i.id}</strong> • Code: <strong>${esc(i.code)}</strong> • Type: <strong>${esc(String(i.type||'').toUpperCase())}</strong>${i.eiin ? ` • EIIN: <strong>${esc(i.eiin)}</strong>` : ''}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${waLink ? `<a class="btn btn-sm" style="background:#16A34A;color:#fff;" target="_blank" rel="noopener" href="${waLink}">${ico('phone')} WhatsApp</a>` : ''}
+              <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${micrositeUrl}">${ico('globe')} Microsite</a>
+            </div>
+          </div>
+
+          <div class="grid-2" style="gap:10px;">
+            <div style="border:1px solid var(--border);border-radius:10px;padding:12px;font-size:0.85rem;">
+              <div style="font-weight:700;color:var(--navy);margin-bottom:6px;">Contact &amp; Location</div>
+              <div><strong>Principal:</strong> ${esc(i.principal_name || '-')} ${i.principal_title ? '(' + esc(i.principal_title) + ')' : ''}</div>
+              <div><strong>Email:</strong> ${esc(i.email || '-')}</div>
+              <div><strong>Phone:</strong> ${esc(i.phone || '-')}</div>
+              <div><strong>Division:</strong> ${esc(i.division || '-')}</div>
+              <div><strong>Address:</strong> ${esc(i.address || '-')}</div>
+              ${i.custom_domain ? `<div><strong>Custom Domain:</strong> <code>${esc(i.custom_domain)}</code></div>` : ''}
+            </div>
+            <div style="border:1px solid var(--border);border-radius:10px;padding:12px;font-size:0.85rem;">
+              <div style="font-weight:700;color:var(--navy);margin-bottom:6px;">Subscription &amp; Usage Summary</div>
+              <div><strong>Plan:</strong> ${esc(i.plan_name_en || plan.name_en)} (${esc(i.billing_cycle || 'monthly')})</div>
+              <div><strong>Period:</strong> ${esc(i.subscription_start || '-')} to <strong>${esc(i.subscription_end || '-')}</strong> (${daysLeft > 0 ? daysLeft + 'd left' : 'Expired'})</div>
+              <div><strong>Students:</strong> <strong>${Number(i.student_count || 0)}</strong> / ${Number(plan.max_students || 250)}</div>
+              <div><strong>Teachers:</strong> <strong>${Number(i.teacher_count || 0)}</strong> / ${Number(plan.max_teachers || 25)}</div>
+              <div><strong>Total Paid:</strong> <strong style="color:var(--emerald);">৳${totalPaid.toLocaleString()}</strong> (${pays.length} payments)</div>
+              <div><strong>Support Tickets:</strong> ${openTickets} open / ${tickets.length} total</div>
+            </div>
+          </div>
+
+          <div style="border:1px solid var(--border);border-radius:10px;padding:12px;font-size:0.85rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong style="color:var(--navy);">Active Feature Store Add-ons (${addons.length})</strong>
+              <button class="btn btn-outline btn-sm" onclick="closeModal();setTab('saStore');openGrantAddonModal()">+ Grant Feature</button>
+            </div>
+            ${addons.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">${addons.map(a => `<span class="badge badge-green">${esc(a.addon_name_en || a.feature_key)}${a.expires_at ? ' (Exp: ' + esc(a.expires_at) + ')' : ' (Lifetime)'}</span>`).join('')}</div>` : `<span style="color:var(--muted);">No extra add-ons unlocked yet.</span>`}
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;padding-top:6px;border-top:1px solid var(--border);">
+            <button class="btn btn-outline btn-sm" onclick="closeModal();openEntityPaymentDetails('institute',${i.id})">${ico('cash')} Full Payment History</button>
+            <button class="btn btn-primary btn-sm" onclick="closeModal()">Close</button>
+          </div>
+        </div>
+      `);
     }
 
     
