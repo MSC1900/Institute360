@@ -1762,6 +1762,11 @@
           <button class="btn btn-ghost btn-sm" title="Change Password" onclick="openChangePasswordModal()">${ico('lock')}</button>
           <button class="btn btn-danger btn-sm" onclick="logout()">${t('logout')}</button>
         `;
+      } else if (String(state.pub?.settings?.maintenance_mode || '0') === '1' && !state.pub?.maintenance_bypass && state.view !== 'secret_admin_login') {
+        act.innerHTML = `
+          <button class="lang-btn" onclick="toggleLang()">${ico('globe')} ${state.lang === 'bn' ? 'EN' : 'বাংলা'}</button>
+          <button class="btn btn-primary btn-sm" onclick="openSignupModal()">${ico('check')} ${t('startTrial')}</button>
+        `;
       } else {
         el.innerHTML = `
           ${langBtn}
@@ -1804,9 +1809,7 @@
                 <a class="btn btn-primary" target="_blank" rel="noopener" href="https://wa.me/${formatBdWaPhone(rawWa)}">${ico('phone')} ${state.lang==='bn'?'WhatsApp সাপোর্ট':'WhatsApp Support'}</a>
                 <button class="btn btn-outline" onclick="location.reload()">${state.lang==='bn'?'রিফ্রেশ করুন':'Refresh Page'}</button>
               </div>
-              <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--border);">
-                <button type="button" style="background:none;border:none;color:var(--muted);font-size:0.78rem;cursor:pointer;text-decoration:underline;" onclick="openLoginModal()">Super Admin Access</button>
-              </div>
+
             </div>
           </div>`;
         return;
