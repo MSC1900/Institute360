@@ -1738,8 +1738,6 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/auth/signup-institute' && method === 'POST') {
-    const mState = await getMaintenanceState(db);
-    if (mState.active && !(await hasMaintenanceBypass(request, env))) return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
     const b = await request.json();
     const email = String(b.email || '').trim().toLowerCase();
     if (!email || !b.password || !b.name_en) return jsonRes({ error: 'Institution name, email, and password are required.' }, 400);
