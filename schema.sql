@@ -127,6 +127,9 @@ CREATE TABLE IF NOT EXISTS students (
   address TEXT DEFAULT '',
   admission_date TEXT DEFAULT '',
   monthly_fee INTEGER DEFAULT 0,
+  fee_waiver_type TEXT DEFAULT 'none',
+  fee_waiver_percent INTEGER DEFAULT 0,
+  fee_waiver_note TEXT DEFAULT '',
   boarding_type TEXT DEFAULT 'day', -- 'day' | 'residential'
   room_no TEXT DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
@@ -217,6 +220,7 @@ CREATE TABLE IF NOT EXISTS marks (
   obtained_marks REAL NOT NULL DEFAULT 0,
   grade TEXT DEFAULT '',
   gpa REAL DEFAULT 0,
+  is_optional INTEGER NOT NULL DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now'))
 );
 
