@@ -382,6 +382,16 @@ async function getMaintenanceState(db) {
   } catch { return { active: false, message: '', eta: '' }; }
 }
 
+async function hasMaintenanceBypass(request, env) {
+  try {
+    const raw = request.headers.get('Cookie') || '';
+    const m = raw.match(/(?:^|;\s*)i360_maint_bypass=([^;]+)/);
+    if (!m || !env.JWT_SECRET) return false;
+    const p = await verifyToken(decodeURIComponent(m[1]), env.JWT_SECRET);
+    return Boolean(p && p.maint_bypass === true);
+  } catch { return false; }
+}
+
 async function getActiveInstituteAddons(db, instId) {
   if (!instId) return [];
   const today = todayISO();
@@ -1427,7 +1437,12 @@ async function handleApi(request, env, url, path) {
     const settings = Object.fromEntries(settingsRows.filter(r => !/(secret|token|password|api.?key|credential|private|webhook)/i.test(String(r.key))).map(r => [r.key, r.value]));
     const instCount = await db.prepare('SELECT COUNT(*) as c FROM institutes').first();
     const stuCount = await db.prepare('SELECT COUNT(*) as c FROM students').first();
-    return jsonRes({ plans, settings, stats: { institutes: instCount?.c || 0, students: stuCount?.c || 0 } });
+    const maintenance_bypass = await hasMaintenanceBypass(request, env);
+    return jsonRes({ plans, settings, maintenance_bypass, stats: { institutes: instCount?.c || 0, students: stuCount?.c || 0 } });
+  }
+
+  if (path === '/api/public/clear-maint-bypass' && method === 'POST') {
+    return jsonRes({ ok: true }, 200, [`i360_maint_bypass=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${url.protocol === 'https:' ? '; Secure' : ''}`]);
   }
 
   // --- v133: PUBLIC CUSTOM STUDENT DATA / BOARD REG FORM ---
@@ -1444,7 +1459,7 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/public/form-submit' && method === 'POST') {
     const mState = await getMaintenanceState(db);
-    if (mState.active) return jsonRes({ error: mState.message, maintenance: true }, 503);
+    if (mState.active && !(await hasMaintenanceBypass(request, env))) return jsonRes({ error: mState.message, maintenance: true }, 503);
     const b = await request.json();
     const code = String(b.form_code || '').trim().toUpperCase();
     const form = await db.prepare('SELECT * FROM custom_forms WHERE upper(form_code) = ?').bind(code).first();
@@ -1545,7 +1560,7 @@ async function handleApi(request, env, url, path) {
     }
     if (user.role !== 'superadmin') {
       const mState = await getMaintenanceState(db);
-      if (mState.active) {
+      if (mState.active && !(await hasMaintenanceBypass(request, env))) {
         return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
       }
     }
@@ -1564,12 +1579,17 @@ async function handleApi(request, env, url, path) {
     if (user.institute_id) await logStaffActivity(db, user.institute_id, user, 'LOGIN', `Logged in (${user.role})`, request);
     const csrfTok = genApiKey('csrf_');
     const isHttps = url.protocol === 'https:';
-    return jsonRes({ token, csrf_token: csrfTok, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute }, 200, makeSessionCookies(token, csrfTok, isHttps));
+    const extraHeaders = makeSessionCookies(token, csrfTok, isHttps);
+    if (user.role === 'superadmin') {
+      const bypassTok = await signToken({ maint_bypass: true, uid: user.id }, env.JWT_SECRET, 7200);
+      extraHeaders.push(`i360_maint_bypass=${encodeURIComponent(bypassTok)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200${isHttps ? '; Secure' : ''}`);
+    }
+    return jsonRes({ token, csrf_token: csrfTok, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute }, 200, extraHeaders);
   }
 
   if (path === '/api/auth/signup-institute' && method === 'POST') {
     const mState = await getMaintenanceState(db);
-    if (mState.active) return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
+    if (mState.active && !(await hasMaintenanceBypass(request, env))) return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
     const b = await request.json();
     const email = String(b.email || '').trim().toLowerCase();
     if (!email || !b.password || !b.name_en) return jsonRes({ error: 'Institution name, email, and password are required.' }, 400);
@@ -2470,7 +2490,7 @@ async function handleApi(request, env, url, path) {
   // --- MAINTENANCE MODE GUARD FOR TENANTS ---
   if (user.role !== 'superadmin') {
     const mState = await getMaintenanceState(db);
-    if (mState.active) {
+    if (mState.active && !(await hasMaintenanceBypass(request, env))) {
       return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
     }
   }
