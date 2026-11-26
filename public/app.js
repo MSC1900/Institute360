@@ -496,9 +496,11 @@
       if (state.mode === 'cloud') {
         try {
           const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-          if (state.token && state.token !== 'cookie_session') headers['Authorization'] = 'Bearer ' + state.token;
           const csrfMatch = document.cookie.match(/(?:^|;\s*)i360_csrf=([^;]+)/);
           const csrfTok = csrfMatch ? decodeURIComponent(csrfMatch[1]) : (state.csrfToken || '');
+          // Prefer the HttpOnly cookie session whenever its paired CSRF cookie exists.
+          // Bearer remains only as a migration fallback for sessions issued by older builds.
+          if (state.token && state.token !== 'cookie_session' && !csrfTok) headers['Authorization'] = 'Bearer ' + state.token;
           if (csrfTok) headers['X-CSRF-Token'] = csrfTok;
           const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
           const contentType = res.headers.get('content-type') || '';
@@ -1610,9 +1612,10 @@
       try {
         toast(state.lang === 'bn' ? 'লাইভ ডেমো লোড হচ্ছে...' : 'Loading live demo...');
         const res = await api('/api/public/demo-login', { method: 'POST', body: JSON.stringify({ type }) });
-        state.token = res.token;
+        state.csrfToken = res.csrf_token || '';
+        state.token = res.csrf_token ? 'cookie_session' : res.token;
         state.user = res.user;
-        localStorage.setItem('i360_token', res.token);
+        localStorage.setItem('i360_token', state.token);
         localStorage.setItem('i360_user', JSON.stringify(res.user));
         state.view = 'tenant';
         state.tab = 'overview';
@@ -4407,9 +4410,10 @@
           return;
         }
         closeModal();
-        state.token = res.token;
+        state.csrfToken = res.csrf_token || '';
+        state.token = res.csrf_token ? 'cookie_session' : res.token;
         state.user = res.user;
-        localStorage.setItem('i360_token', res.token);
+        localStorage.setItem('i360_token', state.token);
         localStorage.setItem('i360_user', JSON.stringify(res.user));
         state.view = 'tenant';
         state.tab = 'overview';
@@ -8476,11 +8480,11 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
     }
 
     async function restoreSaBackupById(backupId) {
-      if (!confirm('Restore plans, settings, and institute statuses from this snapshot?')) return;
+      if (!confirm('Restore the full database snapshot across all included tables? Existing conflicting records will not be overwritten. Take a fresh D1 backup before continuing.')) return;
       try {
         const res = await api('/api/superadmin/restore-backup', { method: 'POST', body: JSON.stringify({ backup_id: backupId }) });
         await loadSuperAdmin();
-        toast(`Restored! Plans:${res.restored?.plans||0}, Settings:${res.restored?.settings||0}, Institutes:${res.restored?.institutes||0}`);
+        toast(`Restore completed. Table rows attempted: ${res.restored?.table_rows_attempted||0}; Plans:${res.restored?.plans||0}; Settings:${res.restored?.settings||0}; Institutes:${res.restored?.institutes||0}`);
       } catch (e) { toast(e.message || 'Restore failed'); }
     }
 
@@ -8488,7 +8492,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       const isBn = state.lang === 'bn';
       showModal(isBn ? 'প্রতিষ্ঠানের ব্যাকআপ রিস্টোর (JSON)' : 'Restore Institute Backup (JSON)', `
         <div style="display:flex;flex-direction:column;gap:12px;">
-          <p style="font-size:0.86rem;color:var(--muted);margin:0;">${isBn ? 'আগে ডাউনলোড করা Institute360 JSON ব্যাকআপ ফাইলটি আপলোড করুন। অনুপস্থিত শিক্ষার্থী, শিক্ষক ও ফি রসিদ নিরাপদে যুক্ত হয়ে যাবে।' : 'Upload a previously exported Institute360 JSON backup file. Missing students, teachers, and fee receipts will be safely restored without duplicating existing records.'}</p>
+          <p style="font-size:0.86rem;color:var(--muted);margin:0;">${isBn ? 'আগে ডাউনলোড করা Institute360 JSON ব্যাকআপ আপলোড করুন। সমর্থিত সব মডিউলের অনুপস্থিত রেকর্ড যুক্ত হবে; বিদ্যমান রেকর্ড overwrite হবে না এবং একই প্রতিষ্ঠানের ব্যাকআপ হতে হবে।' : 'Upload an Institute360 JSON backup. Supported institute modules will be merged; existing conflicting records are not overwritten. Restore is restricted to the matching institute.'}</p>
           <input type="file" accept=".json,application/json" class="input" id="tenantRestoreFileInp" />
           <button class="btn btn-primary" onclick="processTenantRestoreJson()">${ico('check')} ${isBn ? 'ব্যাকআপ রিস্টোর করুন' : 'Restore Backup Now'}</button>
         </div>
@@ -8504,7 +8508,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           const res = await api('/api/tenant/restore-backup', { method: 'POST', body: JSON.stringify(parsed) });
           closeModal();
           await loadTenant();
-          toast(`Restored Students:${res.restored?.students||0}, Teachers:${res.restored?.teachers||0}, Fees:${res.restored?.fees||0}`);
+          toast(`Restore completed. ${res.attempted||0} records processed across ${Object.keys(res.restored||{}).length} modules.`);
         } catch (err) { toast(err.message || 'Invalid JSON backup file'); }
       };
       reader.readAsText(f);
