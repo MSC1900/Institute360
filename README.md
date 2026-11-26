@@ -1,6 +1,6 @@
 # Institute360 — Schools, Colleges, Alia & Qawmi/Hifz Madrashas Cloud SaaS
 
-**Institute360** হলো বাংলাদেশের **স্কুল, কলেজ, কম্বাইন্ড স্কুল অ্যান্ড কলেজ, আলিয়া মাদরাসা এবং কওমি/হিফজ মাদরাসার** জন্য তৈরি আধুনিক মাল্টি-টেন্যান্ট (Multi-Tenant) ক্লাউড SaaS সফটওয়্যার (**Cloudflare Workers + D1 SQLite**, **৩৯টি টেবিল**, **১৭টি পারফরম্যান্স ইনডেক্স**)। প্রতিটি প্রতিষ্ঠান সম্পূর্ণ আলাদা আইসোলেটেড ড্যাশবোর্ড, নিজস্ব মাইক্রোসাইট ও ওয়েবসাইট ইন্টিগ্রেশন সুবিধা পাবে, আর পুরো প্ল্যাটফর্মের সাবস্ক্রিপশন, অ্যাড-অন, নিরাপত্তা ও মেইনটেন্যান্স কন্ট্রোল থাকবে **Super Admin**-এর হাতে।
+**Institute360** হলো বাংলাদেশের **স্কুল, কলেজ, কম্বাইন্ড স্কুল অ্যান্ড কলেজ, আলিয়া মাদরাসা এবং কওমি/হিফজ মাদরাসার** জন্য তৈরি আধুনিক মাল্টি-টেন্যান্ট (Multi-Tenant) ক্লাউড SaaS সফটওয়্যার (**Cloudflare Workers + D1 SQLite**, **৩৯টি টেবিল**, **১৬টি Worker-managed পারফরম্যান্স ইনডেক্স**)। প্রতিটি প্রতিষ্ঠান সম্পূর্ণ আলাদা আইসোলেটেড ড্যাশবোর্ড, নিজস্ব মাইক্রোসাইট ও ওয়েবসাইট ইন্টিগ্রেশন সুবিধা পাবে, আর পুরো প্ল্যাটফর্মের সাবস্ক্রিপশন, অ্যাড-অন, নিরাপত্তা ও মেইনটেন্যান্স কন্ট্রোল থাকবে **Super Admin**-এর হাতে।
 
 ## মূল ফিচারসমূহ (Enterprise Cloud SaaS)
 
@@ -36,7 +36,7 @@
 - `SUPERADMIN_EMAIL` ও `SUPERADMIN_PASSWORD` (কমপক্ষে ১২ অক্ষর)।
 - `PAYMENT_WEBHOOK_SECRET` — পেমেন্ট ওয়েবহুক ভেরিফিকেশন সিক্রেট।
 
-`wrangler.jsonc`-এ D1 Database `institute360-db` (`9d8bbee3-d97e-4fc8-8f8a-8c4a1b321199`) এবং `"DEMO_LOGIN_ENABLED": "true"` (ডেমো মোডের জন্য) কনফিগার করা আছে। প্রোডাকশনে ডেমো অ্যাকাউন্ট বন্ধ করতে চাইলে `"DEMO_LOGIN_ENABLED": "false"` করে দিন।
+`wrangler.jsonc`-এ D1 Database `institute360-db` (`9d8bbee3-d97e-4fc8-8f8a-8c4a1b321199`) এবং `"DEMO_LOGIN_ENABLED": "true"` (ডেমো মোডের জন্য; প্রোডাকশনে চাইলে `"false"` করতে পারবেন) কনফিগার করা আছে। আলাদা demo-only Worker-এ প্রয়োজন হলে তবেই `true` করুন; customer production database-এ demo login চালু করবেন না।
 
 ### ২. কাস্টম ডোমেইন যুক্ত করা (Zero Extra Hosting Cost)
 1. Hostinger বা যেকোনো রেজিস্ট্রার থেকে শুধু ডোমেইন কিনে Cloudflare-এ Nameserver যুক্ত করুন।
@@ -49,3 +49,19 @@
 - প্রয়োজনে Cloudflare **Deployments → Rollback to previous deployment** দিয়ে ৫ সেকেন্ডের মধ্যে আগের ভার্সনে ফিরে যাওয়া যাবে।
 
 সাপোর্ট WhatsApp: **+880 1935-149079**
+
+## Database Integrity Hardening
+
+Worker startup migration `integrity_hardening` cross-institute references আটকাতে fees/student, marks/student+exam, hifz/student, payroll/teacher, custom-form submission এবং attendance/student-or-teacher সম্পর্কের insert/update triggers তৈরি করে। এগুলো পুরোনো row rewrite করে না; নতুন বা পরিবর্তিত invalid reference reject করে। `schema.sql`-এও একই trigger definitions রয়েছে। Deploy-এর পরে Super Admin integrity check চালান এবং staging-এ backup/restore drill করুন।
+
+## Large automatic backups with Cloudflare R2 (optional)
+
+Institute360 can store compressed automatic database snapshots in Cloudflare R2 instead of placing the full payload in a D1 row. This is optional; without the binding, the existing D1-backed snapshot mode remains active and rejects snapshots that exceed its safe row-size limit.
+
+1. Create a private R2 bucket in the same Cloudflare account.
+2. In the Worker settings, add an R2 bucket binding named `BACKUP_BUCKET` and select that bucket.
+3. Deploy the Worker again. No public bucket access is required; the Worker accesses objects through the binding.
+4. Run **Super Admin → Backup Snapshot Now** in staging, then download the snapshot and run a restore drill.
+5. Keep the same R2 binding available when downloading or restoring snapshots written to R2. The database stores only a protected object-key pointer for those snapshots.
+
+The Worker keeps the newest 14 snapshot metadata rows and attempts to delete expired R2 objects. D1 fallback snapshot size is checked in UTF-8 bytes (not JavaScript character count). Do not remove the R2 bucket or binding while snapshots stored there are still needed. D1 and R2 backups should be tested independently before production use.

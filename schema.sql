@@ -445,3 +445,81 @@ CREATE TABLE IF NOT EXISTS payments (
   reviewed_at TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
+
+
+-- Additional tables aligned with the Worker runtime schema.
+CREATE TABLE IF NOT EXISTS error_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT DEFAULT '', method TEXT DEFAULT '', message TEXT DEFAULT '', actor_email TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS trash_bin (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, entity_type TEXT NOT NULL, record_id INTEGER NOT NULL, title TEXT DEFAULT '', record_json TEXT NOT NULL, delete_reason TEXT DEFAULT '', deleted_by_email TEXT DEFAULT '', deleted_by_name TEXT DEFAULT '', deleted_at TEXT DEFAULT (datetime('now')), expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS promo_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, discount_type TEXT NOT NULL DEFAULT 'percent', discount_value REAL NOT NULL DEFAULT 10, max_uses INTEGER NOT NULL DEFAULT 0, used_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT DEFAULT '', note TEXT DEFAULT '', partner_name TEXT DEFAULT '', commission_percent REAL NOT NULL DEFAULT 0, applicable_plan TEXT DEFAULT 'ALL', is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS partner_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, promo_id INTEGER NOT NULL, promo_code TEXT NOT NULL, partner_name TEXT DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', paid_date TEXT NOT NULL, paid_by TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS addon_catalog (id INTEGER PRIMARY KEY AUTOINCREMENT, feature_key TEXT UNIQUE NOT NULL, name_en TEXT NOT NULL, name_bn TEXT DEFAULT '', description_en TEXT DEFAULT '', description_bn TEXT DEFAULT '', category TEXT DEFAULT 'feature', billing_type TEXT NOT NULL DEFAULT 'monthly', price_bdt INTEGER NOT NULL DEFAULT 500, quota_students INTEGER NOT NULL DEFAULT 0, quota_teachers INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 10, created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS institute_addons (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, addon_id INTEGER NOT NULL, feature_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', fee_paid INTEGER NOT NULL DEFAULT 0, payment_method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', granted_by TEXT DEFAULT '', starts_at TEXT DEFAULT '', expires_at TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, institute_code TEXT DEFAULT '', institute_name TEXT DEFAULT '', created_by_email TEXT DEFAULT '', subject TEXT NOT NULL, category TEXT DEFAULT 'General', message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT DEFAULT '', replied_by TEXT DEFAULT '', replied_at TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS custom_forms (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, form_code TEXT UNIQUE NOT NULL, title TEXT NOT NULL, description TEXT DEFAULT '', target_class TEXT DEFAULT 'ALL', fields_json TEXT NOT NULL DEFAULT '[]', is_active INTEGER NOT NULL DEFAULT 1, deadline TEXT DEFAULT '', created_by TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS custom_form_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, form_id INTEGER NOT NULL, institute_id INTEGER NOT NULL, student_id INTEGER, student_uid TEXT DEFAULT '', student_name TEXT NOT NULL, class_name TEXT DEFAULT '', roll_no TEXT DEFAULT '', phone TEXT DEFAULT '', answers_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'submitted', admin_note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')));
+
+-- Runtime indexes.
+CREATE INDEX IF NOT EXISTS idx_students_inst_cls ON students (institute_id, class_name, status);
+CREATE INDEX IF NOT EXISTS idx_fees_inst_stu ON fees (institute_id, student_id, status);
+CREATE INDEX IF NOT EXISTS idx_payments_inst_st ON payments (institute_id, status);
+CREATE INDEX IF NOT EXISTS idx_payments_trx ON payments (trx_id);
+CREATE INDEX IF NOT EXISTS idx_payroll_inst_tc ON payroll (institute_id, teacher_id);
+CREATE INDEX IF NOT EXISTS idx_marks_inst_ex_st ON marks (institute_id, exam_id, student_id);
+CREATE INDEX IF NOT EXISTS idx_admissions_inst_st ON online_admissions (institute_id, status);
+CREATE INDEX IF NOT EXISTS idx_trash_inst ON trash_bin (institute_id, expires_at DESC);
+CREATE INDEX IF NOT EXISTS idx_promo_code ON promo_codes (code, is_active);
+CREATE INDEX IF NOT EXISTS idx_inst_addons ON institute_addons (institute_id, feature_key, status);
+CREATE INDEX IF NOT EXISTS idx_tickets_inst ON support_tickets (institute_id, status);
+CREATE INDEX IF NOT EXISTS idx_custom_forms_inst ON custom_forms (institute_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_form_subs_form ON custom_form_submissions (form_id, institute_id);
+
+
+-- Backwards-compatible tenant relationship guards. These triggers protect new writes
+-- without requiring a destructive rebuild of legacy tables.
+CREATE TRIGGER IF NOT EXISTS trg_fees_student_same_institute_insert BEFORE INSERT ON fees
+WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Fee student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_fees_student_same_institute_update BEFORE UPDATE OF student_id, institute_id ON fees
+WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Fee student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_marks_refs_same_institute_insert BEFORE INSERT ON marks
+WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+ OR NOT EXISTS (SELECT 1 FROM exams e WHERE e.id = NEW.exam_id AND e.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Mark student and exam must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_marks_refs_same_institute_update BEFORE UPDATE OF student_id, exam_id, institute_id ON marks
+WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+ OR NOT EXISTS (SELECT 1 FROM exams e WHERE e.id = NEW.exam_id AND e.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Mark student and exam must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_hifz_student_same_institute_insert BEFORE INSERT ON hifz_progress
+WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Hifz student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_hifz_student_same_institute_update BEFORE UPDATE OF student_id, institute_id ON hifz_progress
+WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Hifz student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_payroll_teacher_same_institute_insert BEFORE INSERT ON payroll
+WHEN NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.teacher_id AND t.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Payroll teacher must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_payroll_teacher_same_institute_update BEFORE UPDATE OF teacher_id, institute_id ON payroll
+WHEN NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.teacher_id AND t.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Payroll teacher must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_form_submission_refs_same_institute_insert BEFORE INSERT ON custom_form_submissions
+WHEN NOT EXISTS (SELECT 1 FROM custom_forms f WHERE f.id = NEW.form_id AND f.institute_id = NEW.institute_id)
+ OR (NEW.student_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id))
+BEGIN SELECT RAISE(ABORT, 'Form and student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_form_submission_refs_same_institute_update BEFORE UPDATE OF form_id, student_id, institute_id ON custom_form_submissions
+WHEN NOT EXISTS (SELECT 1 FROM custom_forms f WHERE f.id = NEW.form_id AND f.institute_id = NEW.institute_id)
+ OR (NEW.student_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id))
+BEGIN SELECT RAISE(ABORT, 'Form and student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_attendance_student_same_institute_insert BEFORE INSERT ON attendance
+WHEN lower(NEW.target_type) = 'student' AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.target_id AND s.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Attendance student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_attendance_teacher_same_institute_insert BEFORE INSERT ON attendance
+WHEN lower(NEW.target_type) IN ('teacher','staff') AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.target_id AND t.institute_id = NEW.institute_id) AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = NEW.target_id AND u.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Attendance teacher must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_attendance_student_same_institute_update BEFORE UPDATE OF target_id, target_type, institute_id ON attendance
+WHEN lower(NEW.target_type) = 'student' AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.target_id AND s.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Attendance student must belong to the same institute'); END;
+CREATE TRIGGER IF NOT EXISTS trg_attendance_teacher_same_institute_update BEFORE UPDATE OF target_id, target_type, institute_id ON attendance
+WHEN lower(NEW.target_type) IN ('teacher','staff') AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.target_id AND t.institute_id = NEW.institute_id) AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = NEW.target_id AND u.institute_id = NEW.institute_id)
+BEGIN SELECT RAISE(ABORT, 'Attendance teacher must belong to the same institute'); END;

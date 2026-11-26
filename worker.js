@@ -1,9 +1,57 @@
-// Institute360 v101 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v137 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
 const JWT_ISSUER = 'Institute360';
 const JWT_AUDIENCE = 'Institute360-App';
+
+async function gzipJson(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  if (typeof CompressionStream === 'undefined') return { encoding: 'json', data: new TextDecoder().decode(bytes) };
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < compressed.length; i += 0x8000) binary += String.fromCharCode(...compressed.subarray(i, i + 0x8000));
+  return { encoding: 'gzip-base64', data: btoa(binary) };
+}
+async function gunzipJson(payload) {
+  if (!payload || typeof payload !== 'object') throw new Error('Invalid backup payload');
+  if (payload.encoding !== 'gzip-base64') return payload.data && typeof payload.data === 'string' ? JSON.parse(payload.data) : payload;
+  if (typeof DecompressionStream === 'undefined') throw new Error('Gzip restore is not supported in this runtime');
+  const binary = atob(payload.data);
+  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return JSON.parse(await new Response(stream).text());
+}
+
+// Optional Cloudflare R2 storage keeps large snapshots out of the D1 row-size limit.
+// Bind an R2 bucket as BACKUP_BUCKET in the Worker environment to enable it.
+async function persistBackupPayload(env, packed) {
+  const serialized = JSON.stringify(packed);
+  if (env?.BACKUP_BUCKET && typeof env.BACKUP_BUCKET.put === 'function') {
+    const key = `institute360/snapshots/${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomUUID()}.json`;
+    await env.BACKUP_BUCKET.put(key, serialized, { httpMetadata: { contentType: 'application/json' } });
+    return { encoding: 'r2-object', key };
+  }
+  if (new TextEncoder().encode(serialized).byteLength > 1_900_000) {
+    throw new Error('Backup snapshot exceeds the safe D1 row size. Bind a Cloudflare R2 bucket as BACKUP_BUCKET for large backups.');
+  }
+  return packed;
+}
+
+async function loadBackupPayload(env, stored) {
+  if (!stored || typeof stored !== 'object') throw new Error('Invalid stored backup payload');
+  if (stored.encoding === 'r2-object') {
+    const key = String(stored.key || '');
+    if (!key.startsWith('institute360/snapshots/') || key.includes('..')) throw new Error('Invalid backup object key');
+    if (!env?.BACKUP_BUCKET || typeof env.BACKUP_BUCKET.get !== 'function') throw new Error('This backup is stored in Cloudflare R2. Bind the original bucket as BACKUP_BUCKET before restoring it.');
+    const object = await env.BACKUP_BUCKET.get(key);
+    if (!object) throw new Error('Backup object is missing from Cloudflare R2');
+    const packed = JSON.parse(await object.text());
+    return gunzipJson(packed);
+  }
+  return gunzipJson(stored);
+}
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, name_en TEXT NOT NULL, name_bn TEXT NOT NULL, price_monthly INTEGER NOT NULL DEFAULT 0, price_yearly INTEGER NOT NULL DEFAULT 0, max_students INTEGER NOT NULL DEFAULT 200, max_teachers INTEGER NOT NULL DEFAULT 25, features_en TEXT DEFAULT '', features_bn TEXT DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 1)`,
@@ -527,7 +575,7 @@ async function logStaffActivity(db, instituteId, userObj, action, details, reque
 }
 
 let dbReady = false;
-const CURRENT_SCHEMA_VERSION = 'v137_perf_hardened';
+const CURRENT_SCHEMA_VERSION = 'v138_final_integrity';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
@@ -627,6 +675,64 @@ async function ensureDbInitialized(db, env = {}) {
     `CREATE INDEX IF NOT EXISTS idx_form_subs_form ON custom_form_submissions (form_id, institute_id)`
   ];
   for (const sql of indexes) { try { await db.prepare(sql).run(); } catch {} }
+
+  // Data-integrity guards. Triggers are backwards-compatible with existing rows:
+  // they validate new writes without requiring a risky table-rebuild migration.
+  const integrityTriggers = [
+    `CREATE TRIGGER IF NOT EXISTS trg_fees_student_same_institute_insert BEFORE INSERT ON fees
+      WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Fee student must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_fees_student_same_institute_update BEFORE UPDATE OF student_id, institute_id ON fees
+      WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Fee student must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_marks_refs_same_institute_insert BEFORE INSERT ON marks
+      WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+        OR NOT EXISTS (SELECT 1 FROM exams e WHERE e.id = NEW.exam_id AND e.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Mark student and exam must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_marks_refs_same_institute_update BEFORE UPDATE OF student_id, exam_id, institute_id ON marks
+      WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+        OR NOT EXISTS (SELECT 1 FROM exams e WHERE e.id = NEW.exam_id AND e.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Mark student and exam must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_hifz_student_same_institute_insert BEFORE INSERT ON hifz_progress
+      WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Hifz student must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_hifz_student_same_institute_update BEFORE UPDATE OF student_id, institute_id ON hifz_progress
+      WHEN NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Hifz student must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_payroll_teacher_same_institute_insert BEFORE INSERT ON payroll
+      WHEN NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.teacher_id AND t.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Payroll teacher must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_payroll_teacher_same_institute_update BEFORE UPDATE OF teacher_id, institute_id ON payroll
+      WHEN NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.teacher_id AND t.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Payroll teacher must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_form_submission_refs_same_institute_insert BEFORE INSERT ON custom_form_submissions
+      WHEN NOT EXISTS (SELECT 1 FROM custom_forms f WHERE f.id = NEW.form_id AND f.institute_id = NEW.institute_id)
+        OR (NEW.student_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id))
+      BEGIN SELECT RAISE(ABORT, 'Form and student must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_form_submission_refs_same_institute_update BEFORE UPDATE OF form_id, student_id, institute_id ON custom_form_submissions
+      WHEN NOT EXISTS (SELECT 1 FROM custom_forms f WHERE f.id = NEW.form_id AND f.institute_id = NEW.institute_id)
+        OR (NEW.student_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.student_id AND s.institute_id = NEW.institute_id))
+      BEGIN SELECT RAISE(ABORT, 'Form and student must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_attendance_student_same_institute_insert BEFORE INSERT ON attendance
+      WHEN lower(NEW.target_type) = 'student' AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.target_id AND s.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Attendance student must belong to the same institute'); END`,
+    `DROP TRIGGER IF EXISTS trg_attendance_teacher_same_institute_insert`,
+    `CREATE TRIGGER IF NOT EXISTS trg_attendance_teacher_same_institute_insert BEFORE INSERT ON attendance
+      WHEN lower(NEW.target_type) IN ('teacher','staff')
+        AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.target_id AND t.institute_id = NEW.institute_id)
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = NEW.target_id AND u.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Attendance teacher/staff must belong to the same institute'); END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_attendance_student_same_institute_update BEFORE UPDATE OF target_id, target_type, institute_id ON attendance
+      WHEN lower(NEW.target_type) = 'student' AND NOT EXISTS (SELECT 1 FROM students s WHERE s.id = NEW.target_id AND s.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Attendance student must belong to the same institute'); END`,
+    `DROP TRIGGER IF EXISTS trg_attendance_teacher_same_institute_update`,
+    `CREATE TRIGGER IF NOT EXISTS trg_attendance_teacher_same_institute_update BEFORE UPDATE OF target_id, target_type, institute_id ON attendance
+      WHEN lower(NEW.target_type) IN ('teacher','staff')
+        AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.id = NEW.target_id AND t.institute_id = NEW.institute_id)
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = NEW.target_id AND u.institute_id = NEW.institute_id)
+      BEGIN SELECT RAISE(ABORT, 'Attendance teacher/staff must belong to the same institute'); END`
+  ];
+  for (const sql of integrityTriggers) { try { await db.prepare(sql).run(); } catch (error) { throw new Error(`Database integrity trigger migration failed: ${error?.message || error}`); } }
   try {
     const addonCnt = await db.prepare('SELECT COUNT(*) as c FROM addon_catalog').first();
     if (!addonCnt || Number(addonCnt.c) === 0) {
@@ -830,16 +936,41 @@ async function getAuthUser(request, env) {
 
 async function runAutomaticSnapshot(db, env = {}) {
   await ensureDbInitialized(db, env);
-  const institutes = (await db.prepare('SELECT id, code, name_en, type, status, subscription_end FROM institutes').all()).results;
-  const plans = (await db.prepare('SELECT * FROM plans').all()).results;
-  const payments = (await db.prepare('SELECT * FROM subscription_payments ORDER BY id DESC LIMIT 200').all()).results;
-  const studentsCount = (await db.prepare('SELECT COUNT(*) as c FROM students').first())?.c || 0;
-  const teachersCount = (await db.prepare('SELECT COUNT(*) as c FROM teachers').first())?.c || 0;
-  const feesTotal = (await db.prepare('SELECT COALESCE(SUM(paid_amount),0) as s FROM fees').first())?.s || 0;
-  const summary = `Institutes: ${institutes.length} | Students: ${studentsCount} | Teachers: ${teachersCount} | Fees Paid: BDT ${feesTotal}`;
-  const payload = JSON.stringify({ backed_up_at: new Date().toISOString(), summary, institutes, plans, payments });
-  await db.prepare('INSERT INTO auto_backups (backup_date, summary_text, payload_json) VALUES (?, ?, ?)').bind(todayISO(), summary, payload).run();
-  // Retain latest 14 daily snapshots to keep D1 fast & lean
+  const tableRows = {};
+  const tableNames = (await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()).results.map(x => x.name);
+  let totalRows = 0;
+  for (const table of tableNames) {
+    if (table === 'auto_backups') continue; // Never recursively back up snapshots.
+    const columns = (await db.prepare(`PRAGMA table_info(${table})`).all()).results;
+    if (!columns.length) continue;
+    const rows = [];
+    let offset = 0;
+    while (true) {
+      const page = (await db.prepare(`SELECT * FROM ${table} LIMIT 500 OFFSET ?`).bind(offset).all()).results || [];
+      rows.push(...page);
+      totalRows += page.length;
+      if (page.length < 500) break;
+      offset += 500;
+    }
+    tableRows[table] = rows;
+  }
+  const institutes = tableRows.institutes || [];
+  const studentsCount = (tableRows.students || []).length;
+  const teachersCount = (tableRows.teachers || []).length;
+  const feesTotal = (tableRows.fees || []).reduce((sum, row) => sum + Number(row.paid_amount || 0), 0);
+  const summary = `Institutes: ${institutes.length} | Students: ${studentsCount} | Teachers: ${teachersCount} | Fees Paid: BDT ${feesTotal} | Tables: ${Object.keys(tableRows).length} | Rows: ${totalRows}`;
+  const snapshot = { format: 'Institute360-D1-Snapshot', version: 2, backed_up_at: new Date().toISOString(), summary, tables: tableRows };
+  const packed = await gzipJson(snapshot);
+  const stored = await persistBackupPayload(env, packed);
+  await db.prepare('INSERT INTO auto_backups (backup_date, summary_text, payload_json) VALUES (?, ?, ?)').bind(todayISO(), summary, JSON.stringify(stored)).run();
+  // Keep the newest 14 snapshots and remove expired R2 objects when configured.
+  const expiredBackups = (await db.prepare('SELECT id, payload_json FROM auto_backups WHERE id NOT IN (SELECT id FROM auto_backups ORDER BY id DESC LIMIT 14)').all()).results || [];
+  for (const old of expiredBackups) {
+    try {
+      const pointer = JSON.parse(old.payload_json || '{}');
+      if (pointer.encoding === 'r2-object' && env?.BACKUP_BUCKET?.delete) await env.BACKUP_BUCKET.delete(pointer.key);
+    } catch {}
+  }
   await db.prepare('DELETE FROM auto_backups WHERE id NOT IN (SELECT id FROM auto_backups ORDER BY id DESC LIMIT 14)').run();
   try { await db.prepare('DELETE FROM trash_bin WHERE expires_at < ?').bind(todayISO()).run(); } catch {}
   let expiredCount = 0;
@@ -847,7 +978,7 @@ async function runAutomaticSnapshot(db, env = {}) {
     const expRes = await db.prepare("UPDATE institutes SET status = 'expired' WHERE status IN ('active', 'trial') AND subscription_end != '' AND subscription_end < ?").bind(todayISO()).run();
     expiredCount = Number(expRes?.meta?.changes || 0);
   } catch {}
-  return { backup_date: todayISO(), summary: `${summary} | Auto-Expired: ${expiredCount}`, expired_count: expiredCount };
+  return { backup_date: todayISO(), summary: `${summary} | Auto-Expired: ${expiredCount}`, expired_count: expiredCount, backed_up_tables: Object.keys(tableRows).length, backed_up_rows: totalRows };
 }
 
 export default {
@@ -1814,23 +1945,64 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address, fee_payment_info: inst.fee_payment_info || ('bKash / Nagad: ' + (inst.phone || 'Contact Office')), online_charge_percent: (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db), fee_payment_mode: inst.fee_payment_mode || 'manual', fee_payment_methods: inst.fee_payment_methods || 'bKash,Nagad,Rocket,Bank' }, student: safePublicStudent(student), attendance, fees, marks, hifz, notices, routines, homework });
   }
 
-  // --- SECURE PAYMENT WEBHOOK (HMAC-SHA256 VERIFIED) ---
+  // --- PAYMENT WEBHOOK: signed custom providers OR SSLCommerz server-side validation ---
   if (path === '/api/payments/webhook' && method === 'POST') {
     const rawBody = await request.text();
+    const contentType = String(request.headers.get('Content-Type') || '').toLowerCase();
+    let b = {};
+    try {
+      if (contentType.includes('application/x-www-form-urlencoded')) b = Object.fromEntries(new URLSearchParams(rawBody));
+      else b = JSON.parse(rawBody || '{}');
+    } catch { return jsonRes({ error: 'Invalid payment webhook payload.' }, 400); }
+
     const sig = request.headers.get('X-Webhook-Signature') || request.headers.get('X-Gateway-Signature') || '';
     const secret = env.PAYMENT_WEBHOOK_SECRET || env.PAYMENT_GATEWAY_SECRET || '';
-    if (!secret) return jsonRes({ error: 'Webhook secret not configured on server.' }, 503);
-    const sigOk = await verifyWebhookHmac(rawBody, sig, secret);
-    if (!sigOk) {
-      await logAudit(db, 'webhook', 'system', 'WEBHOOK_INVALID_SIGNATURE', 'Rejected tampered webhook', request);
-      return jsonRes({ error: 'Invalid webhook signature.' }, 401);
+    let verified = false;
+    let verifiedPayment = null;
+
+    if (sig && secret) {
+      verified = await verifyWebhookHmac(rawBody, sig, secret);
+      if (!verified) {
+        await logAudit(db, 'webhook', 'system', 'WEBHOOK_INVALID_SIGNATURE', 'Rejected tampered webhook', request);
+        return jsonRes({ error: 'Invalid webhook signature.' }, 401);
+      }
+    } else if (b.val_id && env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASS) {
+      const validationHost = env.SSLCOMMERZ_SANDBOX === '1' ? 'https://sandbox.sslcommerz.com' : 'https://securepay.sslcommerz.com';
+      const validationUrl = new URL(`${validationHost}/validator/api/validationserverAPI.php`);
+      validationUrl.searchParams.set('val_id', String(b.val_id));
+      validationUrl.searchParams.set('store_id', String(env.SSLCOMMERZ_STORE_ID));
+      validationUrl.searchParams.set('store_passwd', String(env.SSLCOMMERZ_STORE_PASS));
+      validationUrl.searchParams.set('v', '1');
+      validationUrl.searchParams.set('format', 'json');
+      try {
+        const validationResponse = await fetch(validationUrl.toString(), { method: 'GET' });
+        const validation = await validationResponse.json();
+        const providerStatus = String(validation.status || '').toUpperCase();
+        const validStatuses = ['VALID', 'VALIDATED'];
+        const callbackRef = String(b.tran_id || '').trim();
+        const verifiedRef = String(validation.tran_id || '').trim();
+        const validAmount = Number(validation.amount);
+        const callbackAmount = Number(b.amount);
+        if (!validationResponse.ok || !validStatuses.includes(providerStatus) || !callbackRef || callbackRef !== verifiedRef || !Number.isFinite(validAmount) || !Number.isFinite(callbackAmount) || Math.round(validAmount * 100) !== Math.round(callbackAmount * 100) || String(validation.currency || '').toUpperCase() !== 'BDT') {
+          await logAudit(db, 'webhook', 'system', 'SSLCOMMERZ_VALIDATION_FAILED', `Rejected validation for ${callbackRef || 'unknown reference'}`, request);
+          return jsonRes({ error: 'SSLCommerz server-side transaction validation failed.' }, 409);
+        }
+        verified = true;
+        verifiedPayment = validation;
+        b = { ...b, payment_ref: verifiedRef, trx_id: String(validation.bank_tran_id || validation.val_id || b.val_id), amount: validAmount, currency: validation.currency, status: 'paid' };
+      } catch (error) {
+        await logAudit(db, 'webhook', 'system', 'SSLCOMMERZ_VALIDATION_ERROR', String(error?.message || error), request);
+        return jsonRes({ error: 'Unable to validate payment with SSLCommerz.' }, 502);
+      }
     }
-    const b = JSON.parse(rawBody || '{}');
-    const ref = String(b.payment_ref || '').trim();
-    const trx = String(b.trx_id || '').trim();
+    if (!verified) return jsonRes({ error: 'A valid webhook signature or SSLCommerz validation credentials are required.' }, 503);
+
+    const ref = String(b.payment_ref || b.tran_id || '').trim();
+    const trx = String(b.trx_id || b.bank_tran_id || b.val_id || '').trim();
+    const requestedStatus = String(b.status || '').toLowerCase();
+    const nextStatus = verifiedPayment ? 'paid' : requestedStatus;
     const allowedStatuses = ['pending', 'paid', 'failed', 'refunded', 'under_review'];
-    if (!allowedStatuses.includes(String(b.status || '').toLowerCase())) return jsonRes({ error: 'Invalid payment status.' }, 400);
-    const nextStatus = String(b.status).toLowerCase();
+    if (!allowedStatuses.includes(nextStatus)) return jsonRes({ error: 'Invalid payment status.' }, 400);
     const pmt = ref ? await db.prepare('SELECT * FROM payments WHERE payment_ref = ?').bind(ref).first()
                     : (trx ? await db.prepare('SELECT * FROM payments WHERE lower(trx_id) = lower(?)').bind(trx).first() : null);
     if (!pmt) return jsonRes({ error: 'Payment record not found.' }, 404);
@@ -1842,12 +2014,13 @@ async function handleApi(request, env, url, path) {
         return jsonRes({ error: 'Payment amount or transaction ID does not match the pending payment.' }, 409);
       }
       if (b.currency && String(b.currency).toUpperCase() !== 'BDT') return jsonRes({ error: 'Unsupported payment currency.' }, 400);
+      if (pmt.status === 'paid') return jsonRes({ ok: true, payment_ref: pmt.payment_ref, status: 'paid', duplicate: true });
     }
     if (trx && (!pmt.trx_id || pmt.trx_id.toLowerCase() !== trx.toLowerCase())) {
       if (await isDuplicateTrxId(db, trx)) return jsonRes({ error: 'Duplicate Transaction ID rejected.' }, 409);
     }
     await db.prepare('UPDATE payments SET status = ?, trx_id = COALESCE(NULLIF(?, ""), trx_id), gateway_payload = ?, reviewed_by = "webhook", reviewed_at = ? WHERE id = ?')
-      .bind(nextStatus, trx, rawBody.slice(0, 2000), todayISO(), pmt.id).run();
+      .bind(nextStatus, trx, JSON.stringify(verifiedPayment || b).slice(0, 2000), todayISO(), pmt.id).run();
     if (nextStatus === 'paid') {
       const updated = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(pmt.id).first();
       await applyPaymentSideEffectsOnce(db, updated);
@@ -2276,7 +2449,7 @@ async function handleApi(request, env, url, path) {
     }
 
     if (path === '/api/superadmin/backup-now' && method === 'POST') {
-      const res = await runAutomaticSnapshot(db);
+      const res = await runAutomaticSnapshot(db, env);
       await logAudit(db, user.email, user.role, 'MANUAL_BACKUP_SNAPSHOT', res.summary, request);
       return jsonRes({ ok: true, ...res });
     }
@@ -2284,7 +2457,7 @@ async function handleApi(request, env, url, path) {
       const id = Number(path.split('/').pop());
       const row = await db.prepare('SELECT backup_date, payload_json FROM auto_backups WHERE id = ?').bind(id).first();
       if (!row) return jsonRes({ error: 'Snapshot not found' }, 404);
-      return jsonRes({ backup_date: row.backup_date, data: JSON.parse(row.payload_json) });
+      return jsonRes({ backup_date: row.backup_date, data: await loadBackupPayload(env, JSON.parse(row.payload_json)) });
     }
 
     if (path === '/api/superadmin/restore-backup' && method === 'POST') {
@@ -2293,9 +2466,43 @@ async function handleApi(request, env, url, path) {
       if (b.backup_id) {
         const snap = await db.prepare('SELECT payload_json FROM auto_backups WHERE id = ?').bind(Number(b.backup_id)).first();
         if (!snap) return jsonRes({ error: 'Backup snapshot not found.' }, 404);
-        payload = JSON.parse(snap.payload_json);
+        payload = await loadBackupPayload(env, JSON.parse(snap.payload_json));
       }
-      if (!payload || typeof payload !== 'object') return jsonRes({ error: 'Invalid backup payload.' }, 400);
+      if (!payload || typeof payload !== 'object' || payload.format !== 'Institute360-D1-Snapshot' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) {
+        return jsonRes({ error: 'Unsupported or invalid Institute360 snapshot. Create a fresh snapshot and try again.' }, 400);
+      }
+      const tableNames = (await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()).results.map(x => x.name);
+      const existingTables = new Set(tableNames);
+      const restoreEntries = [];
+      let totalRows = 0;
+      const restorePriority = ['plans','institutes','users','students','teachers','exams','custom_forms','attendance','fees','marks','hifz_progress','payroll','custom_form_submissions'];
+      const orderedTables = Object.entries(payload.tables).sort((a, b) => {
+        const ai = restorePriority.indexOf(a[0]), bi = restorePriority.indexOf(b[0]);
+        return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+      });
+      for (const [table, rows] of orderedTables) {
+        if (!/^[a-z_][a-z0-9_]*$/i.test(table) || table === 'auto_backups' || !existingTables.has(table) || !Array.isArray(rows)) continue;
+        totalRows += rows.length;
+        if (totalRows > 100000) return jsonRes({ error: 'Snapshot exceeds the 100,000-row safety limit. Restore in a maintenance window using a segmented export.' }, 413);
+        const columns = (await db.prepare(`PRAGMA table_info("${table}")`).all()).results.map(c => c.name);
+        if (!columns.length) continue;
+        for (const row of rows) {
+          if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+          const keys = Object.keys(row).filter(k => columns.includes(k));
+          if (!keys.length) continue;
+          const sql = `INSERT OR IGNORE INTO "${table}" (${keys.map(k => `"${k}"`).join(',')}) VALUES (${keys.map(() => '?').join(',')})`;
+          const values = keys.map(k => {
+            const value = row[k];
+            return value !== null && typeof value === 'object' ? JSON.stringify(value) : value;
+          });
+          restoreEntries.push(db.prepare(sql).bind(...values));
+        }
+      }
+      let restoredRows = 0;
+      for (let i = 0; i < restoreEntries.length; i += 50) {
+        const batchResults = await db.batch(restoreEntries.slice(i, i + 50));
+        for (const result of batchResults || []) restoredRows += Number(result?.meta?.changes || 0);
+      }
       let restoredPlans = 0, restoredSettings = 0, restoredInsts = 0;
       if (Array.isArray(payload.plans)) {
         for (const p of payload.plans) {
@@ -2321,7 +2528,7 @@ async function handleApi(request, env, url, path) {
         }
       }
       await logAudit(db, user.email, user.role, 'SA_RESTORE_BACKUP', `Plans:${restoredPlans} Settings:${restoredSettings} Insts:${restoredInsts}`, request);
-      return jsonRes({ ok: true, restored: { plans: restoredPlans, settings: restoredSettings, institutes: restoredInsts } });
+      return jsonRes({ ok: true, restored: { plans: restoredPlans, settings: restoredSettings, institutes: restoredInsts, table_rows_attempted: restoredRows } });
     }
 
     if (path === '/api/superadmin/integrity-check' && method === 'GET') {
@@ -3487,50 +3694,48 @@ Message: ${msg.slice(0, 200)}`); } catch {}
   if (path === '/api/tenant/restore-backup' && method === 'POST') {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required to restore backup.' }, 403);
     const b = await request.json();
-    const tables = b.tables || b.data?.tables;
-    if (!tables || typeof tables !== 'object') return jsonRes({ error: 'Invalid Institute360 JSON backup file.' }, 400);
-    let restoredStudents = 0, restoredTeachers = 0, restoredFees = 0;
-    if (Array.isArray(tables.students)) {
-      for (const s of tables.students) {
-        if (!s.name || !s.student_uid) continue;
-        const ex = await db.prepare('SELECT id FROM students WHERE institute_id = ? AND student_uid = ?').bind(instId, String(s.student_uid)).first();
-        if (!ex) {
-          await db.prepare(`INSERT INTO students (institute_id, student_uid, name, father_name, mother_name, guardian_phone, class_name, section, study_group, shift_name, roll_no, gender, dob, blood_group, boarding_type, address, monthly_fee, admission_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .bind(instId, String(s.student_uid), String(s.name), String(s.father_name||''), String(s.mother_name||''), String(s.guardian_phone||''), String(s.class_name||'Class 1'), String(s.section||'A'), String(s.study_group||'General'), String(s.shift_name||'Morning'), String(s.roll_no||'01'), String(s.gender||'Male'), String(s.dob||''), String(s.blood_group||''), String(s.boarding_type||'day'), String(s.address||''), Number(s.monthly_fee||0), String(s.admission_date||todayISO()), String(s.status||'active')).run();
-          restoredStudents++;
-        }
+    const source = b.data && typeof b.data === 'object' ? b.data : b;
+    const tables = source.tables;
+    if (source.format !== 'Institute360-Tenant-Backup' || Number(source.version) < 2 || !tables || typeof tables !== 'object' || Array.isArray(tables)) return jsonRes({ error: 'Unsupported backup. Export a fresh Institute360 tenant backup (version 2) before restoring.' }, 400);
+    const backupCode = String((source.institute || {}).code || '').trim().toUpperCase();
+    if (!backupCode || backupCode !== String(inst?.code || '').trim().toUpperCase()) return jsonRes({ error: 'Backup institute identity is missing or does not match this institute. Restore blocked.' }, 403);
+    const allowed = ['students','teachers','attendance','fees','donations','exams','marks','hifz_progress','payroll','expenses','notices','routines','homework','online_admissions','boarding_rooms','library_books','transport_routes','staff_leaves','staff_activity_logs','payments','support_tickets','custom_forms','custom_form_submissions','institute_addons','trash_bin'];
+    const restoreOrder = allowed;
+    const restored = {};
+    let attempted = 0;
+    const restoreStatements = [];
+    for (const table of restoreOrder) {
+      if (!Array.isArray(tables[table])) continue;
+      if (attempted + tables[table].length > 50000) return jsonRes({ error: 'Tenant backup exceeds the 50,000-row safety limit. Split the export before restoring.' }, 413);
+      const columns = (await db.prepare(`PRAGMA table_info(\"${table}\")`).all()).results.map(c => c.name);
+      if (!columns.includes('institute_id')) continue;
+      for (const row of tables[table]) {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+        const keys = Object.keys(row).filter(k => columns.includes(k) && k !== 'institute_id');
+        if (!keys.length) continue;
+        const insertKeys = ['institute_id', ...keys];
+        const sql = `INSERT OR IGNORE INTO \"${table}\" (${insertKeys.map(k => `\"${k}\"`).join(',')}) VALUES (${insertKeys.map(() => '?').join(',')})`;
+        const values = keys.map(k => row[k] !== null && typeof row[k] === 'object' ? JSON.stringify(row[k]) : row[k]);
+        restoreStatements.push({ table, statement: db.prepare(sql).bind(instId, ...values) });
+        attempted++;
+        if (attempted > 50000) return jsonRes({ error: 'Tenant backup exceeds the 50,000-row safety limit. Split the export before restoring.' }, 413);
       }
     }
-    if (Array.isArray(tables.teachers)) {
-      for (const t of tables.teachers) {
-        if (!t.name || !t.emp_code) continue;
-        const ex = await db.prepare('SELECT id FROM teachers WHERE institute_id = ? AND emp_code = ?').bind(instId, String(t.emp_code)).first();
-        if (!ex) {
-          await db.prepare(`INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, email, basic_salary, joining_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .bind(instId, String(t.emp_code), String(t.name), String(t.designation||'Teacher'), String(t.subject||''), String(t.phone||''), String(t.email||''), Number(t.basic_salary||0), String(t.joining_date||todayISO()), String(t.status||'active')).run();
-          restoredTeachers++;
-        }
-      }
+    for (let i = 0; i < restoreStatements.length; i += 50) {
+      const chunk = restoreStatements.slice(i, i + 50);
+      const results = await db.batch(chunk.map(entry => entry.statement));
+      chunk.forEach((entry, index) => {
+        restored[entry.table] = (restored[entry.table] || 0) + Number(results?.[index]?.meta?.changes || 0);
+      });
     }
-    if (Array.isArray(tables.fees)) {
-      for (const f of tables.fees) {
-        if (!f.receipt_no) continue;
-        const ex = await db.prepare('SELECT id FROM fees WHERE institute_id = ? AND receipt_no = ?').bind(instId, String(f.receipt_no)).first();
-        if (!ex) {
-          await db.prepare(`INSERT INTO fees (institute_id, receipt_no, student_id, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .bind(instId, String(f.receipt_no), Number(f.student_id||0), String(f.fee_type||'tuition'), String(f.month_label||''), Number(f.amount||0), Number(f.paid_amount||0), Number(f.due_amount||0), String(f.method||'Cash'), String(f.status||'paid'), String(f.paid_date||todayISO()), String(f.note||'Restored')).run();
-          restoredFees++;
-        }
-      }
-    }
-    await logAudit(db, user.email, user.role, 'TENANT_BACKUP_RESTORED', `Students:${restoredStudents} Teachers:${restoredTeachers} Fees:${restoredFees}`, request);
-    return jsonRes({ ok: true, restored: { students: restoredStudents, teachers: restoredTeachers, fees: restoredFees } });
+    await logAudit(db, user.email, user.role, 'TENANT_BACKUP_RESTORED', `Rows attempted:${attempted}; ${JSON.stringify(restored)}`, request);
+    return jsonRes({ ok: true, restored, attempted });
   }
 
   if (path === '/api/tenant/export-backup' && method === 'GET') {
     if (user.role !== 'admin' && user.role !== 'superadmin') return jsonRes({ error: 'Admin access required.' }, 403);
-    const tbls = ['students','teachers','attendance','fees','payments','donations','exams','marks','hifz_progress','payroll','expenses','notices','routines','homework','online_admissions','boarding_rooms','library_books','transport_routes','staff_leaves'];
-    const dump = { exported_at: new Date().toISOString(), institute: inst, tables: {} };
+    const tbls = ['students','teachers','attendance','fees','payments','donations','exams','marks','hifz_progress','payroll','expenses','notices','routines','homework','online_admissions','boarding_rooms','library_books','transport_routes','staff_leaves','staff_activity_logs','support_tickets','custom_forms','custom_form_submissions','institute_addons','trash_bin'];
+    const dump = { format: 'Institute360-Tenant-Backup', version: 2, exported_at: new Date().toISOString(), institute: { id: inst?.id, code: inst?.code, name_en: inst?.name_en, name_bn: inst?.name_bn }, tables: {} };
     for (const tb of tbls) {
       try {
         dump.tables[tb] = (await db.prepare(`SELECT * FROM ${tb} WHERE institute_id = ? ORDER BY id DESC`).bind(instId).all()).results;
