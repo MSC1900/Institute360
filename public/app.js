@@ -1748,6 +1748,27 @@
           fc.innerHTML = '';
         }
       }
+      const pubSet = state.pub?.settings || {};
+      if (String(pubSet.maintenance_mode || '0') === '1' && state.user?.role !== 'superadmin' && state.view !== 'secret_admin_login') {
+        const rawWa = (pubSet.support_whatsapp || '+8801935149079').replace(/[^0-9]/g, '');
+        root.innerHTML = `
+          <div style="min-height:80vh;display:flex;align-items:center;justify-content:center;padding:24px;">
+            <div class="card" style="max-width:520px;width:100%;text-align:center;padding:34px 26px;border-top:5px solid var(--amber);">
+              <div style="width:56px;height:56px;border-radius:16px;background:#FEF3C7;color:#B45309;display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;">${ico('settings')}</div>
+              <h2 style="margin:0 0 8px;color:var(--navy);">${state.lang==='bn'?'সিস্টেম মেইনটেন্যান্স চলছে':'System Under Scheduled Maintenance'}</h2>
+              <p style="margin:0 0 14px;color:var(--muted);line-height:1.6;">${esc(pubSet.maintenance_message || (state.lang==='bn'?'নতুন ফিচার আপগ্রেডের কাজ চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।':'We are upgrading Institute360 with new improvements. Please check back shortly.'))}</p>
+              ${pubSet.maintenance_eta ? `<div class="badge badge-amber" style="font-size:0.86rem;padding:6px 14px;margin-bottom:18px;">${state.lang==='bn'?'সম্ভাব্য সময়: ':'Estimated Back Online: '}${esc(pubSet.maintenance_eta)}</div>` : ''}
+              <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:10px;">
+                <a class="btn btn-primary" target="_blank" rel="noopener" href="https://wa.me/${formatBdWaPhone(rawWa)}">${ico('phone')} ${state.lang==='bn'?'WhatsApp সাপোর্ট':'WhatsApp Support'}</a>
+                <button class="btn btn-outline" onclick="location.reload()">${state.lang==='bn'?'রিফ্রেশ করুন':'Refresh Page'}</button>
+              </div>
+              <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--border);">
+                <button type="button" style="background:none;border:none;color:var(--muted);font-size:0.78rem;cursor:pointer;text-decoration:underline;" onclick="openLoginModal()">Super Admin Access</button>
+              </div>
+            </div>
+          </div>`;
+        return;
+      }
       if (state.view === 'superadmin') root.innerHTML = renderSuperAdminView();
       else if (state.view === 'secret_admin_login') root.innerHTML = renderSecretAdminLoginView();
       else if (state.view === 'tenant') root.innerHTML = renderTenantView();
@@ -2428,7 +2449,7 @@
             </table>
           </div>
         `;
-      } else {
+      } else if (state.tab === 'saSettings') {
         body = `
           <div class="panel-header"><h2>${t('saSettings')}</h2></div>
           <form class="card" onsubmit="saveSaSettings(event)">
@@ -2453,13 +2474,120 @@
                 <div class="field" style="grid-column:1/-1;"><label>WhatsApp Webhook / CallMeBot URL (Optional — use {text} for GET or blank for JSON POST)</label><input class="input" name="whatsapp_webhook_url" value="${esc(settings.whatsapp_webhook_url || '')}" placeholder="https://api.callmebot.com/whatsapp.php?phone=8801935149079&amp;text={text}&amp;apikey=YOUR_KEY" /></div>
               </div>
             </div>
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+              <h3 style="margin:0 0 6px;color:var(--navy);">${ico('shield')} ${state.lang==='bn'?'সিস্টেম মেইনটেন্যান্স মোড (Maintenance Mode)':'System Maintenance Mode'}</h3>
+              <p style="margin:0 0 12px;font-size:0.84rem;color:var(--muted);">${state.lang==='bn'?'ON করলে সাধারণ ইউজার ও প্রতিষ্ঠানগুলো মেইনটেন্যান্স স্ক্রিন দেখবে, কিন্তু আপনি (Super Admin) নির্বিঘ্নে কাজ করতে পারবেন।':'When ON, visitors and institutes see a branded Maintenance screen while Super Admin retains full access.'}</p>
+              <div class="form-grid">
+                <div class="field"><label>Maintenance Mode</label><select class="select" name="maintenance_mode"><option value="0" ${String(settings.maintenance_mode||'0')!=='1'?'selected':''}>OFF (Live Production)</option><option value="1" ${String(settings.maintenance_mode||'0')==='1'?'selected':''}>ON (Lock Site for Maintenance)</option></select></div>
+                <div class="field"><label>Estimated Back Online (ETA)</label><input class="input" name="maintenance_eta" value="${esc(settings.maintenance_eta || '')}" placeholder="e.g. Today 11:30 PM BST" /></div>
+                <div class="field" style="grid-column:1/-1;"><label>Maintenance Message</label><input class="input" name="maintenance_message" value="${esc(settings.maintenance_message || '')}" placeholder="We are upgrading servers with new features. Back shortly!" /></div>
+              </div>
+            </div>
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+              <h3 style="margin:0 0 6px;color:var(--navy);">${ico('bell')} ${state.lang==='bn'?'গ্লোবাল অ্যানাউন্সমেন্ট ব্যানার (সব প্রতিষ্ঠানের জন্য)':'Global Broadcast Announcement Banner'}</h3>
+              <div class="form-grid">
+                <div class="field"><label>Banner Style</label><select class="select" name="global_announcement_type"><option value="info" ${(settings.global_announcement_type||'info')==='info'?'selected':''}>Info (Blue)</option><option value="success" ${settings.global_announcement_type==='success'?'selected':''}>Success / New Feature (Green)</option><option value="warning" ${settings.global_announcement_type==='warning'?'selected':''}>Important Alert (Amber)</option></select></div>
+                <div class="field" style="grid-column:span 2;"><label>Announcement Text (Leave blank to hide)</label><input class="input" name="global_announcement" value="${esc(settings.global_announcement || '')}" placeholder="e.g. New Feature Store is now live! Unlock SMS & extra student slots anytime." /></div>
+              </div>
+            </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
               <button class="btn btn-primary" type="submit">${t('save')}</button>
               <button class="btn btn-navy" type="button" onclick="testOwnerAlert()">${ico('bell')} ${state.lang==='bn'?'টেস্ট নোটিফিকেশন পাঠান':'Send Test Alert'}</button>
             </div>
           </form>
         `;
+      } else if (state.tab === 'saStore') {
+        const catalog = state.sa.addonCatalog || [];
+        const orders = state.sa.instituteAddons || [];
+        body = `
+          <div class="panel-header">
+            <h2>${ico('grid')} ${state.lang==='bn'?'ফিচার স্টোর ও অ্যাড-অন কন্ট্রোল':'Feature Store & Paid Add-on Control'}</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-navy btn-sm" onclick="openGrantAddonModal()">+ ${state.lang==='bn'?'প্রতিষ্ঠানকে ফিচার আনলক দিন':'Grant Feature to Institute'}</button>
+              <button class="btn btn-primary btn-sm" onclick="openAddonCatalogModal()">+ ${state.lang==='bn'?'স্টোরে নতুন ফিচার যোগ':'Add Feature to Store'}</button>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:18px;">
+            <h3 style="margin:0 0 10px;color:var(--navy);">${state.lang==='bn'?'প্রতিষ্ঠানগুলোর এক্সট্রা ফিচার অর্ডার ও আনলক তালিকা':'Institute Add-on Orders & Active Unlocks'} (${orders.length})</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Institute</th><th>Feature / Add-on</th><th>Fee &amp; Payment</th><th>Expiry</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>
+                  ${orders.length ? orders.map(o => `
+                    <tr>
+                      <td><strong>${esc(o.institute_name || ('Inst #' + o.institute_id))}</strong><br><small style="color:var(--muted);">${esc(o.institute_code || '')}</small></td>
+                      <td><strong>${esc(state.lang==='bn'?(o.addon_name_bn||o.addon_name_en||o.feature_key):(o.addon_name_en||o.feature_key))}</strong><br><small style="color:var(--muted);">Key: ${esc(o.feature_key)}</small></td>
+                      <td><strong>৳${Number(o.fee_paid || 0).toLocaleString()}</strong><br><small style="color:var(--muted);">${esc(o.payment_method || '')} ${o.trx_id ? '• ' + esc(o.trx_id) : ''}</small></td>
+                      <td>${(() => {
+                        if (!o.expires_at) return '<span class="badge badge-blue">Lifetime</span>';
+                        const dl = Math.ceil((new Date(o.expires_at) - new Date(todayISO())) / 86400000);
+                        return `${esc(o.expires_at)}${o.status==='active' && dl <= 7 ? `<br><span class="badge ${dl<=0?'badge-rose':'badge-amber'}">${dl<=0?'Expired':dl+'d left'}</span>` : ''}`;
+                      })()}</td>
+                      <td><span class="badge ${o.status==='active'?'badge-green':o.status==='pending'?'badge-amber':'badge-rose'}">${esc(o.status)}</span></td>
+                      <td style="white-space:nowrap;">
+                        ${o.status !== 'active' ? `<button class="btn btn-primary btn-sm" onclick="saInstituteAddonAction(${o.id},'approve')">Approve</button>` : ''}
+                        ${o.status === 'active' ? `<button class="btn btn-outline btn-sm" onclick="saInstituteAddonAction(${o.id},'revoke')">Revoke</button>` : ''}
+                        <button class="btn btn-navy btn-sm" title="A4 Add-on Invoice PDF" onclick="printAddonInvoice(${o.id}, true)">${ico('print')} PDF</button>
+                        ${(o.status === 'active' && o.expires_at && o.institute_phone) ? `<button class="btn btn-sm" style="background:#16A34A;color:#fff;" title="Send Expiry WhatsApp Reminder" onclick="sendAddonExpiryWhatsApp(${o.id})">${ico('phone')} WA</button>` : ''}
+                        <button class="btn btn-rose btn-sm" onclick="saInstituteAddonAction(${o.id},'delete')">${ico('trash')}</button>
+                      </td>
+                    </tr>`).join('') : `<tr><td colspan="6" style="text-align:center;color:var(--muted);">No add-on orders or grants yet.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <h3 style="margin:0 0 10px;color:var(--navy);">${state.lang==='bn'?'স্টোর ক্যাটালগ (সব ফিচার)':'Feature Store Catalog'} (${catalog.length})</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Feature Key</th><th>Name</th><th>Billing &amp; Price</th><th>Quota Boost</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>
+                  ${catalog.map(a => `
+                    <tr>
+                      <td><code>${esc(a.feature_key)}</code></td>
+                      <td><strong>${esc(state.lang==='bn'?(a.name_bn||a.name_en):a.name_en)}</strong><br><small style="color:var(--muted);">${esc((state.lang==='bn'?(a.description_bn||a.description_en):a.description_en) || '')}</small></td>
+                      <td><strong>৳${Number(a.price_bdt||0).toLocaleString()}</strong> / ${esc(a.billing_type)}</td>
+                      <td>${(a.quota_students||0) ? `+${a.quota_students} Students ` : ''}${(a.quota_teachers||0) ? `+${a.quota_teachers} Teachers` : (!a.quota_students ? 'Feature Unlock' : '')}</td>
+                      <td><span class="badge ${Number(a.is_active)===1?'badge-green':'badge-slate'}">${Number(a.is_active)===1?'Active':'Hidden'}</span></td>
+                      <td style="white-space:nowrap;">
+                        <button class="btn btn-outline btn-sm" onclick="openAddonCatalogModal(${a.id})">Edit</button>
+                        <button class="btn btn-outline btn-sm" onclick="saToggleAddon(${a.id},'toggle')">${Number(a.is_active)===1?'Hide':'Show'}</button>
+                      </td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      } else if (state.tab === 'saTickets') {
+        const tickets = state.sa.supportTickets || [];
+        body = `
+          <div class="panel-header">
+            <h2>${ico('inbox')} ${state.lang==='bn'?'ইনস্টিটিউট সাপোর্ট টিকিট':'Institute Support Tickets'} (${tickets.length})</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Institute</th><th>Subject &amp; Message</th><th>Status</th><th>Admin Reply</th><th>Action</th></tr></thead>
+              <tbody>
+                ${tickets.length ? tickets.map(tk => `
+                  <tr>
+                    <td><strong>${esc(tk.institute_name || tk.institute_code)}</strong><br><small style="color:var(--muted);">${esc(tk.institute_code)} • ${esc(tk.created_by_email)}</small></td>
+                    <td><span class="badge badge-slate">${esc(tk.category || 'General')}</span> <strong>${esc(tk.subject)}</strong><br><small style="color:var(--muted);">${esc(tk.message)}</small></td>
+                    <td><span class="badge ${tk.status==='resolved'?'badge-green':tk.status==='in_progress'?'badge-blue':'badge-amber'}">${esc(tk.status)}</span></td>
+                    <td><small>${esc(tk.admin_reply || '-')}</small></td>
+                    <td><button class="btn btn-primary btn-sm" onclick="openTicketReplyModal(${tk.id})">${state.lang==='bn'?'রিপ্লাই':'Reply'}</button></td>
+                  </tr>`).join('') : `<tr><td colspan="5" style="text-align:center;color:var(--muted);">No support tickets yet.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `;
       }
+
+      const saMaintAlert = String(settings.maintenance_mode || '0') === '1' ? `
+        <div style="background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;padding:10px 14px;border-radius:10px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong>${ico('shield')} ${state.lang==='bn'?'মেইনটেন্যান্স মোড চালু আছে — সাধারণ ইউজার ও প্রতিষ্ঠানগুলো সাইটে ঢুকতে পারবে না।':'MAINTENANCE MODE IS ACTIVE — Visitors & Institutes see the Maintenance Screen.'}</strong>
+          <button class="btn btn-sm btn-amber" onclick="quickToggleMaintenance(false)">${state.lang==='bn'?'মেইনটেন্যান্স বন্ধ করুন':'Turn OFF Maintenance'}</button>
+        </div>` : '';
 
       return `
         <div class="app-shell">
@@ -2472,11 +2600,13 @@
             <button class="nav-item ${state.tab === 'saInstitutes' ? 'active' : ''}" onclick="setTab('saInstitutes')">${ico('building')} ${t('saInstitutes')}</button>
             <button class="nav-item ${state.tab === 'saPayments' ? 'active' : ''}" onclick="setTab('saPayments')">${ico('cash')} ${t('saPayments')} ${pendingPay ? `<span class="badge badge-amber">${pendingPay}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saPlans' ? 'active' : ''}" onclick="setTab('saPlans')">${ico('grid')} ${t('saPlans')}</button>
+            <button class="nav-item ${state.tab === 'saStore' ? 'active' : ''}" onclick="setTab('saStore')">${ico('plug')} ${state.lang==='bn'?'ফিচার স্টোর':'Feature Store'} ${(state.sa.instituteAddons||[]).filter(x=>x.status==='pending').length ? `<span class="badge badge-amber">${(state.sa.instituteAddons||[]).filter(x=>x.status==='pending').length}</span>` : ''}</button>
+            <button class="nav-item ${state.tab === 'saTickets' ? 'active' : ''}" onclick="setTab('saTickets')">${ico('bell')} ${state.lang==='bn'?'সাপোর্ট টিকিট':'Support Tickets'} ${(state.sa.supportTickets||[]).filter(x=>x.status==='open').length ? `<span class="badge badge-amber">${(state.sa.supportTickets||[]).filter(x=>x.status==='open').length}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saLeads' ? 'active' : ''}" onclick="setTab('saLeads')">${ico('inbox')} ${t('saLeads')} ${(state.sa.leads||[]).filter(l=>l.status==='new').length ? `<span class="badge badge-amber">${(state.sa.leads||[]).filter(l=>l.status==='new').length}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saSecurity' ? 'active' : ''}" onclick="setTab('saSecurity')">${ico('shield')} ${t('saSecurity')}</button>
             <button class="nav-item ${state.tab === 'saSettings' ? 'active' : ''}" onclick="setTab('saSettings')">${ico('settings')} ${t('saSettings')}</button>
           </aside>
-          <main class="main-content">${body}</main>
+          <main class="main-content">${saMaintAlert}${body}</main>
         </div>
       `;
     }
@@ -2515,7 +2645,22 @@
           </div>
         </div>
       ` : '';
-      const subBanner = demoModeBar + `
+      const globalAnnText = String(d.settings?.global_announcement || '').trim();
+      const globalAnnType = d.settings?.global_announcement_type || 'info';
+      const annColors = globalAnnType === 'warning' ? { bg: '#FEF3C7', bd: '#F59E0B', tx: '#92400E' } : (globalAnnType === 'success' ? { bg: '#DCFCE7', bd: '#16A34A', tx: '#166534' } : { bg: '#E0F2FE', bd: '#0284C7', tx: '#075985' });
+      const globalAnnBar = globalAnnText ? `
+        <div style="background:${annColors.bg};border:1px solid ${annColors.bd};color:${annColors.tx};padding:10px 14px;border-radius:10px;margin-bottom:10px;font-size:0.86rem;font-weight:600;display:flex;align-items:center;gap:8px;">
+          ${ico('bell')} <span>${esc(globalAnnText)}</span>
+        </div>` : '';
+      const trialBanner = (inst.status === 'trial' && !isDemoInst) ? `
+        <div style="background:linear-gradient(90deg,#92400E,#D97706);color:#fff;padding:11px 16px;border-radius:12px;margin-bottom:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 4px 14px rgba(180,83,9,0.2);">
+          <div style="font-size:0.88rem;font-weight:600;">
+            <span style="background:rgba(255,255,255,0.2);padding:2px 9px;border-radius:999px;margin-right:8px;font-size:0.74rem;font-weight:700;">FREE TRIAL</span>
+            ${state.lang==='bn' ? `আপনার ফ্রি ট্রায়াল আর ${Math.max(0, daysLeft)} দিন বাকি — নিরবচ্ছিন্ন সেবার জন্য এখনই আপগ্রেড করুন।` : `Your Free Trial ends in ${Math.max(0, daysLeft)} day(s) — Upgrade now to keep all features uninterrupted.`}
+          </div>
+          ${state.user?.role === 'admin' ? `<button class="btn btn-sm" style="background:#fff;color:#92400E;font-weight:700;" onclick="openRenewModal()">${state.lang==='bn'?'এখনই আপগ্রেড করুন':'Upgrade Now'}</button>` : ''}
+        </div>` : '';
+      const subBanner = globalAnnBar + trialBanner + demoModeBar + `
         <div class="sub-banner ${subExpired || inst.status === 'pending' || expiringSoon ? 'warn' : ''}">
           <div>
             <strong>${esc(state.lang === 'bn' ? (inst.name_bn || inst.name_en) : inst.name_en)}</strong>
@@ -2532,7 +2677,8 @@
           ${subBanner}
           ${(() => {
             const curPlan = (d.plans || []).find(p => Number(p.id) === Number(d.institute?.plan_id || 1)) || { name_en: 'Starter', name_bn: 'স্টার্টার', max_students: 250, max_teachers: 25 };
-            const maxS = Number(curPlan.max_students || 250), maxT = Number(curPlan.max_teachers || 25);
+            const maxS = Number(d.effectiveLimits?.max_students || curPlan.max_students || 250);
+            const maxT = Number(d.effectiveLimits?.max_teachers || curPlan.max_teachers || 25);
             const pctS = Math.min(100, Math.round((d.students.length / maxS) * 100));
             const pctT = Math.min(100, Math.round((d.teachers.length / maxT) * 100));
             const colS = pctS >= 95 ? '#DC2626' : (pctS >= 80 ? '#D97706' : '#1B8A2F');
@@ -3523,7 +3669,7 @@
             </table>
           </div>
         `;
-      } else {
+      } else if (state.tab === 'settings') {
         content = `
           ${subBanner}
           <div class="panel-header"><h2>${t('settings')}</h2></div>
@@ -3583,6 +3729,92 @@
             <button class="btn btn-primary" style="margin-top:16px;"> ${t('save')}</button>
           </form>
         `;
+      } else if (state.tab === 'store') {
+        const catalog = d.addonCatalog || [];
+        const myAddons = d.myAddons || [];
+        const curPlan = (d.plans || []).find(p => Number(p.id) === Number(inst.plan_id || 1)) || { code: 'starter' };
+        const pCode = String(curPlan.code || 'starter').toLowerCase();
+        const planIncluded = (fk) => {
+          if (pCode === 'enterprise' && ['sms','admission','payroll','integration','biometric_kiosk'].includes(fk)) return true;
+          if (pCode === 'standard' && ['sms','admission','payroll'].includes(fk)) return true;
+          return false;
+        };
+        content = `
+          ${subBanner}
+          <div class="panel-header">
+            <h2>${ico('plug')} ${state.lang==='bn'?'ফিচার স্টোর ও এক্সট্রা অ্যাড-অন':'Feature Store &amp; Add-on Marketplace'}</h2>
+            <span class="badge badge-blue">${state.lang==='bn'?'নতুন ফিচার এখানেই পাবেন':'Unlock extra features anytime'}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin-bottom:20px;">
+            ${catalog.map(a => {
+              const activeRow = myAddons.find(x => x.feature_key === a.feature_key && x.status === 'active' && (!x.expires_at || x.expires_at >= todayISO()));
+              const pendRow = myAddons.find(x => x.feature_key === a.feature_key && x.status === 'pending');
+              const inc = planIncluded(a.feature_key);
+              const badgeHtml = activeRow
+                ? `<span class="badge badge-green">${state.lang==='bn'?'চালু আছে':'Active Add-on'}${activeRow.expires_at ? ' (' + esc(activeRow.expires_at) + ')' : ''}</span>`
+                : inc
+                  ? `<span class="badge badge-blue">${state.lang==='bn'?'প্যাকেজে অন্তর্ভুক্ত':'Included in Plan'}</span>`
+                  : pendRow
+                    ? `<span class="badge badge-amber">${state.lang==='bn'?'ভেরিফিকেশন পেন্ডিং':'Pending Approval'}</span>`
+                    : `<span class="badge badge-slate">${state.lang==='bn'?'উপলব্ধ':'Available'}</span>`;
+              return `
+                <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;border-top:3px solid ${activeRow||inc?'var(--emerald)':'var(--navy)'};">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+                      <strong style="color:var(--navy);font-size:0.98rem;">${esc(state.lang==='bn'?(a.name_bn||a.name_en):a.name_en)}</strong>
+                      ${badgeHtml}
+                    </div>
+                    <p style="margin:0 0 10px;font-size:0.84rem;color:var(--muted);line-height:1.5;">${esc(state.lang==='bn'?(a.description_bn||a.description_en):a.description_en)}</p>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid var(--border);">
+                    <div><strong style="font-size:1.08rem;color:var(--emerald);">৳${Number(a.price_bdt||0).toLocaleString()}</strong> <small style="color:var(--muted);">/ ${a.billing_type==='one_time'?(state.lang==='bn'?'এককালীন':'One-time'):(a.billing_type==='yearly'?(state.lang==='bn'?'বছর':'Year'):(state.lang==='bn'?'মাস':'Month'))}</small></div>
+                    ${(!activeRow && !inc && !pendRow) ? `<button class="btn btn-primary btn-sm" onclick="openOrderAddonModal(${a.id})">${state.lang==='bn'?'আনলক করুন':'Unlock Feature'}</button>` : (a.category === 'quota' ? `<button class="btn btn-outline btn-sm" onclick="openOrderAddonModal(${a.id})">+ ${state.lang==='bn'?'আরো বাড়ান':'Add More'}</button>` : '')}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+          ${myAddons.length ? `
+          <div class="card">
+            <h3 style="margin:0 0 10px;color:var(--navy);">${state.lang==='bn'?'আমার অ্যাড-অন হিস্ট্রি':'My Add-on Requests &amp; Unlocks'}</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Feature</th><th>Fee</th><th>Payment / TrxID</th><th>Expiry</th><th>Status</th><th>Invoice</th></tr></thead>
+                <tbody>
+                  ${myAddons.map(x => `<tr><td><strong>${esc(state.lang==='bn'?(x.addon_name_bn||x.addon_name_en||x.feature_key):(x.addon_name_en||x.feature_key))}</strong></td><td>৳${Number(x.fee_paid||0).toLocaleString()}</td><td>${esc(x.payment_method||'-')} ${x.trx_id ? '• ' + esc(x.trx_id) : ''}</td><td>${x.expires_at ? esc(x.expires_at) : 'Lifetime'}</td><td><span class="badge ${x.status==='active'?'badge-green':x.status==='pending'?'badge-amber':'badge-rose'}">${esc(x.status)}</span></td><td><button class="btn btn-outline btn-sm" onclick="printAddonInvoice(${x.id}, false)">${ico('print')} PDF</button></td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>` : ''}
+        `;
+      } else if (state.tab === 'support') {
+        const tickets = d.supportTickets || [];
+        content = `
+          ${subBanner}
+          <div class="panel-header">
+            <h2>${ico('bell')} ${state.lang==='bn'?'সাপোর্ট টিকিট ও হেল্প ডেস্ক':'Support Tickets &amp; Help Desk'}</h2>
+          </div>
+          <div class="grid-2">
+            <form class="card" onsubmit="submitSupportTicket(event)" style="display:flex;flex-direction:column;gap:10px;">
+              <h3 style="margin:0;color:var(--navy);">${state.lang==='bn'?'নতুন সাপোর্ট টিকিট পাঠান':'Open a New Support Ticket'}</h3>
+              <div class="field"><label>${state.lang==='bn'?'বিষয় (Category)':'Category'}</label><select class="select" name="category"><option value="Technical Support">Technical Support</option><option value="Billing & Subscription">Billing &amp; Subscription</option><option value="Feature Request">Feature Request</option><option value="General">General</option></select></div>
+              <div class="field"><label>${state.lang==='bn'?'শিরোনাম *':'Subject *'}</label><input class="input" name="subject" required placeholder="${state.lang==='bn'?'সংক্ষেপে সমস্যার শিরোনাম লিখুন':'Brief subject'}" /></div>
+              <div class="field"><label>${state.lang==='bn'?'বিস্তারিত *':'Message *'}</label><textarea class="textarea" name="message" rows="4" required placeholder="${state.lang==='bn'?'আপনার সমস্যা বা অনুরোধ বিস্তারিত লিখুন...':'Describe your question or issue...'}"></textarea></div>
+              <button class="btn btn-primary" type="submit">${state.lang==='bn'?'টিকিট সাবমিট করুন':'Submit Ticket'}</button>
+            </form>
+            <div class="card">
+              <h3 style="margin:0 0 10px;color:var(--navy);">${state.lang==='bn'?'আপনার পূর্ববর্তী টিকিটসমূহ':'Your Tickets'} (${tickets.length})</h3>
+              ${tickets.length ? tickets.map(tk => `
+                <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                    <strong>${esc(tk.subject)}</strong>
+                    <span class="badge ${tk.status==='resolved'?'badge-green':tk.status==='in_progress'?'badge-blue':'badge-amber'}">${esc(tk.status)}</span>
+                  </div>
+                  <div style="font-size:0.82rem;color:var(--muted);margin-bottom:6px;">${esc(tk.message)}</div>
+                  ${tk.admin_reply ? `<div style="background:#F0FDF4;border-left:3px solid var(--emerald);padding:8px 10px;border-radius:6px;font-size:0.83rem;"><strong>Super Admin Reply:</strong> ${esc(tk.admin_reply)}</div>` : `<small style="color:var(--muted);">${state.lang==='bn'?'সুপার অ্যাডমিনের রিপ্লাইয়ের অপেক্ষায়...':'Awaiting Super Admin reply...'}</small>`}
+                </div>`).join('') : `<p style="color:var(--muted);font-size:0.86rem;">${state.lang==='bn'?'এখনও কোনো সাপোর্ট টিকিট পাঠানো হয়নি।':'No support tickets submitted yet.'}</p>`}
+            </div>
+          </div>
+        `;
       }
 
       return `
@@ -3617,6 +3849,8 @@
             ${state.user?.role === 'admin' ? `<div class="nav-group-label">${state.lang === 'bn' ? 'সেটিংস ও সিস্টেম' : 'System & Settings'}</div>` : ''}
             ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'teachers' ? 'active' : ''}" onclick="setTab('teachers')">${ico('teachers')} ${t('teachers')}</button>` : ''}
             ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'integration' ? 'active' : ''}" onclick="setTab('integration')">${ico('plug')} ${t('integration')}</button>` : ''}
+            ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'store' ? 'active' : ''}" onclick="setTab('store')">${ico('grid')} ${state.lang==='bn'?'ফিচার স্টোর':'Feature Store'}</button>` : ''}
+            <button class="nav-item ${state.tab === 'support' ? 'active' : ''}" onclick="setTab('support')">${ico('bell')} ${state.lang==='bn'?'সাপোর্ট / হেল্প':'Support / Help'}</button>
             ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'settings' ? 'active' : ''}" onclick="setTab('settings')">${ico('settings')} ${t('settings')}</button>` : ''}
             ${state.user?.role === 'admin' ? `<button class="nav-item ${state.tab === 'trash' ? 'active' : ''}" onclick="setTab('trash')">${ico('trash')} ${state.lang==='bn'?'রিসাইকেল বিন (৩০ দিন)':'Recycle Bin (30d)'} ${(d.trash||[]).length ? `<span class="badge badge-amber">${(d.trash||[]).length}</span>` : ''}</button>` : ''}
           </aside>
@@ -9000,3 +9234,218 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       }
       render();
     })();
+
+
+    // --- v131: FEATURE STORE, MAINTENANCE MODE & SUPPORT TICKETS ---
+    async function quickToggleMaintenance(enable) {
+      try {
+        await api('/api/superadmin/settings-save', { method: 'POST', body: JSON.stringify({ maintenance_mode: enable ? '1' : '0' }) });
+        toast(enable ? 'Maintenance Mode turned ON.' : 'Maintenance Mode turned OFF — Site is Live!');
+        await loadPublicBootstrap();
+        await loadSuperAdmin();
+      } catch (err) { toast(err.message); }
+    }
+
+    function openAddonCatalogModal(editId = null) {
+      const a = editId ? (state.sa?.addonCatalog || []).find(x => Number(x.id) === Number(editId)) : null;
+      showModal(a ? 'Edit Feature Store Add-on' : 'Add New Feature to Store', `
+        <form onsubmit="saveAddonCatalog(event)" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="form-grid">
+            <div class="field"><label>Feature Key * (e.g. sms, payroll, custom_mod)</label><input class="input" name="feature_key" value="${esc(a?.feature_key || '')}" ${a ? 'readonly' : 'required'} /></div>
+            <div class="field"><label>Category</label><select class="select" name="category"><option value="feature" ${(a?.category||'feature')==='feature'?'selected':''}>Feature</option><option value="quota" ${a?.category==='quota'?'selected':''}>Quota Boost</option><option value="communication" ${a?.category==='communication'?'selected':''}>Communication</option><option value="finance" ${a?.category==='finance'?'selected':''}>Finance</option><option value="branding" ${a?.category==='branding'?'selected':''}>Branding</option></select></div>
+            <div class="field"><label>Name (English) *</label><input class="input" name="name_en" value="${esc(a?.name_en || '')}" required /></div>
+            <div class="field"><label>Name (Bangla)</label><input class="input" name="name_bn" value="${esc(a?.name_bn || '')}" /></div>
+            <div class="field"><label>Billing Type</label><select class="select" name="billing_type"><option value="monthly" ${(a?.billing_type||'monthly')==='monthly'?'selected':''}>Monthly</option><option value="yearly" ${a?.billing_type==='yearly'?'selected':''}>Yearly</option><option value="one_time" ${a?.billing_type==='one_time'?'selected':''}>One-time</option></select></div>
+            <div class="field"><label>Price (BDT) *</label><input class="input" type="number" min="0" name="price_bdt" value="${esc(a?.price_bdt ?? 500)}" required /></div>
+            <div class="field"><label>Extra Students Quota (0 if N/A)</label><input class="input" type="number" min="0" name="quota_students" value="${esc(a?.quota_students ?? 0)}" /></div>
+            <div class="field"><label>Extra Teachers Quota (0 if N/A)</label><input class="input" type="number" min="0" name="quota_teachers" value="${esc(a?.quota_teachers ?? 0)}" /></div>
+            <div class="field" style="grid-column:1/-1;"><label>Description (English)</label><input class="input" name="description_en" value="${esc(a?.description_en || '')}" /></div>
+            <div class="field" style="grid-column:1/-1;"><label>Description (Bangla)</label><input class="input" name="description_bn" value="${esc(a?.description_bn || '')}" /></div>
+          </div>
+          <button class="btn btn-primary" type="submit">Save to Feature Store</button>
+        </form>
+      `);
+    }
+
+    async function saveAddonCatalog(e) {
+      e.preventDefault();
+      try {
+        await api('/api/superadmin/addons', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        closeModal(); toast('Feature Store catalog saved!'); await loadSuperAdmin();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function saToggleAddon(id, action) {
+      try {
+        await api('/api/superadmin/addons/toggle', { method: 'POST', body: JSON.stringify({ id, action }) });
+        toast('Feature Store updated.'); await loadSuperAdmin();
+      } catch (err) { toast(err.message); }
+    }
+
+    function openGrantAddonModal() {
+      const insts = state.sa?.institutes || [];
+      const catalog = state.sa?.addonCatalog || [];
+      showModal('Grant Extra Feature to Institute', `
+        <form onsubmit="submitGrantAddon(event)" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="field"><label>Select Institute *</label><select class="select" name="institute_id" required>${insts.map(i => `<option value="${i.id}">${esc(i.name_en)} (${esc(i.code)})</option>`).join('')}</select></div>
+          <div class="field"><label>Select Feature / Add-on *</label><select class="select" name="addon_id" required>${catalog.map(a => `<option value="${a.id}">${esc(a.name_en)} — ৳${a.price_bdt}/${a.billing_type}</option>`).join('')}</select></div>
+          <div class="form-grid">
+            <div class="field"><label>Agreed Fee (BDT)</label><input class="input" type="number" min="0" name="fee_paid" value="500" /></div>
+            <div class="field"><label>Expiry Date (Blank = Lifetime)</label><input class="input" type="date" name="expires_at" /></div>
+          </div>
+          <div class="field"><label>Payment Ref / Note</label><input class="input" name="note" placeholder="e.g. Paid via bKash / Special permission" /></div>
+          <button class="btn btn-primary" type="submit">Unlock Feature Now</button>
+        </form>
+      `);
+    }
+
+    async function submitGrantAddon(e) {
+      e.preventDefault();
+      try {
+        await api('/api/superadmin/institute-addons/grant', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        closeModal(); toast('Extra feature unlocked for institute!'); await loadSuperAdmin();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function saInstituteAddonAction(id, action) {
+      try {
+        await api('/api/superadmin/institute-addons/action', { method: 'POST', body: JSON.stringify({ id, action }) });
+        toast('Add-on status updated!'); await loadSuperAdmin();
+      } catch (err) { toast(err.message); }
+    }
+
+    function openOrderAddonModal(addonId) {
+      const a = (state.tenant?.addonCatalog || []).find(x => Number(x.id) === Number(addonId));
+      if (!a) return;
+      const s = state.tenant?.settings || {};
+      showModal(state.lang==='bn' ? `অ্যাড-অন আনলক: ${a.name_bn || a.name_en}` : `Unlock Add-on: ${a.name_en}`, `
+        <form onsubmit="submitOrderAddon(event)" style="display:flex;flex-direction:column;gap:10px;">
+          <input type="hidden" name="addon_id" value="${a.id}" />
+          <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:12px;font-size:0.86rem;">
+            <div><strong>${esc(state.lang==='bn'?(a.name_bn||a.name_en):a.name_en)}</strong> — <strong style="color:var(--emerald);">৳${Number(a.price_bdt||0).toLocaleString()}</strong> (${esc(a.billing_type)})</div>
+            <div style="margin-top:6px;color:var(--muted);">bKash: <strong>${esc(s.bkash_number || '-')}</strong> • Nagad: <strong>${esc(s.nagad_number || '-')}</strong></div>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>Payment Method</label><select class="select" name="payment_method"><option value="bKash">bKash</option><option value="Nagad">Nagad</option><option value="Rocket">Rocket</option><option value="Bank">Bank Transfer</option></select></div>
+            <div class="field"><label>Transaction ID (TrxID)</label><input class="input" name="trx_id" placeholder="e.g. BKS847291" /></div>
+          </div>
+          <div class="field"><label>Note (Optional)</label><input class="input" name="note" placeholder="Any extra note for Super Admin..." /></div>
+          <button class="btn btn-primary" type="submit">${state.lang==='bn'?'রিকোয়েস্ট পাঠান':'Submit Unlock Request'}</button>
+        </form>
+      `);
+    }
+
+    async function submitOrderAddon(e) {
+      e.preventDefault();
+      try {
+        const res = await api('/api/tenant/addons/request', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        closeModal(); toast(res.message || 'Add-on request submitted!'); await loadTenant();
+      } catch (err) { toast(err.message); }
+    }
+
+    async function submitSupportTicket(e) {
+      e.preventDefault();
+      try {
+        await api('/api/tenant/tickets', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        e.target.reset(); toast(state.lang==='bn'?'সাপোর্ট টিকিট পাঠানো হয়েছে!':'Support ticket submitted!'); await loadTenant();
+      } catch (err) { toast(err.message); }
+    }
+
+    function openTicketReplyModal(tid) {
+      const tk = (state.sa?.supportTickets || []).find(x => Number(x.id) === Number(tid));
+      if (!tk) return;
+      showModal(`Reply Ticket #${tk.id}`, `
+        <form onsubmit="submitTicketReply(event)" style="display:flex;flex-direction:column;gap:10px;">
+          <input type="hidden" name="id" value="${tk.id}" />
+          <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:10px;font-size:0.85rem;">
+            <strong>${esc(tk.subject)}</strong> (${esc(tk.institute_code)})<br>${esc(tk.message)}
+          </div>
+          <div class="field"><label>Status</label><select class="select" name="status"><option value="in_progress" ${tk.status==='in_progress'?'selected':''}>In Progress</option><option value="resolved" selected>Resolved</option><option value="open" ${tk.status==='open'?'selected':''}>Open</option></select></div>
+          <div class="field"><label>Reply Message *</label><textarea class="textarea" name="admin_reply" rows="3" required>${esc(tk.admin_reply || '')}</textarea></div>
+          <button class="btn btn-primary" type="submit">Send Reply</button>
+        </form>
+      `);
+    }
+
+    async function submitTicketReply(e) {
+      e.preventDefault();
+      try {
+        await api('/api/superadmin/tickets/reply', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        closeModal(); toast('Ticket reply saved!'); await loadSuperAdmin();
+      } catch (err) { toast(err.message); }
+    }
+    // --- v132: A4 ADD-ON INVOICE PDF & AUTO-EXPIRY WHATSAPP REMINDER ---
+    function printAddonInvoice(orderId, isSa) {
+      const list = isSa ? (state.sa?.instituteAddons || []) : (state.tenant?.myAddons || []);
+      const o = list.find(x => Number(x.id) === Number(orderId));
+      if (!o) return toast('Add-on record not found.');
+      const instName = isSa ? (o.institute_name || ('Institute #' + o.institute_id)) : (state.tenant?.institute?.name_en || '');
+      const instCode = isSa ? (o.institute_code || '') : (state.tenant?.institute?.code || '');
+      const instPhone = isSa ? (o.institute_phone || '') : (state.tenant?.institute?.phone || '');
+      const invNo = `ADD-${String(o.id).padStart(5, '0')}`;
+      const addonTitle = o.addon_name_en || o.feature_key;
+      const html = `
+        <div style="max-width:720px;margin:0 auto;border:2px solid #0A2647;border-radius:12px;padding:28px;font-family:sans-serif;color:#0F172A;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0A2647;padding-bottom:14px;margin-bottom:18px;">
+            <div>
+              <h1 style="margin:0;color:#0A2647;font-size:24px;">Institute360</h1>
+              <div style="color:#1B8A2F;font-weight:700;font-size:13px;">Cloud Education SaaS • Feature Store Billing</div>
+              <div style="font-size:12px;color:#475569;margin-top:3px;">WhatsApp Support: +880 1935-149079</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="display:inline-block;background:#0A2647;color:#fff;padding:5px 14px;border-radius:999px;font-size:12px;font-weight:700;">ADD-ON INVOICE</div>
+              <div style="margin-top:8px;font-size:13px;"><strong>Invoice No:</strong> ${esc(invNo)}</div>
+              <div style="font-size:12px;color:#475569;"><strong>Date:</strong> ${esc((o.starts_at || o.created_at || todayISO()).slice(0, 10))}</div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:16px;margin-bottom:18px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:12px 14px;font-size:13px;">
+            <div>
+              <div style="font-size:11px;color:#64748B;text-transform:uppercase;font-weight:700;">Billed To</div>
+              <div style="font-weight:700;font-size:15px;color:#0A2647;margin-top:2px;">${esc(instName)}</div>
+              <div>Code: <strong>${esc(instCode)}</strong>${instPhone ? ' • Phone: ' + esc(instPhone) : ''}</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:11px;color:#64748B;text-transform:uppercase;font-weight:700;">Status &amp; Validity</div>
+              <div style="margin-top:4px;font-weight:700;color:${o.status==='active'?'#15803D':'#D97706'};text-transform:uppercase;">${esc(o.status)}</div>
+              <div style="font-size:12px;margin-top:2px;">Valid Until: <strong>${o.expires_at ? esc(o.expires_at) : 'Lifetime'}</strong></div>
+            </div>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:13.5px;margin-bottom:18px;" border="1" bordercolor="#CBD5E1">
+            <thead>
+              <tr style="background:#0A2647;color:#fff;">
+                <th style="padding:10px;text-align:left;">Feature / Add-on Description</th>
+                <th style="padding:10px;text-align:left;">Payment Details</th>
+                <th style="padding:10px;text-align:right;">Amount (BDT)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style="padding:10px;"><strong>${esc(addonTitle)}</strong><br><small style="color:#475569;">Feature Key: ${esc(o.feature_key)}${o.note ? ' • ' + esc(o.note) : ''}</small></td>
+                <td style="padding:10px;">${esc(o.payment_method || 'Direct')}${o.trx_id ? '<br><small>TrxID: ' + esc(o.trx_id) + '</small>' : ''}</td>
+                <td style="padding:10px;text-align:right;font-weight:700;">৳${Number(o.fee_paid || 0).toLocaleString()}</td>
+              </tr>
+              <tr style="background:#ECFDF5;font-weight:700;">
+                <td colspan="2" style="padding:10px;color:#15803D;">Total Payable / Paid</td>
+                <td style="padding:10px;text-align:right;color:#15803D;font-size:15px;">৳${Number(o.fee_paid || 0).toLocaleString()}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:34px;font-size:12px;color:#475569;">
+            <div>Computer-generated official Feature Store invoice.<br>Thank you for choosing Institute360.</div>
+            <div style="border-top:1px solid #64748B;padding-top:6px;width:180px;text-align:center;">Authorized Billing Signature</div>
+          </div>
+        </div>`;
+      printHtml(html, '@page { size: A4 portrait; margin: 14mm; }');
+    }
+
+    function sendAddonExpiryWhatsApp(orderId) {
+      const o = (state.sa?.instituteAddons || []).find(x => Number(x.id) === Number(orderId));
+      if (!o || !o.institute_phone) return toast('Institute phone number not available.');
+      const dl = o.expires_at ? Math.ceil((new Date(o.expires_at) - new Date(todayISO())) / 86400000) : 999;
+      const addonName = o.addon_name_bn || o.addon_name_en || o.feature_key;
+      const statusTxt = dl <= 0 ? 'ইতিমধ্যে মেয়াদ শেষ হয়ে গেছে' : `আর মাত্র ${dl} দিন বাকি আছে (${o.expires_at})`;
+      const msg = `আসসালামু আলাইকুম ${o.institute_name || ''} (${o.institute_code || ''}),\n\nInstitute360-এ আপনার চালু থাকা এক্সট্রা ফিচার "${addonName}"-এর মেয়াদ ${statusTxt}।\nনবায়ন ফি: ৳${Number(o.fee_paid || o.catalog_price || 0).toLocaleString()}।\nনিরবচ্ছিন্ন সেবার জন্য অনুগ্রহ করে Feature Store থেকে রিনিউ করুন অথবা এই নম্বরে যোগাযোগ করুন।\n\nধন্যবাদ — Institute360 Team`;
+      window.open(`https://wa.me/${formatBdWaPhone(o.institute_phone)}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
+
+    
