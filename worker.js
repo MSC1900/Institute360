@@ -370,6 +370,40 @@ async function checkLicenseActive(db, inst) {
   return { ok: true };
 }
 
+async function getMaintenanceState(db) {
+  try {
+    const rows = (await db.prepare("SELECT key, value FROM settings WHERE key IN ('maintenance_mode','maintenance_message','maintenance_eta')").all()).results || [];
+    const m = Object.fromEntries(rows.map(r => [r.key, r.value]));
+    return {
+      active: String(m.maintenance_mode || '0') === '1',
+      message: m.maintenance_message || 'System is under scheduled maintenance. We will be back online shortly.',
+      eta: m.maintenance_eta || ''
+    };
+  } catch { return { active: false, message: '', eta: '' }; }
+}
+
+async function getActiveInstituteAddons(db, instId) {
+  if (!instId) return [];
+  const today = todayISO();
+  const rows = (await db.prepare(`SELECT ia.*, ac.name_en, ac.name_bn, ac.quota_students, ac.quota_teachers, ac.category FROM institute_addons ia LEFT JOIN addon_catalog ac ON ia.addon_id = ac.id WHERE ia.institute_id = ? AND ia.status = 'active' AND (ia.expires_at = '' OR ia.expires_at >= ?)`).bind(instId, today).all()).results || [];
+  return rows;
+}
+
+async function getEffectiveLimits(db, inst) {
+  const plan = await getInstitutePlan(db, inst);
+  const addons = await getActiveInstituteAddons(db, inst?.id);
+  const extraS = addons.reduce((a, b) => a + Number(b.quota_students || 0), 0);
+  const extraT = addons.reduce((a, b) => a + Number(b.quota_teachers || 0), 0);
+  return {
+    plan,
+    extra_students: extraS,
+    extra_teachers: extraT,
+    max_students: Number(plan.max_students || 250) + extraS,
+    max_teachers: Number(plan.max_teachers || 25) + extraT,
+    active_addons: addons
+  };
+}
+
 async function getInstitutePlan(db, inst) {
   const p = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(inst?.plan_id || 1)).first();
   return p || { id: 1, code: 'starter', name_en: 'Starter', max_students: 250, max_teachers: 25 };
@@ -382,17 +416,21 @@ async function checkPlanFeature(db, inst, featureKey, userRole = '') {
   const code = String(plan.code || 'starter').toLowerCase();
   if (inst.status === 'trial') return { ok: true, plan };
   if (code === 'enterprise') return { ok: true, plan };
+  try {
+    const unlocked = await db.prepare(`SELECT id FROM institute_addons WHERE institute_id = ? AND feature_key = ? AND status = 'active' AND (expires_at = '' OR expires_at >= ?) LIMIT 1`).bind(inst.id, featureKey, todayISO()).first();
+    if (unlocked) return { ok: true, plan, via_addon: true };
+  } catch {}
   if (code === 'standard') {
     if (featureKey === 'integration') {
-      return { ok: false, error: 'API Integration & Custom Domain requires the Unlimited Pro plan. Please upgrade your plan.', required_plan: 'Unlimited Pro', upgrade_required: true };
+      return { ok: false, error: 'API Integration & Custom Domain requires the Unlimited Pro plan or the API Integration Add-on from Feature Store.', required_plan: 'Unlimited Pro', upgrade_required: true };
     }
     return { ok: true, plan };
   }
   const restricted = {
-    payroll: 'Accounting & Bulk Payroll requires the Standard or Unlimited Pro plan. Please upgrade your plan.',
-    admission: 'Online Admission requires the Standard or Unlimited Pro plan. Please upgrade your plan.',
-    sms: 'SMS & WhatsApp Integration requires the Standard or Unlimited Pro plan. Please upgrade your plan.',
-    integration: 'API Integration requires the Unlimited Pro plan. Please upgrade your plan.'
+    payroll: 'Accounting & Bulk Payroll requires the Standard plan or the Payroll Add-on from Feature Store.',
+    admission: 'Online Admission requires the Standard plan or the Online Admission Add-on from Feature Store.',
+    sms: 'SMS & WhatsApp Integration requires the Standard plan or the SMS Add-on from Feature Store.',
+    integration: 'API Integration requires the Unlimited Pro plan or the API Integration Add-on from Feature Store.'
   };
   if (restricted[featureKey]) {
     return { ok: false, error: restricted[featureKey], required_plan: featureKey === 'integration' ? 'Unlimited Pro' : 'Standard', upgrade_required: true };
@@ -555,9 +593,33 @@ async function ensureDbInitialized(db, env = {}) {
     `CREATE INDEX IF NOT EXISTS idx_trash_inst ON trash_bin (institute_id, expires_at DESC)`,
     `CREATE TABLE IF NOT EXISTS promo_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, discount_type TEXT NOT NULL DEFAULT 'percent', discount_value REAL NOT NULL DEFAULT 10, max_uses INTEGER NOT NULL DEFAULT 0, used_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT DEFAULT '', note TEXT DEFAULT '', partner_name TEXT DEFAULT '', commission_percent REAL NOT NULL DEFAULT 0, applicable_plan TEXT DEFAULT 'ALL', is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT (datetime('now')))`,
     `CREATE INDEX IF NOT EXISTS idx_promo_code ON promo_codes (code, is_active)`,
-    `CREATE TABLE IF NOT EXISTS partner_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, promo_id INTEGER NOT NULL, promo_code TEXT NOT NULL, partner_name TEXT DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', paid_date TEXT NOT NULL, paid_by TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`
+    `CREATE TABLE IF NOT EXISTS partner_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, promo_id INTEGER NOT NULL, promo_code TEXT NOT NULL, partner_name TEXT DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', paid_date TEXT NOT NULL, paid_by TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE TABLE IF NOT EXISTS addon_catalog (id INTEGER PRIMARY KEY AUTOINCREMENT, feature_key TEXT UNIQUE NOT NULL, name_en TEXT NOT NULL, name_bn TEXT DEFAULT '', description_en TEXT DEFAULT '', description_bn TEXT DEFAULT '', category TEXT DEFAULT 'feature', billing_type TEXT NOT NULL DEFAULT 'monthly', price_bdt INTEGER NOT NULL DEFAULT 500, quota_students INTEGER NOT NULL DEFAULT 0, quota_teachers INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 10, created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE TABLE IF NOT EXISTS institute_addons (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, addon_id INTEGER NOT NULL, feature_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', fee_paid INTEGER NOT NULL DEFAULT 0, payment_method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', granted_by TEXT DEFAULT '', starts_at TEXT DEFAULT '', expires_at TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE INDEX IF NOT EXISTS idx_inst_addons ON institute_addons (institute_id, feature_key, status)`,
+    `CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, institute_code TEXT DEFAULT '', institute_name TEXT DEFAULT '', created_by_email TEXT DEFAULT '', subject TEXT NOT NULL, category TEXT DEFAULT 'General', message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT DEFAULT '', replied_by TEXT DEFAULT '', replied_at TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE INDEX IF NOT EXISTS idx_tickets_inst ON support_tickets (institute_id, status)`
   ];
   for (const sql of indexes) { try { await db.prepare(sql).run(); } catch {} }
+  try {
+    const addonCnt = await db.prepare('SELECT COUNT(*) as c FROM addon_catalog').first();
+    if (!addonCnt || Number(addonCnt.c) === 0) {
+      const seedAddons = [
+        ['sms', 'SMS & WhatsApp Gateway', 'এসএমএস ও WhatsApp গেটওয়ে', 'Send bulk attendance, fee due & result SMS via BulkSMSBD or GreenWeb.', 'হাজিরা, বকেয়া ফি ও ফলাফলের বাল্ক SMS পাঠান BulkSMSBD বা GreenWeb দিয়ে।', 'communication', 'monthly', 500, 0, 0, 1],
+        ['admission', 'Online Admission Portal', 'অনলাইন ভর্তি পোর্টাল', 'Accept online student admission forms with auto-approval into Student Registry.', 'ওয়েবসাইট থেকে অনলাইন ভর্তি আবেদন গ্রহণ ও ১ ক্লিকে অ্যাপ্রুভ করুন।', 'academic', 'monthly', 600, 0, 0, 2],
+        ['payroll', 'Accounting & Bulk Payroll', 'অ্যাকাউন্টিং ও বাল্ক পেরোল', 'Automated teacher salary generation, payslips, and full expense accounting.', 'শিক্ষকদের অটো বেতন শিট, পে-স্লিপ ও আয়-ব্যয়ের সম্পূর্ণ হিসাব।', 'finance', 'monthly', 700, 0, 0, 3],
+        ['integration', 'API Integration & Custom Domain', 'API ইন্টিগ্রেশন ও কাস্টম ডোমেইন', 'Embed live notices/results on your own website and connect custom domain.', 'নিজস্ব ওয়েবসাইটে লাইভ নোটিশ/রেজাল্ট এমবেড ও কাস্টম ডোমেইন সংযোগ।', 'integration', 'monthly', 1200, 0, 0, 4],
+        ['biometric_kiosk', 'Biometric / QR Gate Kiosk Pro', 'বায়োমেট্রিক ও QR গেট কিয়স্ক প্রো', 'Connect ZKTeco biometric devices & continuous QR/Face gate attendance.', 'ZKTeco বায়োমেট্রিক ডিভাইস এবং অটো QR/ফেস গেট হাজিরা সংযোগ।', 'attendance', 'monthly', 800, 0, 0, 5],
+        ['extra_students_250', 'Extra +250 Students Quota', 'অতিরিক্ত +২৫০ শিক্ষার্থী কোটা', 'Increase your active plan student limit by 250 additional students.', 'প্যাকেজ আপগ্রেড ছাড়াই অতিরিক্ত ২৫০ জন শিক্ষার্থী যুক্ত করার সুবিধা।', 'quota', 'monthly', 400, 250, 0, 6],
+        ['extra_teachers_25', 'Extra +25 Teachers Quota', 'অতিরিক্ত +২৫ শিক্ষক/স্টাফ কোটা', 'Increase your active plan teacher & staff limit by 25 additional slots.', 'প্যাকেজ আপগ্রেড ছাড়াই অতিরিক্ত ২৫ জন শিক্ষক ও স্টাফ যুক্ত করুন।', 'quota', 'monthly', 300, 0, 25, 7],
+        ['white_label', 'White-Label Branding', 'হোয়াইট-লেবেল ব্র্যান্ডিং', 'Remove Institute360 footer watermark from printable PDFs, receipts & microsite.', 'প্রিন্ট রসিদ, সার্টিফিকেট ও মাইক্রোসাইট থেকে Institute360 ওয়াটারমার্ক সরান।', 'branding', 'one_time', 2500, 0, 0, 8]
+      ];
+      for (const a of seedAddons) {
+        await db.prepare(`INSERT OR IGNORE INTO addon_catalog (feature_key, name_en, name_bn, description_en, description_bn, category, billing_type, price_bdt, quota_students, quota_teachers, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(...a).run();
+      }
+    }
+  } catch {}
   try { await db.prepare("INSERT OR IGNORE INTO schema_migrations (version) VALUES ('v101_enterprise_5phase')").run(); } catch {}
 
   const existingPlans = await db.prepare('SELECT COUNT(*) as c FROM plans').first();
@@ -1424,6 +1486,12 @@ async function handleApi(request, env, url, path) {
         return jsonRes({ error: 'Invalid 6-digit 2FA or recovery code. Please try again.' }, 401);
       }
     }
+    if (user.role !== 'superadmin') {
+      const mState = await getMaintenanceState(db);
+      if (mState.active) {
+        return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
+      }
+    }
     await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(rlKey).run();
     let institute = null;
     if (user.institute_id) institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(user.institute_id).first();
@@ -1443,6 +1511,8 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/auth/signup-institute' && method === 'POST') {
+    const mState = await getMaintenanceState(db);
+    if (mState.active) return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
     const b = await request.json();
     const email = String(b.email || '').trim().toLowerCase();
     if (!email || !b.password || !b.name_en) return jsonRes({ error: 'Institution name, email, and password are required.' }, 400);
@@ -2044,7 +2114,10 @@ async function handleApi(request, env, url, path) {
         const dueCommission = Math.max(0, earnedCommission - paidCommission);
         return { ...pc, sales_count: matched.length, approved_sales: approvedSales, pending_sales: pendingSales, earned_commission: earnedCommission, paid_commission: paidCommission, due_commission: dueCommission };
       });
-      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups, promoCodes, partnerPayouts });
+      const addonCatalog = (await db.prepare('SELECT * FROM addon_catalog ORDER BY sort_order ASC, id ASC').all()).results || [];
+      const instituteAddons = (await db.prepare(`SELECT ia.*, i.name_en as institute_name, i.code as institute_code, i.phone as institute_phone, i.email as institute_email, ac.name_en as addon_name_en, ac.name_bn as addon_name_bn, ac.billing_type, ac.price_bdt as catalog_price FROM institute_addons ia LEFT JOIN institutes i ON ia.institute_id = i.id LEFT JOIN addon_catalog ac ON ia.addon_id = ac.id ORDER BY ia.id DESC LIMIT 200`).all()).results || [];
+      const supportTickets = (await db.prepare('SELECT * FROM support_tickets ORDER BY CASE status WHEN "open" THEN 0 WHEN "in_progress" THEN 1 ELSE 2 END, id DESC LIMIT 200').all()).results || [];
+      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups, promoCodes, partnerPayouts, addonCatalog, instituteAddons, supportTickets });
     }
 
     if (path === '/api/superadmin/institute-action' && method === 'POST') {
@@ -2259,15 +2332,100 @@ async function handleApi(request, env, url, path) {
       await logAudit(db, user.email, user.role, 'PARTNER_COMMISSION_PAID', `${pc.code} (${pc.partner_name || 'Partner'}) | ৳${amt} via ${b.method || 'bKash'}`, request);
       return jsonRes({ ok: true });
     }
+
+    if (path === '/api/superadmin/addons' && method === 'POST') {
+      const b = await request.json();
+      const fKey = String(b.feature_key || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+      if (fKey.length < 2 || !String(b.name_en || '').trim()) return jsonRes({ error: 'Feature key and English name are required.' }, 400);
+      const bType = ['monthly', 'yearly', 'one_time'].includes(b.billing_type) ? b.billing_type : 'monthly';
+      const price = Math.max(0, Math.round(Number(b.price_bdt || 0)));
+      const qS = Math.max(0, Math.round(Number(b.quota_students || 0)));
+      const qT = Math.max(0, Math.round(Number(b.quota_teachers || 0)));
+      await db.prepare(`INSERT INTO addon_catalog (feature_key, name_en, name_bn, description_en, description_bn, category, billing_type, price_bdt, quota_students, quota_teachers, is_active, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?) ON CONFLICT(feature_key) DO UPDATE SET name_en=excluded.name_en, name_bn=excluded.name_bn, description_en=excluded.description_en, description_bn=excluded.description_bn, category=excluded.category, billing_type=excluded.billing_type, price_bdt=excluded.price_bdt, quota_students=excluded.quota_students, quota_teachers=excluded.quota_teachers, is_active=1`)
+        .bind(fKey, String(b.name_en).trim(), String(b.name_bn || '').trim(), String(b.description_en || '').trim(), String(b.description_bn || '').trim(), String(b.category || 'feature').trim(), bType, price, qS, qT, Number(b.sort_order || 20)).run();
+      await logAudit(db, user.email, user.role, 'ADDON_CATALOG_SAVED', `${fKey} | ৳${price} (${bType})`, request);
+      return jsonRes({ ok: true, feature_key: fKey });
+    }
+
+    if (path === '/api/superadmin/addons/toggle' && method === 'POST') {
+      const b = await request.json();
+      const id = Number(b.id);
+      if (b.action === 'delete') {
+        await db.prepare('DELETE FROM addon_catalog WHERE id = ?').bind(id).run();
+      } else {
+        await db.prepare('UPDATE addon_catalog SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?').bind(id).run();
+      }
+      await logAudit(db, user.email, user.role, 'ADDON_CATALOG_UPDATED', `Addon #${id} (${b.action || 'toggle'})`, request);
+      return jsonRes({ ok: true });
+    }
+
+    if (path === '/api/superadmin/institute-addons/grant' && method === 'POST') {
+      const b = await request.json();
+      const targetInstId = Number(b.institute_id);
+      const addonId = Number(b.addon_id);
+      if (!targetInstId || !addonId) return jsonRes({ error: 'Institute and Add-on are required.' }, 400);
+      const addon = await db.prepare('SELECT * FROM addon_catalog WHERE id = ?').bind(addonId).first();
+      if (!addon) return jsonRes({ error: 'Add-on not found in catalog.' }, 404);
+      const fee = Math.max(0, Math.round(Number(b.fee_paid ?? addon.price_bdt ?? 0)));
+      const exp = String(b.expires_at || '').trim();
+      const note = String(b.note || '').trim().slice(0, 200);
+      await db.prepare(`INSERT INTO institute_addons (institute_id, addon_id, feature_key, status, fee_paid, payment_method, trx_id, note, granted_by, starts_at, expires_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(targetInstId, addon.id, addon.feature_key, fee, String(b.payment_method || 'Admin Grant').trim(), String(b.trx_id || '').trim(), note, user.email, todayISO(), exp).run();
+      await logAudit(db, user.email, user.role, 'INSTITUTE_ADDON_GRANTED', `Inst #${targetInstId} | ${addon.feature_key} | ৳${fee} | Exp: ${exp || 'Lifetime'}`, request);
+      return jsonRes({ ok: true });
+    }
+
+    if (path === '/api/superadmin/institute-addons/action' && method === 'POST') {
+      const b = await request.json();
+      const id = Number(b.id);
+      const row = await db.prepare('SELECT * FROM institute_addons WHERE id = ?').bind(id).first();
+      if (!row) return jsonRes({ error: 'Add-on record not found.' }, 404);
+      if (b.action === 'approve') {
+        const addon = await db.prepare('SELECT billing_type FROM addon_catalog WHERE id = ?').bind(row.addon_id).first();
+        let exp = String(b.expires_at || row.expires_at || '').trim();
+        if (!exp && addon) {
+          if (addon.billing_type === 'monthly') exp = addDaysISO(todayISO(), 30);
+          else if (addon.billing_type === 'yearly') exp = addDaysISO(todayISO(), 365);
+        }
+        await db.prepare("UPDATE institute_addons SET status = 'active', granted_by = ?, starts_at = ?, expires_at = ? WHERE id = ?")
+          .bind(user.email, todayISO(), exp, id).run();
+      } else if (b.action === 'revoke') {
+        await db.prepare("UPDATE institute_addons SET status = 'revoked', granted_by = ? WHERE id = ?").bind(user.email, id).run();
+      } else if (b.action === 'delete') {
+        await db.prepare('DELETE FROM institute_addons WHERE id = ?').bind(id).run();
+      }
+      await logAudit(db, user.email, user.role, 'INSTITUTE_ADDON_ACTION', `Record #${id} -> ${b.action}`, request);
+      return jsonRes({ ok: true });
+    }
+
+    if (path === '/api/superadmin/tickets/reply' && method === 'POST') {
+      const b = await request.json();
+      const tid = Number(b.id);
+      const status = ['open', 'in_progress', 'resolved'].includes(b.status) ? b.status : 'resolved';
+      const reply = String(b.admin_reply || '').trim();
+      await db.prepare("UPDATE support_tickets SET admin_reply = ?, status = ?, replied_by = ?, replied_at = datetime('now') WHERE id = ?")
+        .bind(reply, status, user.email, tid).run();
+      await logAudit(db, user.email, user.role, 'TICKET_REPLIED', `Ticket #${tid} -> ${status}`, request);
+      return jsonRes({ ok: true });
+    }
+  }
+
+  // --- MAINTENANCE MODE GUARD FOR TENANTS ---
+  if (user.role !== 'superadmin') {
+    const mState = await getMaintenanceState(db);
+    if (mState.active) {
+      return jsonRes({ error: mState.message, maintenance: true, maintenance_eta: mState.eta }, 503);
+    }
   }
 
   // --- TENANT ROUTES ---
   const instId = user.institute_id;
   if (!instId) return jsonRes({ error: 'No institution linked to this account' }, 403);
+  const inst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
+  if (!inst) return jsonRes({ error: 'Institute not found.' }, 404);
 
   if (method !== 'GET' && path !== '/api/tenant/subscription-pay') {
-    const tInst = await db.prepare('SELECT status FROM institutes WHERE id = ?').bind(instId).first();
-    if (tInst && (tInst.status === 'suspended' || tInst.status === 'expired')) {
+    if (inst.status === 'suspended' || inst.status === 'expired') {
       return jsonRes({ error: 'Subscription is suspended or expired. Renew to edit records.' }, 403);
     }
   }
@@ -2414,7 +2572,45 @@ async function handleApi(request, env, url, path) {
     const trash = ['admin', 'superadmin'].includes(user.role)
       ? (await db.prepare('SELECT id, entity_type, record_id, title, delete_reason, deleted_by_name, deleted_at, expires_at FROM trash_bin WHERE institute_id = ? AND expires_at >= ? ORDER BY id DESC LIMIT 100').bind(instId, todayISO()).all()).results
       : [];
-    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash });
+    const addonCatalog = (await db.prepare('SELECT * FROM addon_catalog WHERE is_active = 1 ORDER BY sort_order ASC, id ASC').all()).results || [];
+    const myAddons = (await db.prepare('SELECT ia.*, ac.name_en as addon_name_en, ac.name_bn as addon_name_bn, ac.billing_type, ac.quota_students, ac.quota_teachers FROM institute_addons ia LEFT JOIN addon_catalog ac ON ia.addon_id = ac.id WHERE ia.institute_id = ? ORDER BY ia.id DESC').bind(instId).all()).results || [];
+    const effectiveLimits = await getEffectiveLimits(db, institute);
+    const supportTickets = (await db.prepare('SELECT * FROM support_tickets WHERE institute_id = ? ORDER BY id DESC LIMIT 50').bind(instId).all()).results || [];
+    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash, addonCatalog, myAddons, effectiveLimits, supportTickets });
+  }
+
+  if (path === '/api/tenant/addons/request' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Only Institute Admin can request Feature Store add-ons.' }, 403);
+    const b = await request.json();
+    const addonId = Number(b.addon_id);
+    const addon = await db.prepare('SELECT * FROM addon_catalog WHERE id = ? AND is_active = 1').bind(addonId).first();
+    if (!addon) return jsonRes({ error: 'Selected add-on is not available.' }, 404);
+    const trx = String(b.trx_id || '').trim();
+    const methodPay = String(b.payment_method || 'bKash').trim();
+    const note = String(b.note || '').trim().slice(0, 200);
+    await db.prepare(`INSERT INTO institute_addons (institute_id, addon_id, feature_key, status, fee_paid, payment_method, trx_id, note, starts_at, expires_at) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, '', '')`)
+      .bind(instId, addon.id, addon.feature_key, Number(addon.price_bdt || 0), methodPay, trx, note).run();
+    await logAudit(db, user.email, user.role, 'ADDON_REQUESTED', `${inst.code} | ${addon.name_en} | ৳${addon.price_bdt} | Trx: ${trx || 'Pending'}`, request);
+    try { await sendOwnerAlert(db, 'New Feature Store Order', `Institute: ${inst.name_en} (${inst.code})
+Add-on: ${addon.name_en} (৳${addon.price_bdt})
+Method: ${methodPay} | TrxID: ${trx || 'Not provided'}`); } catch {}
+    return jsonRes({ ok: true, message: 'Add-on request submitted! Super Admin will verify & unlock it shortly.' }, 201);
+  }
+
+  if (path === '/api/tenant/tickets' && method === 'POST') {
+    const b = await request.json();
+    const subj = String(b.subject || '').trim().slice(0, 140);
+    const msg = String(b.message || '').trim().slice(0, 1200);
+    const cat = String(b.category || 'General').trim().slice(0, 40);
+    if (subj.length < 3 || msg.length < 5) return jsonRes({ error: 'Subject and message are required.' }, 400);
+    await db.prepare(`INSERT INTO support_tickets (institute_id, institute_code, institute_name, created_by_email, subject, category, message, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')`)
+      .bind(instId, inst.code || '', inst.name_en || '', user.email, subj, cat, msg).run();
+    await logAudit(db, user.email, user.role, 'SUPPORT_TICKET_CREATED', `${inst.code} | ${subj}`, request);
+    try { await sendOwnerAlert(db, 'New Support Ticket', `Institute: ${inst.name_en} (${inst.code})
+Category: ${cat}
+Subject: ${subj}
+Message: ${msg.slice(0, 200)}`); } catch {}
+    return jsonRes({ ok: true }, 201);
   }
 
   if (path === '/api/tenant/trash/restore' && method === 'POST') {
@@ -2622,10 +2818,10 @@ async function handleApi(request, env, url, path) {
       return jsonRes({ ok: true });
     }
     if (user.role !== 'superadmin') {
-      const plan = await getInstitutePlan(db, inst);
+      const lim = await getEffectiveLimits(db, inst);
       const cnt = (await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id = ?').bind(instId).first())?.c || 0;
-      if (cnt >= Number(plan.max_students || 250)) {
-        return jsonRes({ error: `Student limit (${plan.max_students}) reached for ${plan.name_en} plan. Please upgrade your plan.`, upgrade_required: true }, 403);
+      if (cnt >= lim.max_students) {
+        return jsonRes({ error: `Student limit (${lim.max_students}) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Student Quota add-on in Feature Store.`, upgrade_required: true }, 403);
       }
     }
     const uid = b.student_uid || `STD-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -2650,10 +2846,10 @@ async function handleApi(request, env, url, path) {
       return jsonRes({ ok: true });
     }
     if (user.role !== 'superadmin') {
-      const plan = await getInstitutePlan(db, inst);
+      const lim = await getEffectiveLimits(db, inst);
       const cnt = (await db.prepare('SELECT COUNT(*) as c FROM teachers WHERE institute_id = ?').bind(instId).first())?.c || 0;
-      if (cnt >= Number(plan.max_teachers || 25)) {
-        return jsonRes({ error: `Teacher limit (${plan.max_teachers}) reached for ${plan.name_en} plan. Please upgrade your plan.`, upgrade_required: true }, 403);
+      if (cnt >= lim.max_teachers) {
+        return jsonRes({ error: `Teacher limit (${lim.max_teachers}) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Teacher Quota add-on in Feature Store.`, upgrade_required: true }, 403);
       }
     }
     const code = b.emp_code || `EMP-${Math.floor(100 + Math.random() * 900)}`;
@@ -2677,7 +2873,6 @@ async function handleApi(request, env, url, path) {
     if (selfie.length > 350000 || !/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(selfie)) {
       return jsonRes({ error: 'A valid JPEG or PNG camera selfie (maximum 250 KB) is required.' }, 400);
     }
-    const inst = await db.prepare('SELECT campus_lat, campus_lng, campus_radius_m FROM institutes WHERE id = ?').bind(instId).first();
     let distText = 'GPS Recorded';
     if (inst && Number(inst.campus_lat) && Number(inst.campus_lng)) {
       if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
@@ -3178,7 +3373,6 @@ async function handleApi(request, env, url, path) {
 
   if (path === '/api/tenant/export-backup' && method === 'GET') {
     if (user.role !== 'admin' && user.role !== 'superadmin') return jsonRes({ error: 'Admin access required.' }, 403);
-    const inst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
     const tbls = ['students','teachers','attendance','fees','payments','donations','exams','marks','hifz_progress','payroll','expenses','notices','routines','homework','online_admissions','boarding_rooms','library_books','transport_routes','staff_leaves'];
     const dump = { exported_at: new Date().toISOString(), institute: inst, tables: {} };
     for (const tb of tbls) {
@@ -3279,7 +3473,6 @@ async function handleApi(request, env, url, path) {
     const sg = await checkPlanFeature(db, inst, 'sms', user.role);
     if (!sg.ok) return jsonRes({ error: sg.error, upgrade_required: true }, 403);
     const b = await request.json();
-    const inst = await db.prepare('SELECT sms_provider, sms_api_key, sms_sender_id, name_en FROM institutes WHERE id = ?').bind(instId).first();
     if (!inst?.sms_api_key) return jsonRes({ error: 'Configure SMS API Key in Branding & Subscription settings first.' }, 400);
     const phone = String(b.phone || '').replace(/[^0-9]/g, '');
     const msg = String(b.message || '').trim();
