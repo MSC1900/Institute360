@@ -1616,6 +1616,13 @@ async function handleApi(request, env, url, path) {
     const phone = String(b.phone || '').trim().slice(0, 30);
     const stUid = String(b.student_uid || '').trim().toUpperCase().slice(0, 40);
     if (stName.length < 2) return jsonRes({ error: 'Student Name is required.' }, 400);
+    if (clsName && roll) {
+      const dupSub = await db.prepare(`SELECT id FROM custom_form_submissions WHERE form_id = ? AND lower(class_name) = lower(?) AND (roll_no = ? OR ltrim(roll_no, '0') = ltrim(?, '0')) AND status != 'rejected' LIMIT 1`)
+        .bind(form.id, clsName, roll, roll).first();
+      if (dupSub) {
+        return jsonRes({ error: `A submission for ${clsName} (Roll ${roll}) is already recorded. Contact your institute office if a correction is needed.` }, 409);
+      }
+    }
     const fields = JSON.parse(form.fields_json || '[]');
     const rawAns = b.answers && typeof b.answers === 'object' ? b.answers : {};
     const cleanAns = {};
