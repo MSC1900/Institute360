@@ -905,6 +905,12 @@
       toast((state.lang === 'bn' ? 'ডাউনলোড হয়েছে: ' : 'Downloaded: ') + finalName);
     }
 
+    function isWhiteLabel(inst) {
+      if (inst && inst.white_label) return true;
+      const myA = state.tenant?.myAddons || [];
+      return myA.some(a => a.feature_key === 'white_label' && a.status === 'active' && (!a.expires_at || a.expires_at >= todayISO()));
+    }
+
     function downloadCsv(filename, headers, rows) {
       const csv = [headers.join(','), ...rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
       const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -988,7 +994,7 @@
             <div style="border-top:1px solid #64748B;padding-top:5px;width:155px;text-align:center;">Cashier / Accountant</div>
             <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">${esc(inst.principal_title || 'Muhtamim / Principal')}</div>
           </div>
-          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">Printed via Institute360 • Printed on ${todayISO()}</div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || "")} • Printed on ${todayISO()}` : `Printed via Institute360 • Printed on ${todayISO()}`}</div>
         </div>`;
       printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
     }
@@ -1042,7 +1048,7 @@
             <div style="border-top:1px solid #64748B;padding-top:5px;width:150px;text-align:center;">Hifz Ustad Signature</div>
             <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">${esc(inst.principal_title || 'Muhtamim / Principal')}</div>
           </div>
-          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">Generated via Institute360 • ${todayISO()}</div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || "")} • ${todayISO()}` : `Generated via Institute360 • ${todayISO()}`}</div>
         </div>`;
       printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
     }
@@ -1127,7 +1133,7 @@
             <div style="border-top:1px solid #64748B;padding-top:5px;width:155px;text-align:center;">Accountant Signature</div>
             <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">${esc(inst.principal_title || 'Principal / Muhtamim')}</div>
           </div>
-          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">Printed via Institute360 Accounts • Month: ${esc(monthKey)} • Printed on ${todayISO()}</div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || "")} Accounts • Month: ${esc(monthKey)} • ${todayISO()}` : `Printed via Institute360 Accounts • Month: ${esc(monthKey)} • Printed on ${todayISO()}`}</div>
         </div>`;
       printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
     }
@@ -1184,7 +1190,7 @@
             <div style="border-top:1px solid #64748B;padding-top:5px;width:150px;text-align:center;">Class Teacher</div>
             <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">${esc(inst.principal_title || 'Principal / Headmaster')}</div>
           </div>
-          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">Printed via Institute360 • Month: ${esc(monthKey)} • Printed on ${todayISO()}</div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || "")} • Month: ${esc(monthKey)} • ${todayISO()}` : `Printed via Institute360 • Month: ${esc(monthKey)} • Printed on ${todayISO()}`}</div>
         </div>`;
       printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
     }
@@ -1241,7 +1247,7 @@
             <div style="border-top:1px solid #64748B;padding-top:5px;width:150px;text-align:center;">Prepared By</div>
             <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">${esc(inst.principal_title || 'Principal / Headmaster')}</div>
           </div>
-          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">Printed via Institute360 • Month: ${esc(monthKey)} • Printed on ${todayISO()}</div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || "")} • Month: ${esc(monthKey)} • ${todayISO()}` : `Printed via Institute360 • Month: ${esc(monthKey)} • Printed on ${todayISO()}`}</div>
         </div>`;
       printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
     }
@@ -2152,9 +2158,14 @@
     // =========================================================================
     function renderSuperAdminView() {
       const { institutes = [], payments = [], plans = [], settings = {} } = state.sa;
-      const totalRev = payments.filter(p => p.status === 'approved').reduce((a, b) => a + Number(b.amount || 0), 0);
-      const pendingPay = payments.filter(p => p.status === 'pending').length;
-      const activeInsts = institutes.filter(i => i.status === 'active' || i.status === 'trial').length;
+      const DEMO_CODES = ['SCH101', 'ALI202', 'QWM303'];
+      const isDemoPay = (p) => DEMO_CODES.includes(String(p.institute_code || '').toUpperCase());
+      const isDemoRow = (i) => DEMO_CODES.includes(String(i.code || '').toUpperCase());
+      const realInsts = institutes.filter(i => !isDemoRow(i));
+      const realPayments = payments.filter(p => !isDemoPay(p));
+      const totalRev = realPayments.filter(p => p.status === 'approved').reduce((a, b) => a + Number(b.amount || 0), 0);
+      const pendingPay = realPayments.filter(p => p.status === 'pending').length;
+      const activeInsts = realInsts.filter(i => i.status === 'active' || i.status === 'trial').length;
 
       let body = '';
       if (state.tab === 'saInstitutes') {
@@ -2167,10 +2178,10 @@
             </div>
           </div>
           <div class="grid-4" style="margin-bottom:18px;">
-            <div class="kpi-card"><div class="kpi-label">${t('saInstitutes')}</div><div class="kpi-val">${institutes.length}</div></div>
-            <div class="kpi-card"><div class="kpi-label">${t('active')} / ${t('trial')}</div><div class="kpi-val" style="color:var(--teal);">${activeInsts}</div></div>
-            <div class="kpi-card"><div class="kpi-label">${t('pending')} ${t('saPayments')}</div><div class="kpi-val" style="color:var(--amber);">${pendingPay}</div></div>
-            <div class="kpi-card"><div class="kpi-label">${state.lang === 'bn' ? 'মোট সাবস্ক্রিপশন আয়' : 'Total SaaS Revenue'}</div><div class="kpi-val" style="color:var(--emerald);">${t('bdt')}${totalRev.toLocaleString()}</div></div>
+            <div class="kpi-card"><div class="kpi-label">${t('saInstitutes')}</div><div class="kpi-val">${realInsts.length}</div><small style="color:var(--muted);">+${institutes.length - realInsts.length} Demo</small></div>
+            <div class="kpi-card"><div class="kpi-label">${t('active')} / ${t('trial')}</div><div class="kpi-val" style="color:var(--teal);">${activeInsts}</div><small style="color:var(--muted);">${state.lang==='bn'?'আসল প্রতিষ্ঠান':'Real Clients'}</small></div>
+            <div class="kpi-card"><div class="kpi-label">${t('pending')} ${t('saPayments')}</div><div class="kpi-val" style="color:var(--amber);">${pendingPay}</div><small style="color:var(--muted);">${state.lang==='bn'?'ডেমো বাদে':'Excl. Demo'}</small></div>
+            <div class="kpi-card"><div class="kpi-label">${state.lang === 'bn' ? 'মোট সাবস্ক্রিপশন আয়' : 'Total SaaS Revenue'}</div><div class="kpi-val" style="color:var(--emerald);">${t('bdt')}${totalRev.toLocaleString()}</div><small style="color:var(--muted);">${state.lang==='bn'?'ডেমো বাদে':'Excl. Demo'}</small></div>
           </div>
           ${renderBarChart(state.lang==='bn' ? 'প্ল্যাটফর্ম অ্যানালিটিক্স (প্রতিষ্ঠানের ধরন ও আয়)' : 'SaaS Analytics (Institution Mix & Revenue)', [
             { label: 'Schools & Colleges', value: institutes.filter(x=>['school','college','combined'].includes(x.type)).length, display: institutes.filter(x=>['school','college','combined'].includes(x.type)).length + ' Schools/Colleges', color: '#1D4ED8' },
@@ -2187,6 +2198,7 @@
               <option value="expired" ${state.saInstStatus==='expired'?'selected':''}>Expired</option>
               <option value="suspended" ${state.saInstStatus==='suspended'?'selected':''}>Suspended</option>
             </select>
+            <label style="display:flex;align-items:center;gap:5px;font-size:0.82rem;cursor:pointer;white-space:nowrap;"><input type="checkbox" id="saHideDemoChk" ${state.saHideDemo ? 'checked' : ''} onchange="state.saHideDemo=this.checked;filterSaInstitutesTable()" /> ${state.lang==='bn'?'ডেমো লুকান':'Hide Demo'}</label>
             <span id="saInstMatchCount" class="badge badge-slate">${institutes.length} shown</span>
           </div>
           <div class="table-wrap">
@@ -3527,18 +3539,37 @@
           </div>
         `;
       } else if (state.tab === 'homework') {
-        const hw = d.homework || [];
+        const allHw = d.homework || [];
+        const hwClasses = Array.from(new Set(allHw.map(h => h.class_name).filter(Boolean)));
+        const selCls = state.hwClassFilter || 'ALL';
+        const selDate = state.hwDateFilter || '';
+        const hw = allHw.filter(h => (selCls === 'ALL' || h.class_name === selCls) && (!selDate || h.due_date === selDate));
         content = `
           <div class="panel-header">
             <h2>${t('homework')} (${hw.length})</h2>
-            <button class="btn btn-primary btn-sm" onclick="openHomeworkModal()">+ ${t('add')}</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-navy btn-sm" onclick="printHomeworkAllSubjectsPdf()">${ico('print')} ${state.lang==='bn'?'সব বিষয় PDF':'All Subjects PDF'}</button>
+              <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="shareHomeworkWhatsApp()">${ico('phone')} ${state.lang==='bn'?'WhatsApp-এ পাঠান':'Send on WhatsApp'}</button>
+              <button class="btn btn-primary btn-sm" onclick="openHomeworkModal()">+ ${t('add')}</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+            <select class="select" style="width:auto;min-width:160px;" onchange="state.hwClassFilter=this.value;render()">
+              <option value="ALL" ${selCls==='ALL'?'selected':''}>${state.lang==='bn'?'সকল শ্রেণি (All Classes)':'All Classes'}</option>
+              ${hwClasses.map(c => `<option value="${esc(c)}" ${selCls===c?'selected':''}>${esc(c)}</option>`).join('')}
+            </select>
+            <input type="date" class="input" style="width:auto;" value="${esc(selDate)}" onchange="state.hwDateFilter=this.value;render()" />
+            ${selDate ? `<button class="btn btn-outline btn-sm" onclick="state.hwDateFilter='';render()">${state.lang==='bn'?'তারিখ ক্লিয়ার':'Clear Date'}</button>` : ''}
           </div>
           <div class="grid-2">
             ${hw.map(h => `
               <div class="card">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                   <span class="badge badge-blue">${esc(h.class_name)} • ${esc(h.subject)}</span>
-                  <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('homework',${h.id})" title="Delete">${ico('trash')}</button>
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn btn-sm" style="background:#16A34A;color:#fff;padding:4px 8px;" onclick="shareHomeworkWhatsApp(${h.id})" title="Share on WhatsApp">${ico('phone')} WA</button>
+                    <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('homework',${h.id})" title="Delete">${ico('trash')}</button>
+                  </div>
                 </div>
                 <h3 style="margin-top:8px;">${esc(h.title)}</h3>
                 <p style="margin-top:4px;">${esc(h.details)}</p>
@@ -3554,7 +3585,8 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-primary btn-sm" onclick="openNoticeModal()">+ ${state.lang === 'bn' ? 'নতুন নোটিশ' : 'New Notice'}</button>
               <button class="btn btn-navy btn-sm" onclick="openRoutineModal()">+ ${state.lang === 'bn' ? 'ক্লাস রুটিন' : 'Add Routine'}</button>
-              <button class="btn btn-outline btn-sm" onclick="openRoutinePrintModal()">${ico('print')} ${state.lang === 'bn' ? 'রুটিন প্রিন্ট (A4)' : 'Print Routine (A4)'}</button>
+              <button class="btn btn-outline btn-sm" onclick="openRoutinePrintModal()">${ico('print')} ${state.lang === 'bn' ? 'রুটিন PDF' : 'Routine PDF'}</button>
+              <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="shareRoutineWhatsApp()">${ico('phone')} ${state.lang === 'bn' ? 'রুটিন WhatsApp' : 'Share Routine WA'}</button>
             </div>
           </div>
           <div class="grid-2">
@@ -3565,7 +3597,11 @@
                   <div style="padding:12px;border:1px solid var(--border);border-radius:10px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;">
                       <strong>${n.is_pinned ? '[Pinned] ' : ''}${esc(n.title)}</strong>
-                      <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('notices',${n.id})" title="Delete">${ico('trash')}</button>
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        <button class="btn btn-outline btn-sm" style="padding:4px 8px;" onclick="printNoticePdf(${n.id})" title="Official Notice PDF">${ico('print')} PDF</button>
+                        <button class="btn btn-sm" style="background:#16A34A;color:#fff;padding:4px 8px;" onclick="shareNoticeWhatsApp(${n.id})" title="Share Notice on WhatsApp">${ico('phone')} WA</button>
+                        <button class="btn btn-danger btn-sm" onclick="deleteTenantItem('notices',${n.id})" title="Delete">${ico('trash')}</button>
+                      </div>
                     </div>
                     <p style="margin-top:6px;">${esc(n.body)}</p>
                     <small style="color:var(--muted)">${esc(n.notice_date)} • ${esc(n.audience)}</small>
@@ -4180,7 +4216,7 @@
             </div>
             <div style="border-top:1px solid #64748B;padding-top:5px;width:155px;text-align:center;margin-top:24px;">Authorized Signature</div>
           </div>
-          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:14px;">Verified Digital Receipt • Institute360 (${esc(inst.code || '')})</div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:14px;">${isWhiteLabel(inst) ? `Verified Digital Receipt • ${esc(inst.name_en || inst.code || "")}` : `Verified Digital Receipt • Institute360 (${esc(inst.code || "")})`}</div>
         </div>`;
       printHtml(html, '@page { size: A5 portrait; margin: 10mm; }');
     }
@@ -5737,7 +5773,7 @@
               <div style="font-size:16px;font-weight:800;color:#0A2647;">${esc(inst.name_en)}</div>
               <div style="font-size:12px;color:#334155;">${esc(inst.name_bn)}</div>
               <div style="font-size:10.5px;color:#475569;">${esc(inst.address)} • Tel: ${esc(inst.phone)} • EIIN: ${esc(inst.eiin || '-')}</div>
-              <div style="margin-top:5px;display:inline-block;background:#1B8A2F;color:#fff;padding:2px 14px;border-radius:99px;font-weight:700;font-size:11px;">EXAMINATION ADMIT CARD (A5)</div>
+              <div style="margin-top:5px;display:inline-block;background:#1B8A2F;color:#fff;padding:2px 14px;border-radius:99px;font-weight:700;font-size:11px;">EXAMINATION ADMIT CARD</div>
             </div>
             ${st.photo_data ? `<img src="${st.photo_data}" style="width:22mm;height:26mm;object-fit:cover;border:1.5px solid #0A2647;border-radius:4px;margin-left:10px;" />` : ''}
           </div>
@@ -5953,7 +5989,7 @@
               <button class="btn btn-primary" style="align-self:flex-start;">Submit Admission Application</button>
             </form>
           </div>
-          <div style="text-align:center;margin-top:20px;font-size:0.82rem;color:var(--muted);">Powered by <strong>Institute360</strong> Cloud Software</div>
+          ${isWhiteLabel(inst) ? "" : `<div style="text-align:center;margin-top:20px;font-size:0.82rem;color:var(--muted);">Powered by <strong>Institute360</strong> Cloud Software</div>`}
         </section>
       `;
     }
@@ -6083,7 +6119,7 @@
             </div>
           `}
           <div style="text-align:center;margin-top:18px;font-size:0.82rem;color:var(--muted);">
-            Powered by <strong>Institute360</strong> • <a href="javascript:void(0)" onclick="openMicroSite('${esc(inst.code)}')" style="color:var(--navy);">${isBn ? 'প্রতিষ্ঠানের ওয়েবসাইট দেখুন' : 'Visit School Page'}</a>
+            ${isWhiteLabel(inst) ? "" : "Powered by <strong>Institute360</strong> • "}<a href="javascript:void(0)" onclick="openMicroSite('${esc(inst.code)}')" style="color:var(--navy);">${isBn ? 'প্রতিষ্ঠানের ওয়েবসাইট দেখুন' : 'Visit School Page'}</a>
           </div>
         </section>
       `;
@@ -10194,6 +10230,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       const q = String(state.saInstSearch || '').trim().toLowerCase();
       const stFilter = String(state.saInstStatus || 'ALL').toLowerCase();
       const filtered = (institutes || []).filter(i => {
+        if (state.saHideDemo && ['SCH101','ALI202','QWM303'].includes(String(i.code || '').toUpperCase())) return false;
         if (stFilter !== 'all' && String(i.status || '').toLowerCase() !== stFilter) return false;
         if (!q) return true;
         const hay = `${i.id} #${i.id} inst #${i.id} ${i.code || ''} ${i.name_en || ''} ${i.name_bn || ''} ${i.email || ''} ${i.phone || ''} ${i.eiin || ''} ${i.division || ''}`.toLowerCase();
@@ -10545,6 +10582,128 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         toast(state.lang==='bn' ? 'সব এরর লগ ক্লিয়ার করা হয়েছে!' : 'All error logs cleared!');
         await loadSuperAdmin();
       } catch (e) { toast(e.message || 'Failed to clear logs'); }
+    }
+
+    
+    // --- v146: ALL-SUBJECTS HOMEWORK PDF & WHATSAPP UPDATE ---
+    function getFilteredHomeworkList(singleId = null) {
+      const allHw = state.tenant?.homework || [];
+      if (singleId) return allHw.filter(h => Number(h.id) === Number(singleId));
+      const selCls = state.hwClassFilter || 'ALL';
+      const selDate = state.hwDateFilter || '';
+      return allHw.filter(h => (selCls === 'ALL' || h.class_name === selCls) && (!selDate || h.due_date === selDate));
+    }
+
+    function printHomeworkAllSubjectsPdf() {
+      const list = getFilteredHomeworkList();
+      if (!list.length) return toast(state.lang==='bn' ? 'প্রিন্ট করার মতো কোনো হোমওয়ার্ক নেই।' : 'No homework found for selected filter.');
+      const inst = state.tenant?.institute || {};
+      const selCls = state.hwClassFilter && state.hwClassFilter !== 'ALL' ? state.hwClassFilter : 'All Classes';
+      const selDate = state.hwDateFilter || todayISO();
+      const html = `
+        <div style="max-width:740px;margin:0 auto;border:2px solid #0A2647;border-radius:12px;padding:24px;font-family:sans-serif;color:#0F172A;">
+          <div style="text-align:center;border-bottom:2px solid #0A2647;padding-bottom:12px;margin-bottom:16px;">
+            ${inst.logo_data ? `<img src="${esc(inst.logo_data)}" alt="Logo" style="height:54px;margin-bottom:6px;border-radius:8px;" />` : ''}
+            <h2 style="margin:0;color:#0A2647;">${esc(inst.name_en || '')}</h2>
+            ${inst.name_bn ? `<div style="color:#1B8A2F;font-weight:700;font-size:15px;">${esc(inst.name_bn)}</div>` : ''}
+            <div style="font-size:12px;color:#475569;margin-top:2px;">${esc(inst.address || '')}${inst.phone ? ' • ' + esc(inst.phone) : ''}</div>
+            <div style="display:inline-block;margin-top:8px;background:#0A2647;color:#fff;padding:4px 16px;border-radius:999px;font-size:12px;font-weight:700;">DAILY HOMEWORK DIARY — ALL SUBJECTS</div>
+            <div style="font-size:12px;color:#475569;margin-top:6px;">Class: <strong>${esc(selCls)}</strong> • Date: <strong>${esc(selDate)}</strong> • Total Subjects: <strong>${list.length}</strong></div>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;" border="1" bordercolor="#CBD5E1">
+            <thead>
+              <tr style="background:#0A2647;color:#fff;">
+                <th style="padding:8px;text-align:left;width:14%;">Class</th>
+                <th style="padding:8px;text-align:left;width:18%;">Subject</th>
+                <th style="padding:8px;text-align:left;">Homework / Diary Details</th>
+                <th style="padding:8px;text-align:left;width:16%;">Due Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${list.map(h => `
+                <tr>
+                  <td style="padding:8px;font-weight:700;">${esc(h.class_name)}</td>
+                  <td style="padding:8px;font-weight:700;color:#0A2647;">${esc(h.subject)}</td>
+                  <td style="padding:8px;"><strong>${esc(h.title)}</strong>${h.details ? `<div style="color:#334155;margin-top:3px;">${esc(h.details)}</div>` : ''}${h.teacher_name ? `<div style="font-size:11px;color:#64748B;margin-top:3px;">Teacher: ${esc(h.teacher_name)}</div>` : ''}</td>
+                  <td style="padding:8px;">${esc(h.due_date || '-')}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || '')} • ${todayISO()}` : `Generated via Institute360 • ${todayISO()}`}</div>
+        </div>`;
+      printHtml(html, '@page { size: A4 portrait; margin: 12mm; }');
+    }
+
+    function shareHomeworkWhatsApp(singleId = null) {
+      const list = getFilteredHomeworkList(singleId);
+      if (!list.length) return toast(state.lang==='bn' ? 'শেয়ার করার মতো কোনো হোমওয়ার্ক নেই।' : 'No homework found to share.');
+      const inst = state.tenant?.institute || {};
+      const instTitle = inst.name_bn || inst.name_en || 'Institute';
+      const clsLabel = singleId ? list[0].class_name : (state.hwClassFilter && state.hwClassFilter !== 'ALL' ? state.hwClassFilter : 'সকল শ্রেণি');
+      const lines = list.map((h, i) => `${i + 1}. *${h.subject}* (${h.class_name})\n   ${h.title}${h.details ? ' — ' + h.details : ''}\n   জমার তারিখ: ${h.due_date || '-'}`);
+      const portalUrl = `${window.location.origin}/${encodeURIComponent(inst.code || '')}`;
+      const msg = `*${instTitle}*\nআজকের হোমওয়ার্ক আপডেট (${clsLabel})\nতারিখ: ${state.hwDateFilter || todayISO()}\n\n${lines.join('\n\n')}\n\nবিস্তারিত ও রুটিন দেখতে: ${portalUrl}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
+
+    
+    // --- v147: NOTICE PDF / WHATSAPP & CLASS ROUTINE WHATSAPP SHARE ---
+    function printNoticePdf(noticeId) {
+      const n = (state.tenant?.notices || []).find(x => Number(x.id) === Number(noticeId));
+      if (!n) return toast('Notice not found.');
+      const inst = state.tenant?.institute || {};
+      const html = `
+        <div style="max-width:720px;margin:0 auto;border:2px solid #0A2647;border-radius:12px;padding:28px;font-family:sans-serif;color:#0F172A;">
+          <div style="text-align:center;border-bottom:2px solid #0A2647;padding-bottom:14px;margin-bottom:18px;">
+            ${inst.logo_data ? `<img src="${esc(inst.logo_data)}" alt="Logo" style="height:60px;margin-bottom:6px;border-radius:8px;" />` : ''}
+            <h2 style="margin:0;color:#0A2647;font-size:22px;">${esc(inst.name_en || '')}</h2>
+            ${inst.name_bn ? `<div style="color:#1B8A2F;font-weight:700;font-size:16px;">${esc(inst.name_bn)}</div>` : ''}
+            <div style="font-size:12px;color:#475569;margin-top:3px;">${esc(inst.address || '')}${inst.phone ? ' • ' + esc(inst.phone) : ''}</div>
+            <div style="display:inline-block;margin-top:10px;background:#0A2647;color:#fff;padding:4px 18px;border-radius:999px;font-size:12px;font-weight:700;">OFFICIAL NOTICE</div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;color:#475569;margin-bottom:14px;">
+            <span><strong>Notice No:</strong> NTC-${n.id}</span>
+            <span><strong>Date:</strong> ${esc(n.notice_date || todayISO())}</span>
+          </div>
+          <h3 style="margin:0 0 12px;color:#0A2647;font-size:18px;border-bottom:1px solid #E2E8F0;padding-bottom:8px;">${esc(n.title)}</h3>
+          <div style="font-size:14px;line-height:1.8;white-space:pre-wrap;min-height:140px;">${esc(n.body || '')}</div>
+          <div style="display:flex;justify-content:flex-end;margin-top:44px;">
+            <div style="text-align:center;width:200px;">
+              ${inst.signature_data ? `<img src="${esc(inst.signature_data)}" alt="Signature" style="height:40px;margin-bottom:4px;" />` : ''}
+              <div style="border-top:1px solid #475569;padding-top:6px;font-size:13px;font-weight:700;color:#0A2647;">${esc(inst.principal_name || 'Principal / Headmaster')}</div>
+              <div style="font-size:11.5px;color:#475569;">${esc(inst.principal_title || '')}</div>
+            </div>
+          </div>
+          <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:20px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || '')} • ${todayISO()}` : `Official Notice • Institute360 • ${todayISO()}`}</div>
+        </div>`;
+      printHtml(html, '@page { size: A4 portrait; margin: 14mm; }');
+    }
+
+    function shareNoticeWhatsApp(noticeId) {
+      const n = (state.tenant?.notices || []).find(x => Number(x.id) === Number(noticeId));
+      if (!n) return toast('Notice not found.');
+      const inst = state.tenant?.institute || {};
+      const instTitle = inst.name_bn || inst.name_en || 'Institute';
+      const portalUrl = `${window.location.origin}/${encodeURIComponent(inst.code || '')}`;
+      const msg = `*${instTitle}*\nজরুরি নোটিশ (${n.notice_date || todayISO()})\n\n*${n.title}*\n${n.body || ''}\n\nঅনলাইনে দেখতে: ${portalUrl}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    }
+
+    function shareRoutineWhatsApp() {
+      const rts = state.tenant?.routines || [];
+      if (!rts.length) return toast(state.lang==='bn' ? 'কোনো ক্লাস রুটিন পাওয়া যায়নি।' : 'No class routine added yet.');
+      const inst = state.tenant?.institute || {};
+      const instTitle = inst.name_bn || inst.name_en || 'Institute';
+      const grouped = {};
+      for (const r of rts) {
+        const k = `${r.class_name || 'Class'} (${r.day_name || 'Day'})`;
+        grouped[k] = grouped[k] || [];
+        grouped[k].push(`P${r.period_no || '-'}: ${r.subject || ''} (${r.time_slot || ''})${r.teacher_name ? ' - ' + r.teacher_name : ''}`);
+      }
+      const blocks = Object.entries(grouped).slice(0, 20).map(([k, items]) => `*${k}*\n${items.map(x => '  • ' + x).join('\n')}`);
+      const portalUrl = `${window.location.origin}/${encodeURIComponent(inst.code || '')}`;
+      const msg = `*${instTitle}*\nসাপ্তাহিক ক্লাস রুটিন (Class Routine)\n\n${blocks.join('\n\n')}\n\nসম্পূর্ণ রুটিন দেখতে: ${portalUrl}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
     }
 
     
