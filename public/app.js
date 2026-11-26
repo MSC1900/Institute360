@@ -7073,6 +7073,9 @@ $inst = $data['institute'];
             <div class="field"><label>Subject *</label><input class="input" name="subject" list="i360SubjectPresets" required placeholder="Physics 1st Paper / Mathematics / Quran Majid" />${buildSubjectDatalistHtml()}<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('science',this.parentElement.previousElementSibling.previousElementSibling)">HSC Science</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('business',this.parentElement.previousElementSibling.previousElementSibling)">HSC Business</button><button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;min-height:24px;font-size:0.72rem;" onclick="setSubjectPresetGroup('humanities',this.parentElement.previousElementSibling.previousElementSibling)">HSC Humanities</button></div></div>
             <div class="field"><label>Full Marks</label><input class="input" type="number" name="full_marks" value="100" required /></div>
           </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;color:var(--navy);">
+            <input type="checkbox" name="is_optional" value="1" /> ${state.lang==='bn'?'এটি ৪র্থ / ঐচ্ছিক বিষয় (NCTB নিয়ম: ২.০০-এর উপরের পয়েন্ট বোনাস GPA হবে, ফেল করলে রেজাল্ট ফেল হবে না)':'4th / Optional Subject (NCTB rule: points above 2.00 add bonus GPA; F does not fail result)'}
+          </label>
           <div id="rollMarksContainer" style="max-height:280px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;padding:8px;"></div>
           <button class="btn btn-primary">Save All Marks</button>
         </form>
@@ -7099,7 +7102,7 @@ $inst = $data['institute'];
       const fd = Object.fromEntries(new FormData(e.target));
       const entries = [...document.querySelectorAll('.roll-mark-inp')]
         .filter(inp => inp.value !== '')
-        .map(inp => ({ student_id: Number(inp.dataset.sid), subject: fd.subject, full_marks: Number(fd.full_marks || 100), obtained_marks: Number(inp.value) }));
+        .map(inp => ({ student_id: Number(inp.dataset.sid), subject: fd.subject, full_marks: Number(fd.full_marks || 100), obtained_marks: Number(inp.value), is_optional: fd.is_optional ? 1 : 0 }));
       if (!entries.length) return toast('Enter marks for at least one roll number.');
       await api('/api/tenant/marks/bulk', { method: 'POST', body: JSON.stringify({ exam_id: Number(fd.exam_id), entries }) });
       closeModal(); await loadTenant(); toast('Marks saved by Roll Number!');
@@ -9518,8 +9521,10 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       const dt = state.attDate || todayISO();
       const cls = state.attClass || '';
       const absRecs = (d.attendance || []).filter(a => a.target_type === 'student' && a.att_date === dt && a.status === 'absent');
-      const rows = absRecs.map(a => (d.students || []).find(s => Number(s.id) === Number(a.target_id)))
-        .filter(s => s && (!cls || s.class_name === cls));
+      const allAbsStudents = absRecs.map(a => (d.students || []).find(s => Number(s.id) === Number(a.target_id))).filter(Boolean);
+      const classFiltered = cls ? allAbsStudents.filter(s => s.class_name === cls) : allAbsStudents;
+      const rows = classFiltered.length ? classFiltered : allAbsStudents;
+      const showingAllCls = Boolean(cls && !classFiltered.length && allAbsStudents.length);
       const bn = state.lang === 'bn';
       if (!rows.length) {
         return toast(bn ? `${dt} তারিখে কোনো অনুপস্থিত শিক্ষার্থী পাওয়া যায়নি।` : `No absent students found for ${dt}.`);
@@ -9532,7 +9537,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       showModal(bn ? `অনুপস্থিত শিক্ষার্থীদের WhatsApp অ্যালার্ট (${dt})` : `Absent Students WhatsApp Alert (${dt})`, `
         <div style="display:flex;flex-direction:column;gap:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:9px 12px;font-size:0.84rem;color:#991B1B;">
-            <span>${bn ? `মোট অনুপস্থিত: <strong>${rows.length}</strong> জন (${dt})` : `Total Absent: <strong>${rows.length}</strong> student(s) on ${dt}`}</span>
+            <span>${bn ? `মোট অনুপস্থিত: <strong>${rows.length}</strong> জন (${dt}${showingAllCls ? ' • সব শ্রেণি' : (cls ? ' • ' + esc(cls) : '')})` : `Total Absent: <strong>${rows.length}</strong> student(s) on ${dt}${showingAllCls ? ' (All Classes)' : (cls ? ' • ' + esc(cls) : '')}`}</span>
             <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard?.writeText(window._absentWaSummaryText||'');toast('${bn?'তালিকা কপি হয়েছে!':'Absent list copied!'}')">${bn?'তালিকা কপি করুন':'Copy Absent List'}</button>
           </div>
           <div style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
