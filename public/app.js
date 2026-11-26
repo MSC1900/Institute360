@@ -2519,6 +2519,10 @@
                 <div class="field"><label>Maintenance Mode</label><select class="select" name="maintenance_mode"><option value="0" ${String(settings.maintenance_mode||'0')!=='1'?'selected':''}>OFF (Live Production)</option><option value="1" ${String(settings.maintenance_mode||'0')==='1'?'selected':''}>ON (Lock Site for Maintenance)</option></select></div>
                 <div class="field"><label>Estimated Back Online (ETA)</label><input class="input" name="maintenance_eta" value="${esc(settings.maintenance_eta || '')}" placeholder="e.g. Today 11:30 PM BST" /></div>
                 <div class="field" style="grid-column:1/-1;"><label>Maintenance Message</label><input class="input" name="maintenance_message" value="${esc(settings.maintenance_message || '')}" placeholder="We are upgrading servers with new features. Back shortly!" /></div>
+                <div class="field" style="grid-column:1/-1;"><label>Optional Bulk WhatsApp Broadcast API URL (use {phone} &amp; {text} for GET, or blank for JSON POST)</label><input class="input" name="whatsapp_broadcast_api_url" value="${esc(settings.whatsapp_broadcast_api_url || '')}" placeholder="Optional — leave blank to use free 1-Click WhatsApp buttons below" /></div>
+              </div>
+              <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="openMaintenanceBroadcastModal()">${ico('phone')} ${state.lang==='bn'?'সব প্রতিষ্ঠানকে WhatsApp-এ মেইনটেন্যান্স নোটিশ পাঠান':'Notify All Institutes on WhatsApp'}</button>
               </div>
             </div>
             <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
@@ -10412,6 +10416,62 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           ${form.description ? `<p style="margin:18px auto 0;max-width:520px;font-size:13px;color:#475569;">${esc(form.description)}</p>` : ''}
         </div>`;
       printHtml(html, '@page { size: A4 portrait; margin: 14mm; }');
+    }
+
+    
+    // --- v142: MAINTENANCE WHATSAPP BROADCAST TO ALL INSTITUTES ---
+    window._maintWaSent = window._maintWaSent || {};
+    function openMaintenanceBroadcastModal() {
+      const s = state.sa?.settings || {};
+      const eta = s.maintenance_eta || 'Soon';
+      const note = s.maintenance_message || 'Institute360 সার্ভার আপগ্রেড ও মেইনটেন্যান্সের কাজ চলবে।';
+      const defaultMsg = `আসসালামু আলাইকুম {institute},\n\nজরুরি মেইনটেন্যান্স নোটিশ (Institute360):\n${note}\nসম্ভাব্য সময় / পুনরায় চালু: ${eta}\n\nএই সময়ে সিস্টেমে লগইন সাময়িকভাবে বন্ধ থাকবে। আপনাদের সব ডেটা সম্পূর্ণ নিরাপদ থাকবে। জরুরি প্রয়োজনে যোগাযোগ করুন: ${s.support_whatsapp || '+8801935149079'}\n\nধন্যবাদ — Institute360 Team`;
+      const allInsts = (state.sa?.institutes || []).filter(i => ['active', 'trial'].includes(i.status) && i.phone && !['SCH101','QWM303','ALI202'].includes(i.code));
+      showModal(state.lang==='bn' ? 'সব প্রতিষ্ঠানকে মেইনটেন্যান্স WhatsApp নোটিশ' : 'Broadcast Maintenance Notice (WhatsApp)', `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="field">
+            <label>${state.lang==='bn'?'মেসেজ (ইচ্ছামতো এডিট করুন — {institute} অটো প্রতিষ্ঠানের নাম বসাবে):':'Message ({institute} auto-fills each institute name & code):'}</label>
+            <textarea id="maintWaMsgBox" class="textarea" rows="5">${esc(defaultMsg)}</textarea>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyText((document.getElementById('maintWaMsgBox')?.value||'').replace(/\{institute\}/gi,'প্রিয় প্রতিষ্ঠান'),'Broadcast message copied!')">${ico('copy')} ${state.lang==='bn'?'মেসেজ কপি করুন':'Copy Broadcast Text'}</button>
+            ${s.whatsapp_broadcast_api_url ? `<button type="button" class="btn btn-primary btn-sm" onclick="autoSendMaintenanceBroadcast()">${ico('bell')} ${state.lang==='bn'?'অটো API দিয়ে সবাইকে পাঠান':'Auto-Send All via API'}</button>` : ''}
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:10px;">
+            <div style="font-weight:700;color:var(--navy);margin-bottom:8px;">${state.lang==='bn'?'অ্যাক্টিভ ও ট্রায়াল প্রতিষ্ঠানসমূহ':'Active &amp; Trial Institutes'} (${allInsts.length})</div>
+            <div style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;">
+              ${allInsts.length ? allInsts.map(i => `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#F8FAFC;">
+                  <div style="font-size:0.84rem;">
+                    <strong>${esc(i.name_en)}</strong> <span class="badge badge-slate">${esc(i.code)}</span><br>
+                    <small style="color:var(--muted);">${esc(i.phone)} • ${esc(i.status)}</small>
+                  </div>
+                  <button id="mwa_btn_${i.id}" type="button" class="btn btn-sm" style="background:${window._maintWaSent[i.id]?'#0F766E':'#16A34A'};color:#fff;white-space:nowrap;" onclick="sendSingleMaintWa(${i.id},'${esc(i.phone)}','${esc(i.name_en)}','${esc(i.code)}')">
+                    ${window._maintWaSent[i.id] ? 'Sent ✓' : (ico('phone') + ' Send WA')}
+                  </button>
+                </div>`).join('') : `<p style="color:var(--muted);font-size:0.85rem;">No active/trial institutes with phone numbers yet.</p>`}
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    function sendSingleMaintWa(id, phone, name, code) {
+      const tpl = document.getElementById('maintWaMsgBox')?.value || '';
+      const personal = tpl.replace(/\{institute\}/gi, `${name} (${code})`);
+      window._maintWaSent[id] = true;
+      const btn = document.getElementById('mwa_btn_' + id);
+      if (btn) { btn.style.background = '#0F766E'; btn.textContent = 'Sent ✓'; }
+      window.open(`https://wa.me/${formatBdWaPhone(phone)}?text=${encodeURIComponent(personal)}`, '_blank', 'noopener');
+    }
+
+    async function autoSendMaintenanceBroadcast() {
+      const message = document.getElementById('maintWaMsgBox')?.value || '';
+      if (!confirm('Send this maintenance notice to all active & trial institutes via your WhatsApp API?')) return;
+      try {
+        const res = await api('/api/superadmin/maintenance-broadcast', { method: 'POST', body: JSON.stringify({ message }) });
+        toast(`Broadcast done! Sent: ${res.sent || 0}, Failed: ${res.failed || 0}`);
+      } catch (err) { toast(err.message); }
     }
 
     
