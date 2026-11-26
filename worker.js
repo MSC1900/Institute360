@@ -930,7 +930,7 @@ async function seedInitialData(db, env = {}) {
         await db.prepare(`INSERT INTO online_admissions (institute_id, applicant_name, father_name, guardian_phone, class_name, boarding_type, previous_school, address, source_domain, status) VALUES (?, 'Muhammad Anas', 'Hafez Belal Uddin', '01811229900', 'Hifz Department', 'residential', 'Noorani Maktab', 'Hathazari, Chattogram', 'jamia.darulquran.org (PHP Bridge)', 'pending')`).bind(instId).run();
       }
 
-      await db.prepare(`INSERT INTO subscription_payments (institute_id, plan_id, billing_cycle, amount, method, trx_id, sender_phone, status, reviewed_at) VALUES (?, ?, ?, ?, 'bKash', ?, ?, 'approved', ?)`).bind(instId, inst.plan_id, inst.billing_cycle, inst.billing_cycle === 'yearly' ? 30000 : 3000, 'TRX' + inst.code + '99', inst.phone, today).run();
+      // Demo institutes no longer seed legacy subscription_payments so Super Admin ledger stays clean pre-sale
     }
   }
 }
@@ -2501,6 +2501,14 @@ async function handleApi(request, env, url, path) {
           .bind(pay.plan_id, pay.billing_cycle, nextEnd, apInt, pay.institute_id).run();
       }
       return jsonRes({ ok: true });
+    }
+
+    if (path === '/api/superadmin/payments/clear-legacy' && method === 'POST') {
+      const cntRow = await db.prepare('SELECT COUNT(*) as c FROM subscription_payments').first();
+      const deleted = Number(cntRow?.c || 0);
+      await db.prepare('DELETE FROM subscription_payments').run();
+      await logAudit(db, user.email, user.role, 'LEGACY_PAYMENTS_CLEARED', `Cleared ${deleted} legacy subscription payment record(s)`, request);
+      return jsonRes({ ok: true, deleted });
     }
 
     if (path === '/api/superadmin/plan-save' && method === 'POST') {
