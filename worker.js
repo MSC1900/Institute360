@@ -101,9 +101,11 @@ function jsonRes(data, status = 200, extraOrCookies = {}, isPublicWidget = false
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Institute-Key, X-CSRF-Token, X-Delete-Reason',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    ...(isPublicWidget ? {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Institute-Key',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
+    } : {}),
     'X-Robots-Tag': 'noindex, nofollow',
     ...securityHeaders(isPublicWidget),
     ...extraHeaders
@@ -525,8 +527,17 @@ async function logStaffActivity(db, instituteId, userObj, action, details, reque
 }
 
 let dbReady = false;
+const CURRENT_SCHEMA_VERSION = 'v137_perf_hardened';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
+  // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
+  try {
+    const mig = await db.prepare('SELECT version FROM schema_migrations WHERE version = ?').bind(CURRENT_SCHEMA_VERSION).first();
+    if (mig) {
+      dbReady = true;
+      return;
+    }
+  } catch {}
   for (const stmt of SCHEMA_STATEMENTS) {
     await db.prepare(stmt).run();
   }
@@ -683,6 +694,7 @@ async function ensureDbInitialized(db, env = {}) {
       await db.prepare("INSERT INTO users (institute_id, role, name, email, phone, password_hash, status) VALUES (NULL, 'superadmin', 'Institute360 Super Admin', ?, '', ?, 'active')").bind(adminEmail, newHash).run();
     }
   }
+  try { await db.prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)').bind(CURRENT_SCHEMA_VERSION).run(); } catch {}
   dbReady = true;
 }
 
