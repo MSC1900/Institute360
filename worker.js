@@ -1,4 +1,4 @@
-// Institute360 v152 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v154 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -167,7 +167,9 @@ function jsonRes(data, status = 200, extraOrCookies = {}, isPublicWidget = false
 }
 
 function padRoll(r) { const s = String(r ?? '').trim(); if (!s) return '01'; return /^\d+$/.test(s) ? s.padStart(2, '0') : s; }
-function todayISO() { return new Date().toISOString().slice(0, 10); }
+const BD_OFFSET_MS = 6 * 3600 * 1000;
+function todayISO() { return new Date(Date.now() + BD_OFFSET_MS).toISOString().slice(0, 10); }
+function nowBdISO() { return new Date(Date.now() + BD_OFFSET_MS).toISOString().replace('T', ' ').slice(0, 19); }
 function addDaysISO(baseDateStr, days) {
   const base = baseDateStr ? new Date(baseDateStr) : new Date();
   const d = Number.isNaN(base.getTime()) ? new Date() : base;
@@ -559,7 +561,7 @@ async function sendOwnerAlert(db, title, details) {
   try {
     const rows = (await db.prepare("SELECT key, value FROM settings WHERE key IN ('telegram_bot_token','telegram_chat_id','whatsapp_webhook_url')").all()).results || [];
     const cfg = Object.fromEntries(rows.map(r => [r.key, String(r.value || '').trim()]));
-    const msg = `Institute360 Alert: ${title}\n${details}\nTime: ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    const msg = `Institute360 Alert: ${title}\n${details}\nTime: ${nowBdISO().slice(0, 16)} BST (BD)`;
     const sent = [];
     if (cfg.telegram_bot_token && cfg.telegram_chat_id) {
       try {
@@ -1143,9 +1145,9 @@ export default {
 
 
 async function seedRichDemoData(db) {
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-  const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+  const today = todayISO();
+  const yesterday = addDaysISO(today, -1);
+  const nextYear = addDaysISO(today, 365);
   const demoHash = await hashPassword('demo123');
 
   const demoSpecs = [
@@ -1490,9 +1492,33 @@ async function performPrincipalHandover(db, targetInstId, b, actor, request) {
     transferredLogin = true;
   }
 
-  await logAudit(db, actor.email, actor.role, 'PRINCIPAL_HANDOVER', `INST #${targetInstId} (${inst.code}): ${inst.principal_name || '-'} -> ${newName} (${newTitle})${transferredLogin ? ' | Admin login transferred to ' + newEmail : ''}`, request);
+  // 4. Optional Teachers & Staff sync for Attendance & Payroll
+  let syncedStaff = false;
+  const addToStaff = b.add_to_staff === true || b.add_to_staff === 'true' || b.add_to_staff === '1' || b.add_to_staff === 1;
+  const deactivateOldStaff = b.deactivate_old_staff !== false && b.deactivate_old_staff !== 'false' && b.deactivate_old_staff !== 0;
+  if (deactivateOldStaff && inst.principal_name) {
+    try {
+      await db.prepare("UPDATE teachers SET status = 'inactive' WHERE institute_id = ? AND lower(trim(name)) = lower(trim(?))")
+        .bind(targetInstId, inst.principal_name).run();
+    } catch {}
+  }
+  if (addToStaff) {
+    const basicSal = Math.max(0, Math.round(Number(b.new_basic_salary || 0)));
+    const existingStaff = await db.prepare('SELECT id FROM teachers WHERE institute_id = ? AND lower(trim(name)) = lower(trim(?))').bind(targetInstId, newName).first();
+    if (existingStaff) {
+      await db.prepare("UPDATE teachers SET designation = ?, phone = ?, email = ?, basic_salary = ?, status = 'active' WHERE id = ?")
+        .bind(newTitle, newPhone || inst.phone || '', newEmail || '', basicSal, existingStaff.id).run();
+    } else {
+      const empCode = 'PRN-' + String(Date.now()).slice(-5);
+      await db.prepare("INSERT INTO teachers (institute_id, emp_code, name, designation, subject, phone, email, joining_date, basic_salary, status) VALUES (?, ?, ?, ?, 'Administration', ?, ?, ?, ?, 'active')")
+        .bind(targetInstId, empCode, newName, newTitle, newPhone || inst.phone || '', newEmail || '', handoverDate, basicSal).run();
+    }
+    syncedStaff = true;
+  }
+
+  await logAudit(db, actor.email, actor.role, 'PRINCIPAL_HANDOVER', `INST #${targetInstId} (${inst.code}): ${inst.principal_name || '-'} -> ${newName} (${newTitle})${transferredLogin ? ' | Admin login transferred to ' + newEmail : ''}${syncedStaff ? ' | Synced to Teachers/Payroll' : ''}`, request);
   const principalHistory = (await db.prepare('SELECT * FROM principal_history WHERE institute_id = ? ORDER BY id DESC LIMIT 30').bind(targetInstId).all()).results || [];
-  return { ok: true, transferred_login: transferredLogin, principalHistory };
+  return { ok: true, transferred_login: transferredLogin, synced_staff: syncedStaff, principalHistory };
 }
 
 async function handleApi(request, env, url, path) {
@@ -1922,7 +1948,7 @@ async function handleApi(request, env, url, path) {
     let institute = null;
     if (user.institute_id) institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(user.institute_id).first();
     const token = await signToken({ uid: user.id, role: user.role, institute_id: user.institute_id }, env.JWT_SECRET);
-    const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const nowIso = nowBdISO();
     const isNewDevice = Boolean(user.last_login_ip && user.last_login_ip !== ip);
     await db.prepare('UPDATE users SET last_login_at = ?, last_login_ip = ?, login_count = COALESCE(login_count, 0) + 1 WHERE id = ?').bind(nowIso, ip, user.id).run();
     if (isNewDevice) {
