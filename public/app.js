@@ -692,10 +692,16 @@
         saveLocalDb(db);
         return { ok: true };
       }
+      if (path === '/api/superadmin/payments/clear-legacy') {
+        const deleted = db.subscription_payments.length;
+        db.subscription_payments = [];
+        saveLocalDb(db);
+        return { ok: true, deleted };
+      }
       if (path === '/api/superadmin/payment-action') {
         const pay = db.subscription_payments.find(p => p.id === Number(body.payment_id));
         if (pay) {
-          pay.status = body.action === 'approve' ? 'approved' : 'rejected';
+          pay.status = body.action === 'approve' ? 'approved' : (body.action === 'refund' ? 'refunded' : 'rejected');
           pay.reviewed_at = todayISO();
           if (pay.status === 'approved') {
             const inst = db.institutes.find(i => i.id === pay.institute_id);
@@ -2163,8 +2169,15 @@
       const isDemoRow = (i) => DEMO_CODES.includes(String(i.code || '').toUpperCase());
       const realInsts = institutes.filter(i => !isDemoRow(i));
       const realPayments = payments.filter(p => !isDemoPay(p));
+      const realUnified = (state.sa.unifiedPayments || []).filter(p => !isDemoPay(p));
+      const realUpSub = realUnified.filter(p => p.payment_category === 'subscription' || !p.payment_category);
       const totalRev = realPayments.filter(p => p.status === 'approved').reduce((a, b) => a + Number(b.amount || 0), 0);
-      const pendingPay = realPayments.filter(p => p.status === 'pending').length;
+      const pendingPay = realPayments.filter(p => p.status === 'pending').length + realUpSub.filter(p => p.status === 'pending' || p.status === 'under_review').length;
+      const refUp = realUnified.filter(p => p.status === 'refunded');
+      const refUpTrx = new Set(refUp.map(x => String(x.trx_id || '').toLowerCase()).filter(Boolean));
+      const refLeg = realPayments.filter(p => p.status === 'refunded' && (!p.trx_id || !refUpTrx.has(String(p.trx_id).toLowerCase())));
+      const totalReturned = refUp.reduce((a, b) => a + Number(b.total_amount || b.base_amount || 0), 0) + refLeg.reduce((a, b) => a + Number(b.amount || 0), 0);
+      const returnedCount = refUp.length + refLeg.length;
       const activeInsts = realInsts.filter(i => i.status === 'active' || i.status === 'trial').length;
 
       let body = '';
@@ -2177,11 +2190,12 @@
               <button class="btn btn-primary btn-sm" onclick="openSignupModal()">+ ${t('add')}</button>
             </div>
           </div>
-          <div class="grid-4" style="margin-bottom:18px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:18px;">
             <div class="kpi-card"><div class="kpi-label">${t('saInstitutes')}</div><div class="kpi-val">${realInsts.length}</div><small style="color:var(--muted);">+${institutes.length - realInsts.length} Demo</small></div>
             <div class="kpi-card"><div class="kpi-label">${t('active')} / ${t('trial')}</div><div class="kpi-val" style="color:var(--teal);">${activeInsts}</div><small style="color:var(--muted);">${state.lang==='bn'?'আসল প্রতিষ্ঠান':'Real Clients'}</small></div>
             <div class="kpi-card"><div class="kpi-label">${t('pending')} ${t('saPayments')}</div><div class="kpi-val" style="color:var(--amber);">${pendingPay}</div><small style="color:var(--muted);">${state.lang==='bn'?'ডেমো বাদে':'Excl. Demo'}</small></div>
             <div class="kpi-card"><div class="kpi-label">${state.lang === 'bn' ? 'মোট সাবস্ক্রিপশন আয়' : 'Total SaaS Revenue'}</div><div class="kpi-val" style="color:var(--emerald);">${t('bdt')}${totalRev.toLocaleString()}</div><small style="color:var(--muted);">${state.lang==='bn'?'ডেমো বাদে':'Excl. Demo'}</small></div>
+            <div class="kpi-card" style="cursor:pointer;border-left:3px solid #9333EA;" title="${state.lang==='bn'?'রিফান্ড তালিকা দেখতে ক্লিক করুন':'Click to view returned payments'}" onclick="state.tab='saPayments';state.saPayFilter='refunded';render()"><div class="kpi-label">${state.lang === 'bn' ? 'মোট রিটার্ন / রিফান্ড' : 'Amount Returned'}</div><div class="kpi-val" style="color:#7C3AED;">${t('bdt')}${totalReturned.toLocaleString()}</div><small style="color:var(--muted);">${returnedCount} ${state.lang==='bn'?'টি রিটার্ন':'returned'} (${state.lang==='bn'?'ডেমো বাদে':'Excl. Demo'})</small></div>
           </div>
           ${renderBarChart(state.lang==='bn' ? 'প্ল্যাটফর্ম অ্যানালিটিক্স (প্রতিষ্ঠানের ধরন ও আয়)' : 'SaaS Analytics (Institution Mix & Revenue)', [
             { label: 'Schools & Colleges', value: institutes.filter(x=>['school','college','combined'].includes(x.type)).length, display: institutes.filter(x=>['school','college','combined'].includes(x.type)).length + ' Schools/Colleges', color: '#1D4ED8' },
@@ -2236,6 +2250,11 @@
         const totBase = paidUp.reduce((a, x) => a + Number(x.base_amount || 0), 0);
         const totChg = paidUp.reduce((a, x) => a + Number(x.charge_amount || 0), 0);
         const totGrand = paidUp.reduce((a, x) => a + Number(x.total_amount || 0), 0);
+        const refundedUpList = upSource.filter(x => x.status === 'refunded' && (!fCat || x.payment_category === fCat) && (!fInstId || String(x.institute_id || '') === fInstId) && (!fStuId || String(x.student_id || '') === fStuId) && matchPay(x));
+        const refundedUpTrxSet = new Set(refundedUpList.map(x => String(x.trx_id || '').toLowerCase()).filter(Boolean));
+        const refundedLegList = filteredLegacy.filter(x => x.status === 'refunded' && (!x.trx_id || !refundedUpTrxSet.has(String(x.trx_id).toLowerCase())));
+        const totReturned = refundedUpList.reduce((a, x) => a + Number(x.total_amount || x.base_amount || 0), 0) + refundedLegList.reduce((a, x) => a + Number(x.amount || 0), 0);
+        const totReturnedCnt = refundedUpList.length + refundedLegList.length;
         const pctNow = getOnlineChargePct();
         const badgeFor = (st) => st === 'paid' || st === 'approved' ? 'badge-green' : (st === 'pending' || st === 'under_review' ? 'badge-amber' : (st === 'refunded' ? 'badge-purple' : 'badge-rose'));
         const hasFilter = Boolean(qRaw || fInstId || fStuId || fStatus || fCat || state.saPayServerResults);
@@ -2275,10 +2294,11 @@
               ${qRaw ? `<span class="badge badge-slate">Query: ${esc(qRaw)}</span>` : ''}
             </div>` : ''}
           </div>
-          <div class="grid-3" style="margin-bottom:16px;">
+          <div class="grid-4" style="margin-bottom:16px;">
             <div class="kpi-card"><div class="kpi-label">Paid Base Amount</div><div class="kpi-val">${t('bdt')}${totBase.toLocaleString()}</div></div>
             <div class="kpi-card"><div class="kpi-label">Online Charge (+${pctNow}%)</div><div class="kpi-val" style="color:var(--teal);">${t('bdt')}${totChg.toLocaleString()}</div></div>
             <div class="kpi-card"><div class="kpi-label">Grand Total Collected (+${pctNow}%)</div><div class="kpi-val" style="color:var(--emerald);">${t('bdt')}${totGrand.toLocaleString()}</div></div>
+            <div class="kpi-card" style="cursor:pointer;border-left:3px solid #9333EA;${fStatus==='refunded'?'box-shadow:0 0 0 2px #9333EA;':''}" title="${state.lang==='bn'?'রিফান্ড ফিল্টার করতে ক্লিক করুন':'Click to toggle refunded filter'}" onclick="state.saPayFilter=state.saPayFilter==='refunded'?'':'refunded';render()"><div class="kpi-label">${state.lang==='bn'?'মোট রিটার্ন / রিফান্ড':'Amount Returned (Refunded)'}</div><div class="kpi-val" style="color:#7C3AED;">${t('bdt')}${totReturned.toLocaleString()}</div><small style="color:var(--muted);">${totReturnedCnt} ${state.lang==='bn'?'টি রিটার্ন':'returned'}${fStatus==='refunded'?' • Filtered':''}</small></div>
           </div>
           <div class="table-wrap" style="margin-bottom:18px;">
             <table>
@@ -2298,7 +2318,7 @@
                       <strong>${esc(p.institute_name || ('Inst #' + (p.institute_id || '-')))}</strong>${p.institute_code ? ` <small>(${esc(p.institute_code)})</small>` : ''}
                       ${p.student_name ? `<br><small style="color:var(--teal);cursor:pointer;text-decoration:underline;" onclick="openEntityPaymentDetails('student',${p.student_id})">${esc(p.student_name)}${p.student_roll ? ` • Roll ${esc(formatRoll(p.student_roll))}` : ''}</small>` : ''}
                     </td>
-                    <td>৳${Number(p.base_amount||0).toLocaleString()} + ৳${Number(p.charge_amount||0).toLocaleString()} (${p.charge_percent}%) = <strong style="color:var(--emerald);">৳${Number(p.total_amount||0).toLocaleString()}</strong></td>
+                    <td>৳${Number(p.base_amount||0).toLocaleString()} + ৳${Number(p.charge_amount||0).toLocaleString()} (${p.charge_percent}%) = <strong style="color:${p.status==='refunded'?'#7C3AED':'var(--emerald)'};">৳${Number(p.total_amount||0).toLocaleString()}</strong>${p.status==='refunded'?`<br><small style="color:#7C3AED;font-weight:700;">↺ ${state.lang==='bn'?'রিটার্ন হয়েছে':'Returned'}: ৳${Number(p.total_amount||p.base_amount||0).toLocaleString()}</small>`:''}</td>
                     <td>${esc(p.method)} • <code>${esc(p.trx_id || '-')}</code><br><small>${esc(p.sender_phone || '')}</small></td>
                     <td><span class="badge ${badgeFor(p.status)}">${esc(p.status)}</span></td>
                     <td style="white-space:nowrap;">
@@ -2312,7 +2332,10 @@
             </table>
           </div>
           ${filteredLegacy.length ? `
-          <h3 style="margin:12px 0 8px;color:var(--navy);font-size:1rem;">Legacy Subscription Payments</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 8px;">
+            <h3 style="margin:0;color:var(--navy);font-size:1rem;">Legacy Subscription Payments (${filteredLegacy.length})</h3>
+            <button class="btn btn-danger btn-sm" onclick="clearSaLegacyPayments()">${state.lang==='bn'?'সব লিগ্যাসি পেমেন্ট ক্লিয়ার করুন':'Clear Legacy Payments'}</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead><tr><th>ID Tags &amp; Institute</th><th>Plan</th><th>Amount</th><th>Method &amp; TrxID</th><th>${t('status')}</th><th>${t('actions')}</th></tr></thead>
@@ -2327,7 +2350,7 @@
                       <strong>${esc(p.institute_name)}</strong> (${esc(p.institute_code)})
                     </td>
                     <td>${esc(p.plan_name)} (${esc(p.billing_cycle)})</td>
-                    <td><strong>${t('bdt')}${Number(p.amount).toLocaleString()}</strong></td>
+                    <td><strong style="${p.status==='refunded'?'color:#7C3AED;':''}">${t('bdt')}${Number(p.amount).toLocaleString()}</strong>${p.status==='refunded'?`<br><small style="color:#7C3AED;font-weight:700;">↺ ${state.lang==='bn'?'রিটার্ন হয়েছে':'Returned'}</small>`:''}</td>
                     <td>${esc(p.method)} • <code>${esc(p.trx_id)}</code><br><small>${esc(p.sender_phone)}</small></td>
                     <td><span class="badge ${badgeFor(p.status)}">${esc(p.status)}</span></td>
                     <td style="white-space:nowrap;">
@@ -5680,8 +5703,21 @@
     }
 
     async function saPayAction(id, action) {
+      if (action === 'refund' && !confirm(state.lang === 'bn' ? 'এই পেমেন্টটি Refund (Amount Return) হিসেবে মার্ক করবেন?' : 'Mark this payment as REFUNDED (Amount Returned)?')) return;
       await api('/api/superadmin/payment-action', { method: 'POST', body: JSON.stringify({ payment_id: id, action }) });
       state.saPayServerResults = null; await loadSuperAdmin(); toast('Payment ' + action + 'd!');
+    }
+    async function clearSaLegacyPayments() {
+      const msg = state.lang === 'bn'
+        ? 'সব Legacy Subscription Payments মুছে ফেলবেন? (ডেমো/টেস্ট ডাটা ক্লিয়ার হয়ে ০ হয়ে যাবে)'
+        : 'Clear all Legacy Subscription Payments? This will permanently remove all legacy subscription payment rows.';
+      if (!confirm(msg)) return;
+      try {
+        const res = await api('/api/superadmin/payments/clear-legacy', { method: 'POST' });
+        state.saPayServerResults = null;
+        await loadSuperAdmin();
+        toast(state.lang === 'bn' ? `${res.deleted || 0}টি লিগ্যাসি পেমেন্ট ক্লিয়ার হয়েছে!` : `Cleared ${res.deleted || 0} legacy payment(s)!`);
+      } catch (e) { toast(e.message); }
     }
     function openPlanEditModal(p) {
       showModal(`Edit Plan: ${esc(p.name_en)}`, `
