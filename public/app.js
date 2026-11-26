@@ -92,7 +92,6 @@
         eiin: 'EIIN / Code',
         phone: 'Phone Number',
         email: 'Email Address',
-        password: 'Password',
         address: 'Address',
         division: 'Division',
         principalName: 'Principal / Headmaster / Muhtamim Name',
@@ -200,7 +199,6 @@
         eiin: 'EIIN / কোড',
         phone: 'মোবাইল নম্বর',
         email: 'ইমেইল অ্যাড্রেস',
-        password: 'পাসওয়ার্ড',
         address: 'ঠিকানা',
         division: 'বিভাগ',
         principalName: 'প্রধান শিক্ষক / অধ্যক্ষ / মুহতামিমের নাম',
@@ -252,7 +250,6 @@
       toast(state.lang==='bn' ? `${groupKey.toUpperCase()} বিষয় তালিকা লোড হয়েছে!` : `${groupKey.toUpperCase()} subjects loaded!`);
     }
 
-    const SECRET_ADMIN_GATE = 'offline-demo-only-gate';
     const DIVISIONS = ['Chattogram', 'Dhaka', 'Rajshahi', 'Khulna', 'Sylhet', 'Barishal', 'Rangpur', 'Mymensingh'];
 
 
@@ -411,10 +408,10 @@
           { id: 3, code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা', type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com', address: 'Hathazari, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Mufti Abdur Rahman', principal_title: 'Muhtamim (মুহতামিম)', signature_data: '', plan_id: 3, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_local_demo_qwm303', allowed_domains: '*', integration_enabled: 1, custom_domain: 'jamia.darulquran.org', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।' }
         ],
         users: [
-          { id: 1, institute_id: null, role: 'superadmin', name: 'Institute360 Super Admin', email: 'superadmin@offline.demo', phone: '', password: 'OfflineDemoOnly!360', status: 'active' },
-          { id: 2, institute_id: 1, role: 'admin', name: 'Md. Kamrul Hasan', email: 'school@demo.com', phone: '01811223344', password: 'demo123', status: 'active' },
-          { id: 3, institute_id: 2, role: 'admin', name: 'Maulana Abdul Karim', email: 'alia@demo.com', phone: '01711223344', password: 'demo123', status: 'active' },
-          { id: 4, institute_id: 3, role: 'admin', name: 'Mufti Abdur Rahman', email: 'qawmi@demo.com', phone: '01911223344', password: 'demo123', status: 'active' }
+          { id: 1, institute_id: null, role: 'superadmin', name: 'Institute360 Super Admin', email: 'superadmin@offline.demo', phone: '', status: 'active' },
+          { id: 2, institute_id: 1, role: 'admin', name: 'Md. Kamrul Hasan', email: 'school@demo.com', phone: '01811223344', status: 'active' },
+          { id: 3, institute_id: 2, role: 'admin', name: 'Maulana Abdul Karim', email: 'alia@demo.com', phone: '01711223344', status: 'active' },
+          { id: 4, institute_id: 3, role: 'admin', name: 'Mufti Abdur Rahman', email: 'qawmi@demo.com', phone: '01911223344', status: 'active' }
         ],
         subscription_payments: [
           { id: 1, institute_id: 1, plan_id: 2, billing_cycle: 'yearly', amount: 30000, method: 'bKash', trx_id: 'TRXSCH101', sender_phone: '01811223344', status: 'approved', reviewed_at: today, created_at: today },
@@ -532,13 +529,14 @@
       const db = getLocalDb();
       const method = (options.method || 'GET').toUpperCase();
       const body = options.body ? JSON.parse(options.body) : {};
+      const instId = state.user?.institute_id;
 
       if (path === '/api/public/bootstrap') {
         return { plans: db.plans, settings: db.settings, stats: { institutes: db.institutes.length, students: db.students.length } };
       }
       if (path === '/api/auth/login') {
-        const u = db.users.find(x => x.email.toLowerCase() === String(body.email || '').trim().toLowerCase() && x.password === body.password);
-        if (!u || (u.role === 'superadmin' && body.admin_gate !== SECRET_ADMIN_GATE)) throw new Error('Invalid email or password');
+        const u = db.users.find(x => x.email.toLowerCase() === String(body.email || '').trim().toLowerCase() && x.role !== 'superadmin');
+        if (!u || !String(body.password || '').trim()) throw new Error('Invalid email or password');
         const inst = u.institute_id ? db.institutes.find(i => i.id === u.institute_id) : null;
         return { token: 'local_' + u.id, user: { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, institute_id: u.institute_id }, institute: inst };
       }
@@ -725,7 +723,6 @@
       }
 
       // Tenant Local API
-      const instId = state.user?.institute_id;
       if (path === '/api/tenant/bootstrap') {
         return {
           institute: db.institutes.find(i => i.id === instId),
