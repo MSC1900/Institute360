@@ -1135,9 +1135,9 @@
             <tbody>${expRows}</tbody>
           </table>` : ''}
 
-          <div style="display:flex;justify-content:space-between;margin-top:44px;font-size:12px;color:#475569;">
-            <div style="border-top:1px solid #64748B;padding-top:5px;width:155px;text-align:center;">Accountant Signature</div>
-            <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">${esc(inst.principal_title || 'Principal / Muhtamim')}</div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:28px;font-size:12px;color:#475569;">
+            ${renderDocSigHtml(inst, 'receipt_left', 'accountant', 155, 28)}
+            ${renderDocSigHtml(inst, 'receipt_right', 'principal', 180, 28)}
           </div>
           <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || "")} Accounts • Month: ${esc(monthKey)} • ${todayISO()}` : `Printed via Institute360 Accounts • Month: ${esc(monthKey)} • Printed on ${todayISO()}`}</div>
         </div>`;
@@ -1192,9 +1192,9 @@
             </thead>
             <tbody>${rows || '<tr><td colspan="7" style="padding:12px;text-align:center;color:#64748B;">No students found for this filter.</td></tr>'}</tbody>
           </table>
-          <div style="display:flex;justify-content:space-between;margin-top:44px;font-size:12px;color:#475569;">
-            <div style="border-top:1px solid #64748B;padding-top:5px;width:150px;text-align:center;">Class Teacher</div>
-            <div style="border-top:1px solid #64748B;padding-top:5px;width:180px;text-align:center;">${esc(inst.principal_title || 'Principal / Headmaster')}</div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:28px;font-size:12px;color:#475569;">
+            ${renderDocSigHtml(inst, 'marksheet_left', 'class_teacher', 150, 28)}
+            ${renderDocSigHtml(inst, 'marksheet_right', 'principal', 180, 28)}
           </div>
           <div style="text-align:center;font-size:10px;color:#94A3B8;margin-top:16px;">${isWhiteLabel(inst) ? `${esc(inst.name_en || "")} • Month: ${esc(monthKey)} • ${todayISO()}` : `Printed via Institute360 • Month: ${esc(monthKey)} • Printed on ${todayISO()}`}</div>
         </div>`;
@@ -3860,6 +3860,76 @@
             </div>
             <button class="btn btn-primary" style="margin-top:16px;"> ${t('save')}</button>
           </form>
+
+          ${(() => {
+            const ds = getDocSigs(inst);
+            const pHist = d.principalHistory || [];
+            const roleOpts = (sel, allowNone = false) => [
+              ['principal', state.lang==='bn'?'প্রতিষ্ঠান প্রধান (Principal)':'Principal / Headmaster'],
+              ['exam_controller', state.lang==='bn'?'পরীক্ষা নিয়ন্ত্রক / কমিটি (Exam Controller)':'Exam Controller / Committee'],
+              ['class_teacher', state.lang==='bn'?'শ্রেণি শিক্ষক (Class Teacher)':'Class Teacher'],
+              ['accountant', state.lang==='bn'?'হিসাবরক্ষক (Accountant / Cashier)':'Accountant / Cashier'],
+              ...(allowNone ? [['none', state.lang==='bn'?'স্বাক্ষর নেই (লুকান)':'None (Hide)']] : [])
+            ].map(([v, l]) => `<option value="${v}" ${sel===v?'selected':''}>${l}</option>`).join('');
+            const sigBox = (key, labelBn, labelEn, titleName, titleVal) => `
+              <div style="border:1px solid var(--border);border-radius:10px;padding:12px;background:#F8FAFC;">
+                <div style="font-weight:700;font-size:0.86rem;color:var(--navy);margin-bottom:6px;">${state.lang==='bn'?labelBn:labelEn}</div>
+                ${titleName ? `<input class="input" name="${titleName}" value="${esc(titleVal)}" style="margin-bottom:8px;padding:6px 9px;font-size:0.83rem;" placeholder="Label on document" />` : `<div style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">${esc(inst.principal_title || 'Principal')}</div>`}
+                <div id="docSigPrev_${key}" style="min-height:44px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px dashed #CBD5E1;border-radius:6px;margin-bottom:8px;padding:4px;">
+                  ${ds[key] ? `<img src="${esc(ds[key])}" alt="Signature" style="max-height:38px;max-width:150px;object-fit:contain;" />` : `<span style="font-size:0.78rem;color:var(--muted);">${state.lang==='bn'?'কোনো স্বাক্ষর নেই':'No signature'}</span>`}
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input type="file" accept="image/*" class="input" style="padding:4px;font-size:0.76rem;flex:1;" onchange="handleDocSigUpload('${key}', this)" />
+                  <button type="button" class="btn btn-outline btn-sm" onclick="clearDocSig('${key}')">✕</button>
+                </div>
+              </div>`;
+            return `
+            <form class="card" style="margin-top:18px;border-left:4px solid var(--navy);" onsubmit="saveDocumentSignatures(event)">
+              <h3 style="margin:0 0 6px;color:var(--navy);">${state.lang==='bn'?'কাগজপত্রের আলাদা স্বাক্ষর সেটআপ (আইডি কার্ড, অ্যাডমিট, মার্কশিট, রসিদ)':'Role-Based Document Signatures (ID Card, Admit, Marksheet, Receipt)'}</h3>
+              <p style="margin:0 0 12px;font-size:0.84rem;color:var(--muted);">${state.lang==='bn'?'প্রতিটি পদের জন্য আলাদা ডিজিটাল স্বাক্ষর আপলোড করুন এবং কোন কাগজে কার স্বাক্ষর বসবে তা নির্ধারণ করুন।':'Upload separate digital signatures for each role and map which signature appears on ID Cards, Admit Cards, Marksheets, and Receipts.'}</p>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px;">
+                ${sigBox('principal_sig', '১. প্রতিষ্ঠান প্রধানের স্বাক্ষর', '1. Principal / Headmaster Signature', '', '')}
+                ${sigBox('exam_controller_sig', '২. পরীক্ষা নিয়ন্ত্রক / কমিটির স্বাক্ষর', '2. Exam Controller / Committee Signature', 'exam_controller_title', ds.exam_controller_title)}
+                ${sigBox('class_teacher_sig', '৩. শ্রেণি শিক্ষকের স্বাক্ষর', '3. Class Teacher Signature', 'class_teacher_title', ds.class_teacher_title)}
+                ${sigBox('accountant_sig', '৪. হিসাবরক্ষক / ক্যাশিয়ারের স্বাক্ষর', '4. Accountant / Cashier Signature', 'accountant_title', ds.accountant_title)}
+              </div>
+              <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;">
+                <div style="font-weight:700;font-size:0.86rem;color:var(--navy);margin-bottom:8px;">${state.lang==='bn'?'কোন কাগজে কার স্বাক্ষর থাকবে (Document Signature Mapping)':'Document Signature Mapping'}</div>
+                <div class="form-grid">
+                  <div class="field"><label>${state.lang==='bn'?'আইডি কার্ড (ID Card)':'ID Card'}</label><select class="select" name="map_id_card">${roleOpts(ds.doc_map.id_card, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'অ্যাডমিট কার্ড (বাম পাশে)':'Admit Card (Left)'}</label><select class="select" name="map_admit_left">${roleOpts(ds.doc_map.admit_left, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'অ্যাডমিট কার্ড (ডান পাশে)':'Admit Card (Right)'}</label><select class="select" name="map_admit_right">${roleOpts(ds.doc_map.admit_right, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'মার্কশিট (বাম পাশে)':'Marksheet (Left)'}</label><select class="select" name="map_marksheet_left">${roleOpts(ds.doc_map.marksheet_left, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'মার্কশিট (মাঝে — পরীক্ষা কমিটি)':'Marksheet (Center — Exam Comm.)'}</label><select class="select" name="map_marksheet_center">${roleOpts(ds.doc_map.marksheet_center, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'মার্কশিট (ডান পাশে)':'Marksheet (Right)'}</label><select class="select" name="map_marksheet_right">${roleOpts(ds.doc_map.marksheet_right, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'ফি রসিদ (বাম পাশে)':'Fee Receipt (Left)'}</label><select class="select" name="map_receipt_left">${roleOpts(ds.doc_map.receipt_left, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'ফি রসিদ (ডান পাশে)':'Fee Receipt (Right)'}</label><select class="select" name="map_receipt_right">${roleOpts(ds.doc_map.receipt_right, true)}</select></div>
+                  <div class="field"><label>${state.lang==='bn'?'ডোনেশন / লিল্লাহ রসিদ':'Donation / Lillah Receipt'}</label><select class="select" name="map_donation_right">${roleOpts(ds.doc_map.donation_right, true)}</select></div>
+                </div>
+              </div>
+              <button class="btn btn-primary">${state.lang==='bn'?'স্বাক্ষর সেটআপ সেভ করুন':'Save Document Signatures'}</button>
+            </form>
+
+            <div class="card" style="margin-top:18px;border-left:4px solid #7C3AED;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                <div>
+                  <h3 style="margin:0;color:var(--navy);">${state.lang==='bn'?'প্রতিষ্ঠান প্রধান পরিবর্তন ও দায়িত্ব হস্তান্তর (Principal Handover)':'Principal / Admin Handover & Tenure History'}</h3>
+                  <p style="margin:4px 0 0;font-size:0.84rem;color:var(--muted);">${state.lang==='bn'?'প্রতিষ্ঠান প্রধান বদলি বা পরিবর্তন হলে ১ ক্লিকে নতুন প্রধানের নাম, স্বাক্ষর ও অ্যাডমিন অ্যাক্সেস হস্তান্তর করুন (প্রতিষ্ঠানের কোনো ডেটা হারাবে না)।':'Safely transfer principal profile, digital signature, and admin login when leadership changes without losing any institutional data.'}</p>
+                </div>
+                <button type="button" class="btn btn-navy btn-sm" onclick="openPrincipalHandoverModal(false)">${state.lang==='bn'?'প্রতিষ্ঠান প্রধান পরিবর্তন করুন':'Change Principal / Handover'}</button>
+              </div>
+              ${pHist.length ? `
+                <div style="margin-top:10px;">
+                  <strong style="font-size:0.84rem;color:var(--navy);">${state.lang==='bn'?'প্রাক্তন প্রতিষ্ঠান প্রধানগণ':'Former Principals History'} (${pHist.length})</strong>
+                  <div class="table-wrap" style="margin-top:6px;">
+                    <table>
+                      <thead><tr><th>Name</th><th>Title</th><th>Tenure</th><th>Note</th></tr></thead>
+                      <tbody>${pHist.map(h => `<tr><td><strong>${esc(h.principal_name)}</strong></td><td>${esc(h.principal_title || '-')}</td><td>${esc(h.from_date || '-')} → ${esc(h.to_date || '-')}</td><td>${esc(h.note || '-')}</td></tr>`).join('')}</tbody>
+                    </table>
+                  </div>
+                </div>` : `<small style="color:var(--muted);">${state.lang==='bn'?'এখনো কোনো হ্যান্ডওভার রেকর্ড নেই।':'No former principal handover records yet.'}</small>`}
+            </div>`;
+          })()}
         `;
       } else if (state.tab === 'store') {
         const catalog = d.addonCatalog || [];
@@ -5076,6 +5146,171 @@
       await loadTenant(); toast('Profile updated!');
     }
 
+    // --- v152: ROLE-BASED DOCUMENT SIGNATURES & PRINCIPAL HANDOVER ---
+    function getDocSigs(inst) {
+      let parsed = {};
+      try {
+        parsed = typeof inst?.document_signatures === 'string'
+          ? JSON.parse(inst.document_signatures || '{}')
+          : (inst?.document_signatures || {});
+      } catch { parsed = {}; }
+      const dm = parsed.doc_map || {};
+      return {
+        principal_sig: parsed.principal_sig || inst?.signature_data || '',
+        principal_title: inst?.principal_title || 'Principal / Headmaster',
+        exam_controller_sig: parsed.exam_controller_sig || '',
+        exam_controller_title: parsed.exam_controller_title || 'Exam Controller',
+        class_teacher_sig: parsed.class_teacher_sig || '',
+        class_teacher_title: parsed.class_teacher_title || 'Class Teacher',
+        accountant_sig: parsed.accountant_sig || '',
+        accountant_title: parsed.accountant_title || 'Cashier / Accountant',
+        doc_map: {
+          id_card: dm.id_card || 'principal',
+          admit_left: dm.admit_left || 'class_teacher',
+          admit_right: dm.admit_right || 'principal',
+          marksheet_left: dm.marksheet_left || 'class_teacher',
+          marksheet_center: dm.marksheet_center || 'exam_controller',
+          marksheet_right: dm.marksheet_right || 'principal',
+          receipt_left: dm.receipt_left || 'accountant',
+          receipt_right: dm.receipt_right || 'principal',
+          donation_right: dm.donation_right || 'principal'
+        }
+      };
+    }
+
+    function resolveDocSig(inst, slotKey, fallbackRole = 'principal') {
+      const ds = getDocSigs(inst);
+      const role = ds.doc_map[slotKey] || fallbackRole;
+      if (role === 'none') return null;
+      if (role === 'exam_controller') return { role, img: ds.exam_controller_sig, label: ds.exam_controller_title || 'Exam Controller' };
+      if (role === 'class_teacher') return { role, img: ds.class_teacher_sig, label: ds.class_teacher_title || 'Class Teacher' };
+      if (role === 'accountant') return { role, img: ds.accountant_sig, label: ds.accountant_title || 'Cashier / Accountant' };
+      return { role: 'principal', img: ds.principal_sig, label: ds.principal_title || 'Principal / Headmaster' };
+    }
+
+    function renderDocSigHtml(inst, slotKey, fallbackRole = 'principal', widthPx = 155, imgHeightPx = 30) {
+      const info = resolveDocSig(inst, slotKey, fallbackRole);
+      if (!info) return `<div style="width:${widthPx}px;"></div>`;
+      return `<div style="width:${widthPx}px;text-align:center;">
+        ${info.img ? `<img src="${esc(info.img)}" alt="${esc(info.label)}" style="max-height:${imgHeightPx}px;max-width:${widthPx - 10}px;object-fit:contain;display:block;margin:0 auto 2px;" />` : `<div style="height:${Math.max(18, imgHeightPx - 8)}px;"></div>`}
+        <div style="border-top:1px solid #334155;padding-top:3px;">${esc(info.label)}</div>
+      </div>`;
+    }
+
+    window._tempDocSigs = {};
+    function handleDocSigUpload(roleKey, input) {
+      if (input.files && input.files[0]) {
+        compressImageFile(input.files[0], 320, dataUrl => {
+          window._tempDocSigs[roleKey] = dataUrl;
+          const prev = document.getElementById('docSigPrev_' + roleKey);
+          if (prev) prev.innerHTML = `<img src="${dataUrl}" alt="Signature" style="max-height:38px;max-width:150px;object-fit:contain;background:#fff;border:1px solid #CBD5E1;border-radius:4px;padding:2px;" />`;
+          toast(state.lang === 'bn' ? 'স্বাক্ষর প্রস্তুত — Save Signatures চাপুন!' : 'Signature ready — click Save Signatures!');
+        });
+      }
+    }
+    function clearDocSig(roleKey) {
+      window._tempDocSigs[roleKey] = '';
+      const prev = document.getElementById('docSigPrev_' + roleKey);
+      if (prev) prev.innerHTML = `<span style="font-size:0.78rem;color:var(--muted);">${state.lang==='bn'?'কোনো স্বাক্ষর নেই':'No signature'}</span>`;
+    }
+    async function saveDocumentSignatures(e) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      const ds = getDocSigs(state.tenant.institute);
+      const pickSig = (k) => (k in window._tempDocSigs) ? window._tempDocSigs[k] : ds[k];
+      const payload = {
+        principal_sig: pickSig('principal_sig'),
+        exam_controller_sig: pickSig('exam_controller_sig'),
+        exam_controller_title: fd.exam_controller_title || 'Exam Controller',
+        class_teacher_sig: pickSig('class_teacher_sig'),
+        class_teacher_title: fd.class_teacher_title || 'Class Teacher',
+        accountant_sig: pickSig('accountant_sig'),
+        accountant_title: fd.accountant_title || 'Cashier / Accountant',
+        doc_map: {
+          id_card: fd.map_id_card || 'principal',
+          admit_left: fd.map_admit_left || 'class_teacher',
+          admit_right: fd.map_admit_right || 'principal',
+          marksheet_left: fd.map_marksheet_left || 'class_teacher',
+          marksheet_center: fd.map_marksheet_center || 'exam_controller',
+          marksheet_right: fd.map_marksheet_right || 'principal',
+          receipt_left: fd.map_receipt_left || 'accountant',
+          receipt_right: fd.map_receipt_right || 'principal',
+          donation_right: fd.map_donation_right || 'principal'
+        }
+      };
+      try {
+        await api('/api/tenant/document-signatures', { method: 'POST', body: JSON.stringify(payload) });
+        window._tempDocSigs = {};
+        await loadTenant();
+        toast(state.lang === 'bn' ? 'কাগজপত্রের স্বাক্ষর সেভ হয়েছে!' : 'Document signatures saved!');
+      } catch (err) { toast(err.message); }
+    }
+
+    window._tempHandoverSig = '';
+    function handleHandoverSigUpload(input) {
+      if (input.files && input.files[0]) {
+        compressImageFile(input.files[0], 320, dataUrl => {
+          window._tempHandoverSig = dataUrl;
+          toast(state.lang === 'bn' ? 'নতুন প্রধানের স্বাক্ষর যুক্ত হয়েছে!' : 'New principal signature attached!');
+        });
+      }
+    }
+    function openPrincipalHandoverModal(isSuperAdmin = false, saInstId = null) {
+      window._tempHandoverSig = '';
+      const inst = isSuperAdmin
+        ? (state.sa?.institutes || []).find(x => Number(x.id) === Number(saInstId))
+        : state.tenant?.institute;
+      if (!inst) return toast('Institute not found.');
+      const bn = state.lang === 'bn';
+      showModal(bn ? `প্রতিষ্ঠান প্রধান পরিবর্তন / হ্যান্ডওভার — ${inst.code}` : `Principal / Admin Handover — ${inst.code}`, `
+        <form onsubmit="submitPrincipalHandover(event, ${isSuperAdmin ? 'true' : 'false'}, ${Number(inst.id)})" style="display:flex;flex-direction:column;gap:11px;">
+          <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px 12px;font-size:0.84rem;color:#1E3A8A;">
+            <strong>${bn ? 'বর্তমান প্রধান' : 'Outgoing Principal'}:</strong> ${esc(inst.principal_name || '-')} (${esc(inst.principal_title || 'Principal')})<br>
+            <span>${bn ? 'হ্যান্ডওভার করলে বর্তমান প্রধানের নাম প্রাক্তন প্রধানদের তালিকায় সংরক্ষিত থাকবে এবং নতুন প্রধানের নাম ও স্বাক্ষর সব কাগজপত্রে চালু হবে।' : 'Outgoing principal will be archived in Former Principals history and the new principal will take effect across all documents.'}</span>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>${bn ? 'নতুন প্রতিষ্ঠান প্রধানের নাম *' : 'New Principal / Head Name *'}</label><input class="input" name="new_principal_name" required placeholder="e.g. Prof. Md. Rafiqul Islam" /></div>
+            <div class="field"><label>${bn ? 'পদবি (Title)' : 'Title'}</label><input class="input" name="new_principal_title" value="${esc(inst.principal_title || 'Principal / Headmaster')}" /></div>
+            <div class="field"><label>${bn ? 'নতুন প্রধানের ফোন' : 'New Principal Phone'}</label><input class="input" name="new_phone" placeholder="01XXXXXXXXX" /></div>
+            <div class="field"><label>${bn ? 'হ্যান্ডওভার তারিখ' : 'Handover Date'}</label><input class="input" type="date" name="handover_date" value="${todayISO()}" /></div>
+            <div class="field"><label>${bn ? 'নতুন প্রধানের স্বাক্ষর (ঐচ্ছিক)' : 'New Principal Signature (Optional)'}</label><input type="file" accept="image/*" class="input" onchange="handleHandoverSigUpload(this)" /></div>
+            <div class="field"><label>${bn ? 'নোট / কারণ' : 'Handover Note'}</label><input class="input" name="note" placeholder="${bn ? 'যেমন: বদলি / নতুন নিয়োগ' : 'e.g. Transfer / New Appointment'}" /></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;cursor:pointer;">
+            <input type="checkbox" name="clear_old_signature" value="1" /> ${bn ? 'নতুন স্বাক্ষর না দিলে পুরনো প্রধানের স্বাক্ষর মুছে ফেলুন' : 'Clear outgoing principal signature if no new signature uploaded'}
+          </label>
+          <div style="border-top:1px dashed var(--border);padding-top:10px;">
+            <strong style="font-size:0.88rem;color:var(--navy);">${bn ? 'অ্যাডমিন লগইন ট্রান্সফার (ঐচ্ছিক — পুরনো লগইন বন্ধ করতে চাইলে পূরণ করুন)' : 'Admin Login Transfer (Optional — fill to hand over admin login)'}</strong>
+            <div class="form-grid" style="margin-top:8px;">
+              <div class="field"><label>${bn ? 'নতুন অ্যাডমিন ইমেইল' : 'New Admin Email'}</label><input class="input" type="email" name="new_email" placeholder="office@school.edu.bd" /></div>
+              <div class="field"><label>${bn ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)' : 'New Admin Password (min 6 chars)'}</label><input class="input" type="password" name="new_password" minlength="6" placeholder="••••••••" /></div>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;margin-top:6px;cursor:pointer;color:#B91C1C;">
+              <input type="checkbox" name="suspend_previous_admin" value="1" checked /> ${bn ? 'নতুন ইমেইল দিলে পূর্বের অ্যাডমিন লগইন অটো-সাসপেন্ড করুন' : 'Auto-suspend previous admin login(s) when transferring'}
+            </label>
+          </div>
+          <button class="btn btn-primary">${bn ? 'হ্যান্ডওভার সম্পন্ন করুন' : 'Confirm Principal Handover'}</button>
+        </form>
+      `);
+    }
+    async function submitPrincipalHandover(e, isSuperAdmin, instId) {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      fd.new_signature_data = window._tempHandoverSig || '';
+      fd.clear_old_signature = Boolean(fd.clear_old_signature);
+      fd.suspend_previous_admin = Boolean(fd.suspend_previous_admin);
+      const endpoint = isSuperAdmin ? `/api/superadmin/institutes/${instId}/handover` : '/api/tenant/principal-handover';
+      try {
+        const res = await api(endpoint, { method: 'POST', body: JSON.stringify(fd) });
+        closeModal();
+        if (isSuperAdmin) await loadSuperAdmin();
+        else await loadTenant();
+        toast(state.lang === 'bn'
+          ? (res.transferred_login ? 'হ্যান্ডওভার ও অ্যাডমিন লগইন ট্রান্সফার সম্পন্ন!' : 'প্রতিষ্ঠান প্রধান পরিবর্তন সম্পন্ন!')
+          : (res.transferred_login ? 'Handover & admin login transfer completed!' : 'Principal handover completed!'));
+      } catch (err) { toast(err.message); }
+    }
+
     function isAdminRole() {
       return ['admin', 'superadmin'].includes(state.user?.role);
     }
@@ -5774,9 +6009,10 @@
           </div>
           <div style="background:#F1F5F9;padding:4px 7px;font-size:6.5px;color:#0A2647;display:flex;justify-content:space-between;align-items:center;border-top:1px solid #CBD5E1;">
             <img src="${makeQrDataUri('I360|' + inst.code + '|' + st.student_uid)}" alt="QR" style="width:11mm;height:11mm;display:block;border-radius:2px;" />
-            <div style="text-align:right;line-height:1.3;">
+            <div style="text-align:right;line-height:1.25;">
+              ${(() => { const sg = resolveDocSig(inst, 'id_card', 'principal'); return sg && sg.img ? `<img src="${esc(sg.img)}" alt="Sig" style="max-height:16px;max-width:66px;object-fit:contain;display:block;margin-left:auto;margin-bottom:1px;" />` : ''; })()}
               <div>${esc(inst.phone)}</div>
-              <strong>${esc(inst.principal_title || 'Principal')}</strong>
+              <strong>${esc((resolveDocSig(inst, 'id_card', 'principal') || {}).label || inst.principal_title || 'Principal')}</strong>
             </div>
           </div>
         </div>
@@ -5819,9 +6055,9 @@
             <tr><td style="padding:4px 0;"><strong>Roll Number:</strong> ${esc(formatRoll(st.roll_no))}</td><td style="padding:4px 0;"><strong>Issue Date:</strong> ${todayISO()}</td></tr>
             <tr><td style="padding:4px 0;"><strong>Group:</strong> ${esc(st.study_group || 'General')}</td><td style="padding:4px 0;"><strong>Shift:</strong> ${esc(st.shift_name || 'Morning')}</td></tr>
           </table>
-          <div style="margin-top:26px;display:flex;justify-content:space-between;font-size:11px;">
-            <div style="border-top:1px solid #333;padding-top:3px;width:140px;text-align:center;">Class Teacher</div>
-            <div style="border-top:1px solid #333;padding-top:3px;width:160px;text-align:center;">${esc(inst.principal_title || 'Principal')}</div>
+          <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:flex-end;font-size:11px;">
+            ${renderDocSigHtml(inst, 'admit_left', 'class_teacher', 145, 26)}
+            ${renderDocSigHtml(inst, 'admit_right', 'principal', 165, 26)}
           </div>
         </div>
       `;
@@ -5860,10 +6096,10 @@
             <tr><th style="border:1px solid #CBD5E1;padding:8px;">Description</th><th style="border:1px solid #CBD5E1;padding:8px;">Total</th><th style="border:1px solid #CBD5E1;padding:8px;">Paid</th><th style="border:1px solid #CBD5E1;padding:8px;">Due</th></tr>
             <tr><td style="border:1px solid #CBD5E1;padding:8px;">${esc(f.fee_type)} (${esc(f.month_label)})</td><td style="border:1px solid #CBD5E1;padding:8px;">৳${f.amount}</td><td style="border:1px solid #CBD5E1;padding:8px;"><strong>৳${f.paid_amount}</strong></td><td style="border:1px solid #CBD5E1;padding:8px;">৳${f.due_amount}</td></tr>
           </table>
-          <div style="margin-top:36px;display:flex;justify-content:space-between;font-size:12px;">
-            <div style="border-top:1px solid #333;padding-top:4px;width:140px;text-align:center;">Received By</div>
+          <div style="margin-top:24px;display:flex;justify-content:space-between;align-items:flex-end;font-size:12px;">
+            ${renderDocSigHtml(inst, 'receipt_left', 'accountant', 145, 28)}
             <img src="${makeQrDataUri(((state.tenant.settings?.primary_domain || window.location.origin).replace(/\/$/, '')) + '/?verify=' + encodeURIComponent(f.receipt_no) + '&code=' + encodeURIComponent(inst.code))}" alt="Verify QR" style="width:18mm;height:18mm;" />
-            <div style="border-top:1px solid #333;padding-top:4px;width:150px;text-align:center;">${esc(inst.principal_title)}</div>
+            ${renderDocSigHtml(inst, 'receipt_right', 'principal', 155, 28)}
           </div>
         </div>
       `);
@@ -5885,7 +6121,7 @@
           <p><strong>Fund Category:</strong> ${esc(dn.fund_type.toUpperCase())} • <strong>Date:</strong> ${esc(dn.donation_date)}</p>
           <p style="font-size:18px;margin:12px 0;"><strong>Amount Received: ৳${Number(dn.amount).toLocaleString()}</strong> (${esc(dn.method)})</p>
           <p><strong>Note:</strong> ${esc(dn.note || 'JazakAllahu Khairan')}</p>
-          <div style="margin-top:36px;text-align:right;font-size:12px;"><span style="border-top:1px solid #333;padding-top:4px;">Authorized Signature (${esc(inst.principal_title)})</span></div>
+          <div style="margin-top:24px;display:flex;justify-content:flex-end;font-size:12px;">${renderDocSigHtml(inst, 'donation_right', 'principal', 180, 28)}</div>
         </div>
       `);
     }
@@ -5912,13 +6148,14 @@
             ${rows.map(r => `<tr><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.subject)}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.full_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${r.obtained_marks}</td><td style="border:1px solid #CBD5E1;padding:8px;">${esc(r.grade)}</td><td style="border:1px solid #CBD5E1;padding:8px;">${Number(r.gpa).toFixed(2)}</td></tr>`).join('')}
           </table>
           <div style="margin-top:14px;font-size:16px;"><strong>Final Result:</strong> ${failed ? 'FAILED (F)' : 'PASSED'} • <strong>GPA: ${failed ? '0.00' : avgGpa}</strong></div>
-          <div style="margin-top:32px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;font-size:12px;">
-            <div style="border-top:1px solid #333;padding-top:4px;width:140px;text-align:center;">Class Teacher</div>
+          <div style="margin-top:22px;display:flex;justify-content:space-between;align-items:flex-end;gap:10px;font-size:11.5px;">
+            ${renderDocSigHtml(inst, 'marksheet_left', 'class_teacher', 135, 28)}
+            ${resolveDocSig(inst, 'marksheet_center', 'exam_controller') ? renderDocSigHtml(inst, 'marksheet_center', 'exam_controller', 140, 28) : ''}
             <div style="text-align:center;">
-              <img src="${makeQrDataUri(window.location.origin + '/?verify_result=' + encodeURIComponent(st.student_uid || '') + '&code=' + encodeURIComponent(inst.code || ''))}" alt="Verify Result QR" style="width:70px;height:70px;border:1px solid #CBD5E1;border-radius:6px;padding:2px;background:#fff;display:block;margin:0 auto 3px;" />
-              <div style="font-size:9.5px;font-weight:700;color:#0A2647;">Scan QR to Verify</div>
+              <img src="${makeQrDataUri(window.location.origin + '/?verify_result=' + encodeURIComponent(st.student_uid || '') + '&code=' + encodeURIComponent(inst.code || ''))}" alt="Verify Result QR" style="width:62px;height:62px;border:1px solid #CBD5E1;border-radius:6px;padding:2px;background:#fff;display:block;margin:0 auto 2px;" />
+              <div style="font-size:9px;font-weight:700;color:#0A2647;">Verify QR</div>
             </div>
-            <div style="border-top:1px solid #333;padding-top:4px;width:165px;text-align:center;">${esc(inst.principal_title)}</div>
+            ${renderDocSigHtml(inst, 'marksheet_right', 'principal', 155, 28)}
           </div>
         </div>
       `);
@@ -10343,6 +10580,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
               <div style="font-size:0.82rem;color:var(--muted);margin-top:3px;">ID: <strong>INST #${i.id}</strong> • Code: <strong>${esc(i.code)}</strong> • Type: <strong>${esc(String(i.type||'').toUpperCase())}</strong>${i.eiin ? ` • EIIN: <strong>${esc(i.eiin)}</strong>` : ''}</div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-navy btn-sm" onclick="closeModal();openPrincipalHandoverModal(true, ${i.id})">${state.lang==='bn'?'প্রধান / অ্যাডমিন ট্রান্সফার':'Transfer Principal / Admin'}</button>
               ${waLink ? `<a class="btn btn-sm" style="background:#16A34A;color:#fff;" target="_blank" rel="noopener" href="${waLink}">${ico('phone')} WhatsApp</a>` : ''}
               <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="${micrositeUrl}">${ico('globe')} Microsite</a>
             </div>
