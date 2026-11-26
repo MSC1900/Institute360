@@ -860,13 +860,55 @@
     // =========================================================================
     // 3. UTILITIES: CSV EXPORT, IMAGE COMPRESSION, PRINT HELPERS
     // =========================================================================
+    window._pendingDownload = null;
+    function triggerSmartDownload(blobOrUrl, defaultFilename) {
+      const safeDef = String(defaultFilename || 'download.txt').trim();
+      const dotIdx = safeDef.lastIndexOf('.');
+      const baseName = dotIdx > 0 ? safeDef.slice(0, dotIdx) : safeDef;
+      const ext = dotIdx > 0 ? safeDef.slice(dotIdx) : '';
+      window._pendingDownload = { blobOrUrl, ext };
+      showModal(state.lang === 'bn' ? 'ফাইলের নাম পরিবর্তন ও ডাউনলোড' : 'Rename & Download File', `
+        <form onsubmit="confirmSmartDownload(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="field">
+            <label>${state.lang === 'bn' ? 'ফাইলের নাম (ইচ্ছামতো পরিবর্তন করুন):' : 'Filename (edit if you want to rename):'}</label>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <input id="smartDlNameInp" class="input" style="flex:1;" value="${esc(baseName)}" required />
+              ${ext ? `<span class="badge badge-slate" style="font-size:0.86rem;padding:8px 10px;">${esc(ext)}</span>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="closeModal()">${state.lang === 'bn' ? 'বাতিল' : 'Cancel'}</button>
+            <button type="submit" class="btn btn-primary btn-sm">${ico('download')} ${state.lang === 'bn' ? 'ডাউনলোড করুন' : 'Download Now'}</button>
+          </div>
+        </form>
+      `);
+      setTimeout(() => { const inp = document.getElementById('smartDlNameInp'); if (inp) { inp.focus(); inp.select(); } }, 60);
+    }
+
+    function confirmSmartDownload(e) {
+      e.preventDefault();
+      const pd = window._pendingDownload;
+      if (!pd) return closeModal();
+      const rawBase = String(document.getElementById('smartDlNameInp')?.value || 'file').trim().replace(/[\\/:*?"<>|]+/g, '_');
+      const finalName = (rawBase || 'file') + (pd.ext || '');
+      const a = document.createElement('a');
+      const isBlob = typeof Blob !== 'undefined' && pd.blobOrUrl instanceof Blob;
+      const href = isBlob ? URL.createObjectURL(pd.blobOrUrl) : String(pd.blobOrUrl);
+      a.href = href;
+      a.download = finalName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (isBlob) setTimeout(() => URL.revokeObjectURL(href), 4000);
+      window._pendingDownload = null;
+      closeModal();
+      toast((state.lang === 'bn' ? 'ডাউনলোড হয়েছে: ' : 'Downloaded: ') + finalName);
+    }
+
     function downloadCsv(filename, headers, rows) {
       const csv = [headers.join(','), ...rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
       const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = filename;
-      a.click();
+      triggerSmartDownload(blob, filename);
     }
 
     function compressImageFile(file, maxW = 320, cb) {
@@ -3856,6 +3898,7 @@
                     <button class="btn btn-primary btn-sm" onclick="selectCustomForm(${f.id})">${state.lang==='bn'?'তথ্য দেখুন':'View Data'}</button>
                     <button class="btn btn-outline btn-sm" onclick="copyText('${esc(fUrl)}','Form link copied!')">${ico('copy')} Link</button>
                     <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="shareCustomFormWa('${esc(f.form_code)}','${esc(f.title)}')">${ico('phone')} WA</button>
+                    <button class="btn btn-outline btn-sm" onclick="printCustomFormQrPoster(${f.id})">${ico('print')} QR Poster</button>
                     <button class="btn btn-outline btn-sm" onclick="openCustomFormModal(${f.id})">Edit</button>
                     <button class="btn btn-outline btn-sm" onclick="toggleCustomForm(${f.id},'toggle')">${Number(f.is_active)===1?'Close':'Reopen'}</button>
                     ${state.user?.role === 'admin' ? `<button class="btn btn-rose btn-sm" onclick="toggleCustomForm(${f.id},'delete')">${ico('trash')}</button>` : ''}
@@ -3872,6 +3915,7 @@
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button class="btn btn-navy btn-sm" onclick="exportCustomFormCsv(${selForm.id})">${ico('download')} ${state.lang==='bn'?'Excel / CSV ডাউনলোড':'Export Excel / CSV'}</button>
+                <button class="btn btn-primary btn-sm" onclick="downloadCustomFormPhotosZip(${selForm.id})">${ico('download')} ${state.lang==='bn'?'সব ছবি ZIP ডাউনলোড':'Download All Photos ZIP'}</button>
               </div>
             </div>
             <div class="table-wrap">
@@ -3894,7 +3938,7 @@
                         <td>${esc(s.class_name || '-')} • Roll: ${esc(s.roll_no || '-')}<br><small style="color:var(--muted);">${esc(s.phone || '')}</small></td>
                         ${selFields.slice(0, 5).map(fl => {
                           const v = ans[fl.key] || '';
-                          return `<td>${fl.type === 'photo' && v ? `<img src="${esc(v)}" alt="photo" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" />` : esc(String(v).slice(0, 60) || '-')}</td>`;
+                          return `<td>${fl.type === 'photo' && v ? `<div style="display:flex;align-items:center;gap:6px;"><img src="${esc(v)}" alt="photo" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" /><button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;min-height:24px;font-size:0.72rem;" onclick="downloadSubmissionPhoto(${s.id},'${esc(fl.key)}')">JPG</button></div>` : esc(String(v).slice(0, 60) || '-')}</td>`;
                         }).join('')}
                         <td><span class="badge ${s.status==='verified'?'badge-green':s.status==='rejected'?'badge-rose':'badge-amber'}">${esc(s.status)}</span></td>
                         <td style="white-space:nowrap;">
@@ -9595,7 +9639,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           { key: 'group_name', label: 'Group / Department', type: 'select', options: 'Science,Humanities,Business Studies,General (Dakhil),Mujabbid', required: true },
           { key: 'fourth_subject', label: '4th / Optional Subject', type: 'text', required: true },
           { key: 'jsc_roll', label: 'JSC / JDC Roll & Passing Year (if applicable)', type: 'text', required: false },
-          { key: 'student_photo', label: 'Passport Size Photo', type: 'photo', required: true }
+          { key: 'student_photo', label: 'Passport Size Photo (300x300)', type: 'photo', options: 'passport_300', required: true }
         ]
       },
       hsc: {
@@ -9613,7 +9657,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           { key: 'birth_reg_no', label: 'Birth Registration / NID No', type: 'text', required: true },
           { key: 'father_nid', label: 'Father NID No', type: 'text', required: false },
           { key: 'mother_nid', label: 'Mother NID No', type: 'text', required: false },
-          { key: 'student_photo', label: 'Passport Size Photo', type: 'photo', required: true }
+          { key: 'student_photo', label: 'Passport Size Photo (300x300)', type: 'photo', options: 'passport_300', required: true }
         ]
       },
       fazil: {
@@ -9628,7 +9672,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           { key: 'dakhil_info', label: 'Dakhil / SSC Roll, Reg & GPA', type: 'text', required: true },
           { key: 'nid_or_brn', label: 'Student NID / Birth Reg No', type: 'text', required: true },
           { key: 'department', label: 'Fazil / Degree Track', type: 'select', options: 'Fazil Pass,Fazil Honours,BA,BSS,BBS,BSc', required: true },
-          { key: 'student_photo', label: 'Passport Size Photo', type: 'photo', required: true }
+          { key: 'student_photo', label: 'Passport Size Photo (300x300)', type: 'photo', options: 'passport_300', required: true }
         ]
       },
       blank: {
@@ -9666,6 +9710,16 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
             <div class="field" style="grid-column:1/-1;"><label>Instructions for Students</label><input class="input" name="description" value="${esc(tpl.description || '')}" placeholder="Short note shown at the top of the form..." /></div>
           </div>
           <div style="border-top:1px solid var(--border);padding-top:10px;">
+            <div style="background:#EFF6FF;border:1px dashed #3B82F6;border-radius:10px;padding:10px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div style="font-size:0.82rem;color:#1E3A8A;">
+                <strong>${state.lang==='bn'?'Excel / CSV ফাইল থেকে অটো ফর্ম বানান:':'Auto-Build Fields from Excel (.xlsx / .csv):'}</strong><br>
+                <span style="color:#475569;">${state.lang==='bn'?'আপনার বোর্ড বা অফিসের এক্সেল শিট আপলোড করলে ১ম সারির কলামগুলো অটোমেটিক ফর্ম ফিল্ড হয়ে যাবে।':'Upload your Excel/CSV sheet — Row 1 column headers automatically become student form fields.'}</span>
+              </div>
+              <label class="btn btn-navy btn-sm" style="cursor:pointer;margin:0;white-space:nowrap;">
+                ${ico('upload')} ${state.lang==='bn'?'Excel / CSV আপলোড':'Import Excel / CSV'}
+                <input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;" onchange="importCustomFormFromExcel(this)" />
+              </label>
+            </div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
               <strong style="color:var(--navy);">Custom Fields (Student Name, Class, Roll &amp; Phone are auto-included)</strong>
               <button type="button" class="btn btn-outline btn-sm" onclick="addCfFieldRow()">+ Add Field</button>
@@ -9692,7 +9746,15 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
             <option value="textarea" ${f.type==='textarea'?'selected':''}>Long Text</option>
             <option value="photo" ${f.type==='photo'?'selected':''}>Photo Upload</option>
           </select>
-          <input class="input" style="padding:6px 8px;font-size:0.8rem;" value="${esc(f.options || '')}" placeholder="${f.type==='select'?'Opt1,Opt2,Opt3':'(Options if Dropdown)'}" ${f.type==='select'?'':'disabled'} oninput="window._cfDraftFields[${idx}].options=this.value" />
+          ${f.type === 'photo' ? `
+          <select class="select" style="padding:6px 6px;font-size:0.8rem;" onchange="window._cfDraftFields[${idx}].options=this.value">
+            <option value="passport_300" ${(f.options||'passport_300')==='passport_300'?'selected':''}>Passport 300×300px (Board)</option>
+            <option value="passport_350x450" ${f.options==='passport_350x450'?'selected':''}>Passport 350×450px (45×55mm)</option>
+            <option value="stamp_200x250" ${f.options==='stamp_200x250'?'selected':''}>Stamp Size 200×250px</option>
+            <option value="signature_300x80" ${f.options==='signature_300x80'?'selected':''}>Signature 300×80px</option>
+            <option value="any" ${f.options==='any'?'selected':''}>Any Photo (Auto-Compress)</option>
+          </select>` : `
+          <input class="input" style="padding:6px 8px;font-size:0.8rem;" value="${esc(f.options || '')}" placeholder="${f.type==='select'?'Opt1,Opt2,Opt3':'(Options if Dropdown)'}" ${f.type==='select'?'':'disabled'} oninput="window._cfDraftFields[${idx}].options=this.value" />`}
           <label style="font-size:0.78rem;display:flex;align-items:center;gap:3px;white-space:nowrap;"><input type="checkbox" ${f.required?'checked':''} onchange="window._cfDraftFields[${idx}].required=this.checked" /> Req</label>
           <button type="button" class="btn btn-rose btn-sm" style="padding:4px 8px;" onclick="window._cfDraftFields.splice(${idx},1);renderCfFieldRows()">&times;</button>
         </div>`).join('');
@@ -9755,10 +9817,8 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       });
       const csv = [headers, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
       const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${form.form_code}_submissions.csv`;
-      a.click();
+      const instCode = state.tenant?.institute?.code || 'I360';
+      triggerSmartDownload(blob, `${instCode}_${form.form_code}_${todayISO()}.csv`);
     }
 
     function printCustomSubmissionPdf(subId) {
@@ -9811,15 +9871,182 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       render();
     }
 
-    function handlePublicFormPhoto(input, fieldKey) {
+    const PHOTO_PRESETS = {
+      passport_300: { w: 300, h: 300, label: '300×300px Passport' },
+      passport_350x450: { w: 350, h: 450, label: '350×450px Passport' },
+      stamp_200x250: { w: 200, h: 250, label: '200×250px Stamp' },
+      signature_300x80: { w: 300, h: 80, label: '300×80px Signature' }
+    };
+
+    function handlePublicFormPhoto(input, fieldKey, preset = 'passport_300') {
       const file = input.files?.[0];
       if (!file) return;
-      compressImageFile(file, 320, (dataUrl) => {
-        window._pubFormPhotos = window._pubFormPhotos || {};
-        window._pubFormPhotos[fieldKey] = dataUrl;
-        const prev = document.getElementById('pf_prev_' + fieldKey);
-        if (prev) { prev.src = dataUrl; prev.style.display = 'block'; }
-      });
+      const spec = PHOTO_PRESETS[preset];
+      if (!spec) {
+        compressImageFile(file, 360, (dataUrl) => {
+          window._pubFormPhotos = window._pubFormPhotos || {};
+          window._pubFormPhotos[fieldKey] = dataUrl;
+          const prev = document.getElementById('pf_prev_' + fieldKey);
+          if (prev) { prev.src = dataUrl; prev.style.display = 'block'; }
+        });
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = e => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = spec.w;
+          canvas.height = spec.h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, spec.w, spec.h);
+          const targetRatio = spec.w / spec.h;
+          const srcRatio = img.width / img.height;
+          let sx = 0, sy = 0, sw = img.width, sh = img.height;
+          if (srcRatio > targetRatio) {
+            sw = img.height * targetRatio;
+            sx = (img.width - sw) / 2;
+          } else {
+            sh = img.width / targetRatio;
+            sy = (img.height - sh) / 3; // slightly higher center for portrait faces
+          }
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, spec.w, spec.h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          window._pubFormPhotos = window._pubFormPhotos || {};
+          window._pubFormPhotos[fieldKey] = dataUrl;
+          const prev = document.getElementById('pf_prev_' + fieldKey);
+          if (prev) { prev.src = dataUrl; prev.style.display = 'block'; }
+          const meta = document.getElementById('pf_meta_' + fieldKey);
+          if (meta) meta.textContent = `${spec.label} Ready (${Math.round(dataUrl.length * 0.75 / 1024)} KB)`;
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function extractZipEntryText(u8, targetName) {
+      const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      let eocd = -1;
+      for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+        if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+      }
+      if (eocd < 0) return null;
+      const cdOffset = view.getUint32(eocd + 16, true);
+      const cdCount = view.getUint16(eocd + 10, true);
+      const dec = new TextDecoder();
+      let pos = cdOffset;
+      for (let i = 0; i < cdCount; i++) {
+        if (view.getUint32(pos, true) !== 0x02014b50) break;
+        const compMethod = view.getUint16(pos + 10, true);
+        const compSize = view.getUint32(pos + 20, true);
+        const nameLen = view.getUint16(pos + 28, true);
+        const extraLen = view.getUint16(pos + 30, true);
+        const commentLen = view.getUint16(pos + 32, true);
+        const localOff = view.getUint32(pos + 42, true);
+        const name = dec.decode(u8.subarray(pos + 46, pos + 46 + nameLen));
+        pos += 46 + nameLen + extraLen + commentLen;
+        if (name === targetName) {
+          const lNameLen = view.getUint16(localOff + 26, true);
+          const lExtraLen = view.getUint16(localOff + 28, true);
+          const dataStart = localOff + 30 + lNameLen + lExtraLen;
+          const slice = u8.subarray(dataStart, dataStart + compSize);
+          if (compMethod === 0) return dec.decode(slice);
+          if (compMethod === 8 && typeof DecompressionStream !== 'undefined') {
+            const ds = new DecompressionStream('deflate-raw');
+            const w = ds.writable.getWriter();
+            w.write(slice); w.close();
+            return await new Response(ds.readable).text();
+          }
+          return null;
+        }
+      }
+      return null;
+    }
+
+    function parseCsvFirstRow(text) {
+      const line = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).find(l => l.trim());
+      if (!line) return [];
+      const out = []; let cur = ''; let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') { if (inQ && line[i+1] === '"') { cur += '"'; i++; } else inQ = !inQ; }
+        else if (ch === ',' && !inQ) { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur.trim());
+      return out.filter(Boolean);
+    }
+
+    async function extractSpreadsheetHeaders(file) {
+      const name = String(file.name || '').toLowerCase();
+      if (name.endsWith('.csv') || file.type === 'text/csv') {
+        return parseCsvFirstRow(await file.text());
+      }
+      const u8 = new Uint8Array(await file.arrayBuffer());
+      const ssXml = await extractZipEntryText(u8, 'xl/sharedStrings.xml');
+      const shared = [];
+      if (ssXml) {
+        const siMatches = ssXml.match(/<si[\s\S]*?<\/si>/g) || [];
+        for (const si of siMatches) {
+          const ts = (si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map(x => x.replace(/<[^>]+>/g, '')).join('');
+          shared.push(ts.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').trim());
+        }
+      }
+      const sheetXml = await extractZipEntryText(u8, 'xl/worksheets/sheet1.xml');
+      if (!sheetXml) return [];
+      const rowMatch = sheetXml.match(/<row[^>]*>([\s\S]*?)<\/row>/);
+      if (!rowMatch) return [];
+      const cells = rowMatch[1].match(/<c[\s\S]*?<\/c>/g) || [];
+      const headers = [];
+      for (const c of cells) {
+        const isShared = /\bt="s"/.test(c);
+        const isInline = /\bt="inlineStr"/.test(c);
+        let val = '';
+        if (isInline) {
+          val = (c.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1] || '';
+        } else {
+          const v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1] || '';
+          val = isShared ? (shared[Number(v)] || '') : v;
+        }
+        val = val.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').trim();
+        if (val) headers.push(val);
+      }
+      return headers;
+    }
+
+    async function importCustomFormFromExcel(input) {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const rawHeaders = await extractSpreadsheetHeaders(file);
+        if (!rawHeaders.length) return toast('No column headers found in Row 1 of the Excel/CSV file.');
+        const baseSkip = /^(sl|sl\.?\s*no|serial|student\s*name|name|class|class\s*name|roll|roll\s*no|phone|mobile|student\s*id|student\s*uid|status)$/i;
+        const imported = [];
+        for (const h of rawHeaders) {
+          if (baseSkip.test(h.trim())) continue;
+          const low = h.toLowerCase();
+          let type = 'text', options = '';
+          if (/stamp/.test(low)) { type = 'photo'; options = 'stamp_200x250'; }
+          else if (/sign|signature/.test(low)) { type = 'photo'; options = 'signature_300x80'; }
+          else if (/photo|picture|image|pic/.test(low)) { type = 'photo'; options = 'passport_300'; }
+          else if (/date|dob|birth\s*date/.test(low)) { type = 'date'; }
+          else if (/address|subjects|details|note/.test(low)) { type = 'textarea'; }
+          else if (/year|gpa|fee|amount/.test(low)) { type = 'number'; }
+          const key = h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || ('f_' + (imported.length + 1));
+          imported.push({ key, label: h.slice(0, 80), type, options, required: true });
+        }
+        if (!imported.length) return toast('All columns were standard base fields (Name/Class/Roll/Phone). Add extra columns to import.');
+        window._cfDraftFields = imported.slice(0, 35);
+        renderCfFieldRows();
+        const titleInp = document.querySelector('#modalBody input[name="title"]');
+        if (titleInp && !titleInp.value.trim()) titleInp.value = file.name.replace(/\.(xlsx|csv)$/i, '').replace(/[_-]+/g, ' ');
+        toast(`Imported ${window._cfDraftFields.length} fields from ${file.name}!`);
+      } catch (err) {
+        toast('Could not read Excel/CSV file: ' + (err.message || 'Invalid format'));
+      } finally {
+        input.value = '';
+      }
     }
 
     async function submitPublicCustomForm(e) {
@@ -9906,7 +10133,10 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
                       return `<div class="field" style="grid-column:1/-1;"><label>${lbl}</label><textarea class="textarea" rows="3" name="cf_${esc(f.key)}" ${reqAttr}></textarea></div>`;
                     }
                     if (f.type === 'photo') {
-                      return `<div class="field" style="grid-column:1/-1;"><label>${lbl}</label><input type="file" accept="image/*" class="input" onchange="handlePublicFormPhoto(this,'${esc(f.key)}')" /><img id="pf_prev_${esc(f.key)}" style="display:none;width:84px;height:96px;object-fit:cover;border-radius:8px;margin-top:6px;border:1px solid var(--border);" /></div>`;
+                      const pMap = { passport_300: 'Passport 300×300px', passport_350x450: 'Passport 350×450px', stamp_200x250: 'Stamp 200×250px', signature_300x80: 'Signature 300×80px', any: 'Auto-Compressed Photo' };
+                      const pCode = f.options || 'passport_300';
+                      const pLabel = pMap[pCode] || 'Passport 300×300px';
+                      return `<div class="field" style="grid-column:1/-1;"><label>${lbl} <span class="badge badge-blue" style="margin-left:6px;font-size:0.72rem;">${esc(pLabel)} • Auto-Crop</span></label><input type="file" accept="image/*" class="input" onchange="handlePublicFormPhoto(this,'${esc(f.key)}','${esc(pCode)}')" /><div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><img id="pf_prev_${esc(f.key)}" style="display:none;max-width:120px;max-height:110px;object-fit:contain;border-radius:8px;border:1px solid var(--border);" /><small id="pf_meta_${esc(f.key)}" style="color:var(--emerald);font-weight:600;"></small></div></div>`;
                     }
                     return `<div class="field"><label>${lbl}</label><input class="input" type="${f.type==='date'?'date':(f.type==='number'?'number':'text')}" name="cf_${esc(f.key)}" ${reqAttr} /></div>`;
                   }).join('')}
@@ -10046,6 +10276,139 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           </div>
         </div>
       `);
+    }
+
+    
+    // --- v140: BULK PHOTOS ZIP, INDIVIDUAL RENAME JPG & CLASSROOM QR POSTER ---
+    function crc32Bytes(bytes) {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < bytes.length; i++) {
+        c ^= bytes[i];
+        for (let j = 0; j < 8; j++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1));
+      }
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    function buildStoreZipBlob(entries) {
+      const enc = new TextEncoder();
+      const parts = [];
+      const centrals = [];
+      let offset = 0;
+      for (const item of entries) {
+        const nameB = enc.encode(item.name);
+        const dataB = item.bytes;
+        const crc = crc32Bytes(dataB);
+        const lh = new Uint8Array(30 + nameB.length);
+        const lv = new DataView(lh.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(8, 0, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, dataB.length, true);
+        lv.setUint32(22, dataB.length, true);
+        lv.setUint16(26, nameB.length, true);
+        lh.set(nameB, 30);
+        parts.push(lh, dataB);
+
+        const ch = new Uint8Array(46 + nameB.length);
+        const cv = new DataView(ch.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(10, 0, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, dataB.length, true);
+        cv.setUint32(24, dataB.length, true);
+        cv.setUint16(28, nameB.length, true);
+        cv.setUint32(42, offset, true);
+        ch.set(nameB, 46);
+        centrals.push(ch);
+        offset += lh.length + dataB.length;
+      }
+      const cdSize = centrals.reduce((s, b) => s + b.length, 0);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(8, entries.length, true);
+      ev.setUint16(10, entries.length, true);
+      ev.setUint32(12, cdSize, true);
+      ev.setUint32(16, offset, true);
+      return new Blob([...parts, ...centrals, eocd], { type: 'application/zip' });
+    }
+
+    function dataUrlToBytes(dataUrl) {
+      const b64 = String(dataUrl || '').split(',')[1] || '';
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    function downloadSubmissionPhoto(subId, fieldKey) {
+      const s = (state.tenant?.formSubmissions || []).find(x => Number(x.id) === Number(subId));
+      if (!s) return;
+      const ans = (() => { try { return JSON.parse(s.answers_json || '{}'); } catch { return {}; } })();
+      const dataUrl = ans[fieldKey];
+      if (!dataUrl) return toast('No photo found.');
+      const cleanName = String(s.student_name || 'student').trim().replace(/[^a-zA-Z0-9]+/g, '_');
+      const kb = Math.round(dataUrl.length * 0.75 / 1024);
+      triggerSmartDownload(dataUrl, `Roll_${s.roll_no || '0'}_${cleanName}_${fieldKey}_${kb}KB.jpg`);
+    }
+
+    function downloadCustomFormPhotosZip(formId) {
+      const form = (state.tenant?.customForms || []).find(f => Number(f.id) === Number(formId));
+      if (!form) return;
+      const fields = (() => { try { return JSON.parse(form.fields_json || '[]'); } catch { return []; } })();
+      const photoFields = fields.filter(f => f.type === 'photo');
+      if (!photoFields.length) return toast('This form has no photo fields.');
+      const subs = (state.tenant?.formSubmissions || []).filter(s => Number(s.form_id) === Number(formId));
+      const entries = [];
+      const usedNames = new Set();
+      for (const s of subs) {
+        const ans = (() => { try { return JSON.parse(s.answers_json || '{}'); } catch { return {}; } })();
+        const cleanName = String(s.student_name || 'student').trim().replace(/[^a-zA-Z0-9]+/g, '_');
+        for (const pf of photoFields) {
+          const v = ans[pf.key];
+          if (!v || !String(v).startsWith('data:image/')) continue;
+          let fn = `Roll_${s.roll_no || '0'}_${cleanName}_${pf.key}.jpg`;
+          let idx = 2;
+          while (usedNames.has(fn)) { fn = `Roll_${s.roll_no || '0'}_${cleanName}_${pf.key}_${idx++}.jpg`; }
+          usedNames.add(fn);
+          entries.push({ name: fn, bytes: dataUrlToBytes(v) });
+        }
+      }
+      if (!entries.length) return toast(state.lang === 'bn' ? 'কোনো শিক্ষার্থীর ছবি পাওয়া যায়নি।' : 'No student photos submitted yet.');
+      const zipBlob = buildStoreZipBlob(entries);
+      const instCode = state.tenant?.institute?.code || 'I360';
+      triggerSmartDownload(zipBlob, `${instCode}_${form.form_code}_Photos_${todayISO()}.zip`);
+    }
+
+    function printCustomFormQrPoster(formId) {
+      const form = (state.tenant?.customForms || []).find(f => Number(f.id) === Number(formId));
+      if (!form) return;
+      const inst = state.tenant?.institute || {};
+      const fUrl = `${window.location.origin}/form/${encodeURIComponent(form.form_code)}`;
+      const qr = makeQrDataUri(fUrl);
+      const html = `
+        <div style="max-width:680px;margin:0 auto;border:4px solid #0A2647;border-radius:18px;padding:34px 28px;text-align:center;font-family:sans-serif;color:#0F172A;">
+          ${inst.logo_data ? `<img src="${esc(inst.logo_data)}" alt="Logo" style="height:74px;margin-bottom:10px;border-radius:10px;" />` : ''}
+          <h1 style="margin:0;color:#0A2647;font-size:26px;">${esc(inst.name_en || '')}</h1>
+          ${inst.name_bn ? `<div style="color:#1B8A2F;font-size:19px;font-weight:700;margin-top:4px;">${esc(inst.name_bn)}</div>` : ''}
+          <div style="margin:20px auto;background:#0A2647;color:#fff;padding:12px 22px;border-radius:12px;display:inline-block;">
+            <div style="font-size:20px;font-weight:800;">${esc(form.title)}</div>
+            <div style="font-size:13px;opacity:0.9;margin-top:4px;">Class: ${esc(form.target_class || 'ALL')}${form.deadline ? ' • Last Date: ' + esc(form.deadline) : ''}</div>
+          </div>
+          <div style="margin:18px 0;">
+            <img src="${qr}" alt="Scan QR Code" style="width:260px;height:260px;border:3px solid #0A2647;border-radius:14px;padding:10px;background:#fff;" />
+          </div>
+          <div style="font-size:18px;font-weight:700;color:#1B8A2F;margin-bottom:8px;">মোবাইল দিয়ে QR কোড স্ক্যান করে তথ্য ও ছবি জমা দিন</div>
+          <div style="font-size:14px;color:#475569;margin-bottom:16px;">Scan this QR code with your smartphone camera to submit your registration details &amp; photo online.</div>
+          <div style="background:#F1F5F9;border:1px solid #CBD5E1;border-radius:10px;padding:10px 16px;font-size:15px;font-weight:700;color:#0A2647;display:inline-block;">
+            Direct Link: ${esc(fUrl)}
+          </div>
+          ${form.description ? `<p style="margin:18px auto 0;max-width:520px;font-size:13px;color:#475569;">${esc(form.description)}</p>` : ''}
+        </div>`;
+      printHtml(html, '@page { size: A4 portrait; margin: 14mm; }');
     }
 
     
