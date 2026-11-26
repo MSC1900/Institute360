@@ -2591,6 +2591,35 @@ async function handleApi(request, env, url, path) {
       return jsonRes({ ok: true, channels });
     }
 
+    if (path === '/api/superadmin/maintenance-broadcast' && method === 'POST') {
+      const b = await request.json();
+      const msg = String(b.message || '').trim();
+      if (msg.length < 5) return jsonRes({ error: 'Broadcast message is required.' }, 400);
+      const waHookRow = await db.prepare("SELECT value FROM settings WHERE key = 'whatsapp_broadcast_api_url'").first();
+      const hookUrl = String(waHookRow?.value || '').trim();
+      if (!hookUrl) return jsonRes({ error: 'Configure WhatsApp Broadcast API URL (with {phone} and {text}) in Settings first, or use 1-Click WhatsApp buttons.' }, 400);
+      const insts = (await db.prepare("SELECT id, code, name_en, phone FROM institutes WHERE status IN ('active','trial') AND phone != '' AND code NOT IN ('SCH101','QWM303','ALI202')").all()).results || [];
+      let sent = 0, failed = 0;
+      for (const it of insts) {
+        const cleanPhone = String(it.phone || '').replace(/[^0-9]/g, '');
+        if (cleanPhone.length < 10) continue;
+        const bdPhone = cleanPhone.startsWith('880') ? cleanPhone : (cleanPhone.startsWith('0') ? '88' + cleanPhone : '880' + cleanPhone);
+        const personalMsg = msg.replace(/\{institute\}/gi, `${it.name_en} (${it.code})`);
+        try {
+          if (hookUrl.includes('{phone}') || hookUrl.includes('{text}')) {
+            const u = hookUrl.replace(/\{phone\}/g, encodeURIComponent(bdPhone)).replace(/\{text\}/g, encodeURIComponent(personalMsg));
+            const r = await fetch(u, { method: 'GET' });
+            if (r.ok) sent++; else failed++;
+          } else {
+            const r = await fetch(hookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: bdPhone, institute_code: it.code, message: personalMsg }) });
+            if (r.ok) sent++; else failed++;
+          }
+        } catch { failed++; }
+      }
+      await logAudit(db, user.email, user.role, 'MAINTENANCE_WA_BROADCAST', `Sent: ${sent}, Failed: ${failed}`, request);
+      return jsonRes({ ok: true, sent, failed, total: insts.length });
+    }
+
     if (path === '/api/superadmin/promo-codes' && method === 'POST') {
       const b = await request.json();
       const code = String(b.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
