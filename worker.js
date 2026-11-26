@@ -430,7 +430,8 @@ async function checkPlanFeature(db, inst, featureKey, userRole = '') {
     payroll: 'Accounting & Bulk Payroll requires the Standard plan or the Payroll Add-on from Feature Store.',
     admission: 'Online Admission requires the Standard plan or the Online Admission Add-on from Feature Store.',
     sms: 'SMS & WhatsApp Integration requires the Standard plan or the SMS Add-on from Feature Store.',
-    integration: 'API Integration requires the Unlimited Pro plan or the API Integration Add-on from Feature Store.'
+    integration: 'API Integration requires the Unlimited Pro plan or the API Integration Add-on from Feature Store.',
+    custom_forms: 'Custom Student Data Forms requires the Standard plan or the Custom Forms Add-on from Feature Store.'
   };
   if (restricted[featureKey]) {
     return { ok: false, error: restricted[featureKey], required_plan: featureKey === 'integration' ? 'Unlimited Pro' : 'Standard', upgrade_required: true };
@@ -598,7 +599,11 @@ async function ensureDbInitialized(db, env = {}) {
     `CREATE TABLE IF NOT EXISTS institute_addons (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, addon_id INTEGER NOT NULL, feature_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', fee_paid INTEGER NOT NULL DEFAULT 0, payment_method TEXT DEFAULT 'bKash', trx_id TEXT DEFAULT '', note TEXT DEFAULT '', granted_by TEXT DEFAULT '', starts_at TEXT DEFAULT '', expires_at TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
     `CREATE INDEX IF NOT EXISTS idx_inst_addons ON institute_addons (institute_id, feature_key, status)`,
     `CREATE TABLE IF NOT EXISTS support_tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, institute_code TEXT DEFAULT '', institute_name TEXT DEFAULT '', created_by_email TEXT DEFAULT '', subject TEXT NOT NULL, category TEXT DEFAULT 'General', message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT DEFAULT '', replied_by TEXT DEFAULT '', replied_at TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
-    `CREATE INDEX IF NOT EXISTS idx_tickets_inst ON support_tickets (institute_id, status)`
+    `CREATE INDEX IF NOT EXISTS idx_tickets_inst ON support_tickets (institute_id, status)`,
+    `CREATE TABLE IF NOT EXISTS custom_forms (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, form_code TEXT UNIQUE NOT NULL, title TEXT NOT NULL, description TEXT DEFAULT '', target_class TEXT DEFAULT 'ALL', fields_json TEXT NOT NULL DEFAULT '[]', is_active INTEGER NOT NULL DEFAULT 1, deadline TEXT DEFAULT '', created_by TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE INDEX IF NOT EXISTS idx_custom_forms_inst ON custom_forms (institute_id, is_active)`,
+    `CREATE TABLE IF NOT EXISTS custom_form_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, form_id INTEGER NOT NULL, institute_id INTEGER NOT NULL, student_id INTEGER, student_uid TEXT DEFAULT '', student_name TEXT NOT NULL, class_name TEXT DEFAULT '', roll_no TEXT DEFAULT '', phone TEXT DEFAULT '', answers_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'submitted', admin_note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+    `CREATE INDEX IF NOT EXISTS idx_form_subs_form ON custom_form_submissions (form_id, institute_id)`
   ];
   for (const sql of indexes) { try { await db.prepare(sql).run(); } catch {} }
   try {
@@ -619,6 +624,8 @@ async function ensureDbInitialized(db, env = {}) {
           .bind(...a).run();
       }
     }
+    await db.prepare(`INSERT OR IGNORE INTO addon_catalog (feature_key, name_en, name_bn, description_en, description_bn, category, billing_type, price_bdt, quota_students, quota_teachers, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind('custom_forms', 'Custom Student Data & Board Reg Forms', 'কাস্টম স্টুডেন্ট ফর্ম (SSC/HSC/Alim/Fazil রেজিঃ)', 'Build custom forms to collect SSC, HSC, Alim, Fazil registration data & photos from students with CSV export & A4 PDF.', 'SSC, HSC, Alim, Fazil রেজিস্ট্রেশন বা যেকোনো প্রয়োজনে শিক্ষার্থীদের থেকে কাস্টম তথ্য ও ছবি সংগ্রহ, CSV এক্সপোর্ট ও A4 প্রিন্ট।', 'academic', 'monthly', 400, 0, 0, 9).run();
   } catch {}
   try { await db.prepare("INSERT OR IGNORE INTO schema_migrations (version) VALUES ('v101_enterprise_5phase')").run(); } catch {}
 
@@ -1421,6 +1428,56 @@ async function handleApi(request, env, url, path) {
     const instCount = await db.prepare('SELECT COUNT(*) as c FROM institutes').first();
     const stuCount = await db.prepare('SELECT COUNT(*) as c FROM students').first();
     return jsonRes({ plans, settings, stats: { institutes: instCount?.c || 0, students: stuCount?.c || 0 } });
+  }
+
+  // --- v133: PUBLIC CUSTOM STUDENT DATA / BOARD REG FORM ---
+  if (path === '/api/public/form' && method === 'GET') {
+    const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+    if (!code) return jsonRes({ error: 'Form code required.' }, 400);
+    const form = await db.prepare('SELECT * FROM custom_forms WHERE upper(form_code) = ?').bind(code).first();
+    if (!form) return jsonRes({ error: 'Form not found.' }, 404);
+    const inst = await db.prepare('SELECT id, code, name_en, name_bn, type, address, phone, logo_data, status FROM institutes WHERE id = ?').bind(form.institute_id).first();
+    if (!inst || inst.status === 'suspended' || inst.status === 'expired') return jsonRes({ error: 'This institution form is currently unavailable.' }, 403);
+    const closed = Number(form.is_active) !== 1 || (form.deadline && form.deadline < todayISO());
+    return jsonRes({ form, institute: inst, closed });
+  }
+
+  if (path === '/api/public/form-submit' && method === 'POST') {
+    const mState = await getMaintenanceState(db);
+    if (mState.active) return jsonRes({ error: mState.message, maintenance: true }, 503);
+    const b = await request.json();
+    const code = String(b.form_code || '').trim().toUpperCase();
+    const form = await db.prepare('SELECT * FROM custom_forms WHERE upper(form_code) = ?').bind(code).first();
+    if (!form) return jsonRes({ error: 'Form not found.' }, 404);
+    if (Number(form.is_active) !== 1 || (form.deadline && form.deadline < todayISO())) {
+      return jsonRes({ error: 'This form is closed or past its deadline.' }, 400);
+    }
+    const stName = String(b.student_name || '').trim().slice(0, 120);
+    const clsName = String(b.class_name || form.target_class || '').trim().slice(0, 60);
+    const roll = String(b.roll_no || '').trim().slice(0, 30);
+    const phone = String(b.phone || '').trim().slice(0, 30);
+    const stUid = String(b.student_uid || '').trim().toUpperCase().slice(0, 40);
+    if (stName.length < 2) return jsonRes({ error: 'Student Name is required.' }, 400);
+    const fields = JSON.parse(form.fields_json || '[]');
+    const rawAns = b.answers && typeof b.answers === 'object' ? b.answers : {};
+    const cleanAns = {};
+    for (const f of fields) {
+      const k = String(f.key || f.label || '').trim();
+      if (!k) continue;
+      const val = String(rawAns[k] ?? '').trim();
+      if (f.required && !val) return jsonRes({ error: `Required field missing: ${f.label}` }, 400);
+      cleanAns[k] = f.type === 'photo' ? val.slice(0, 350000) : val.slice(0, 1000);
+    }
+    let matchedSt = null;
+    if (stUid) {
+      matchedSt = await db.prepare('SELECT id, student_uid FROM students WHERE institute_id = ? AND upper(student_uid) = ?').bind(form.institute_id, stUid).first();
+    } else if (clsName && roll) {
+      matchedSt = await db.prepare('SELECT id, student_uid FROM students WHERE institute_id = ? AND lower(class_name) = lower(?) AND (roll_no = ? OR ltrim(roll_no, "0") = ltrim(?, "0"))').bind(form.institute_id, clsName, roll, roll).first();
+    }
+    const ins = await db.prepare(`INSERT INTO custom_form_submissions (form_id, institute_id, student_id, student_uid, student_name, class_name, roll_no, phone, answers_json, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted')`)
+      .bind(form.id, form.institute_id, matchedSt?.id || null, matchedSt?.student_uid || stUid, stName, clsName, roll, phone, JSON.stringify(cleanAns)).run();
+    const subId = ins?.meta?.last_row_id || 0;
+    return jsonRes({ ok: true, submission_id: subId, tracking_no: `${form.form_code}-${String(subId).padStart(4, '0')}` }, 201);
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
@@ -2576,7 +2633,74 @@ async function handleApi(request, env, url, path) {
     const myAddons = (await db.prepare('SELECT ia.*, ac.name_en as addon_name_en, ac.name_bn as addon_name_bn, ac.billing_type, ac.quota_students, ac.quota_teachers FROM institute_addons ia LEFT JOIN addon_catalog ac ON ia.addon_id = ac.id WHERE ia.institute_id = ? ORDER BY ia.id DESC').bind(instId).all()).results || [];
     const effectiveLimits = await getEffectiveLimits(db, institute);
     const supportTickets = (await db.prepare('SELECT * FROM support_tickets WHERE institute_id = ? ORDER BY id DESC LIMIT 50').bind(instId).all()).results || [];
-    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash, addonCatalog, myAddons, effectiveLimits, supportTickets });
+    const customForms = ['admin', 'manager', 'superadmin'].includes(user.role)
+      ? ((await db.prepare('SELECT cf.*, (SELECT COUNT(*) FROM custom_form_submissions s WHERE s.form_id = cf.id) as submission_count FROM custom_forms cf WHERE cf.institute_id = ? ORDER BY cf.id DESC').bind(instId).all()).results || [])
+      : [];
+    const formSubmissions = ['admin', 'manager', 'superadmin'].includes(user.role)
+      ? ((await db.prepare('SELECT * FROM custom_form_submissions WHERE institute_id = ? ORDER BY id DESC LIMIT 500').bind(instId).all()).results || [])
+      : [];
+    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash, addonCatalog, myAddons, effectiveLimits, supportTickets, customForms, formSubmissions });
+  }
+
+  // --- v133: TENANT CUSTOM STUDENT DATA / BOARD REG FORMS ---
+  if (path === '/api/tenant/custom-forms' && method === 'POST') {
+    if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required.' }, 403);
+    const cfGate = await checkPlanFeature(db, inst, 'custom_forms', user.role);
+    if (!cfGate.ok) return jsonRes({ error: cfGate.error, upgrade_required: true }, 403);
+    const b = await request.json();
+    const title = String(b.title || '').trim().slice(0, 140);
+    if (title.length < 3) return jsonRes({ error: 'Form title is required.' }, 400);
+    const desc = String(b.description || '').trim().slice(0, 500);
+    const targetCls = String(b.target_class || 'ALL').trim().slice(0, 60);
+    const deadline = String(b.deadline || '').trim().slice(0, 20);
+    const rawFields = Array.isArray(b.fields) ? b.fields : [];
+    if (!rawFields.length) return jsonRes({ error: 'Add at least 1 custom field.' }, 400);
+    const cleanFields = rawFields.slice(0, 35).map((f, idx) => ({
+      key: String(f.key || ('f_' + (idx + 1))).replace(/[^a-zA-Z0-9_]/g, '_'),
+      label: String(f.label || ('Field ' + (idx + 1))).trim().slice(0, 80),
+      type: ['text', 'number', 'date', 'select', 'textarea', 'photo'].includes(f.type) ? f.type : 'text',
+      options: String(f.options || '').trim().slice(0, 300),
+      required: Boolean(f.required)
+    }));
+    if (b.id) {
+      await db.prepare('UPDATE custom_forms SET title=?, description=?, target_class=?, fields_json=?, deadline=? WHERE id=? AND institute_id=?')
+        .bind(title, desc, targetCls, JSON.stringify(cleanFields), deadline, Number(b.id), instId).run();
+      return jsonRes({ ok: true });
+    }
+    const fCode = `FRM${Math.floor(10000 + Math.random() * 90000)}`;
+    await db.prepare('INSERT INTO custom_forms (institute_id, form_code, title, description, target_class, fields_json, is_active, deadline, created_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)')
+      .bind(instId, fCode, title, desc, targetCls, JSON.stringify(cleanFields), deadline, user.email).run();
+    await logAudit(db, user.email, user.role, 'CUSTOM_FORM_CREATED', `${fCode} | ${title} (${cleanFields.length} fields)`, request);
+    return jsonRes({ ok: true, form_code: fCode }, 201);
+  }
+
+  if (path === '/api/tenant/custom-forms/toggle' && method === 'POST') {
+    if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required.' }, 403);
+    const b = await request.json();
+    const fid = Number(b.id);
+    if (b.action === 'delete') {
+      if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Only Institute Admin can delete forms.' }, 403);
+      await db.prepare('DELETE FROM custom_form_submissions WHERE form_id = ? AND institute_id = ?').bind(fid, instId).run();
+      await db.prepare('DELETE FROM custom_forms WHERE id = ? AND institute_id = ?').bind(fid, instId).run();
+    } else {
+      await db.prepare('UPDATE custom_forms SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ? AND institute_id = ?').bind(fid, instId).run();
+    }
+    return jsonRes({ ok: true });
+  }
+
+  if (path === '/api/tenant/custom-forms/submission-action' && method === 'POST') {
+    if (!['admin', 'manager', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin or Manager access required.' }, 403);
+    const b = await request.json();
+    const sid = Number(b.id);
+    if (b.action === 'delete') {
+      if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Only Institute Admin can delete submissions.' }, 403);
+      await db.prepare('DELETE FROM custom_form_submissions WHERE id = ? AND institute_id = ?').bind(sid, instId).run();
+      return jsonRes({ ok: true });
+    }
+    const nextSt = ['submitted', 'verified', 'rejected'].includes(b.status) ? b.status : 'verified';
+    await db.prepare('UPDATE custom_form_submissions SET status = ?, admin_note = ? WHERE id = ? AND institute_id = ?')
+      .bind(nextSt, String(b.admin_note || '').trim().slice(0, 200), sid, instId).run();
+    return jsonRes({ ok: true });
   }
 
   if (path === '/api/tenant/addons/request' && method === 'POST') {
