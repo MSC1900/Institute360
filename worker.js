@@ -1,4 +1,4 @@
-// Institute360 v162 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
+// Institute360 v167 — Multi-Tenant School & Madrasha Management SaaS Backend (Cloudflare Workers + D1)
 // Includes: Central License Kill-Switch, Partial Own-Server Integration API, Embeddable Widgets & Online Admissions
 
 // JWT signing uses a deployment secret only. Never ship a fallback secret in source code.
@@ -618,7 +618,7 @@ async function notifyIssueAlert(db, title, detail) {
   lastIssueAlertTs = now;
   try { await sendOwnerAlert(db, title, detail); } catch {}
 }
-const CURRENT_SCHEMA_VERSION = 'v159_store_integrations';
+const CURRENT_SCHEMA_VERSION = 'v167_full_sync';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
@@ -640,6 +640,8 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE students ADD COLUMN fee_waiver_percent INTEGER DEFAULT 0`,
     `ALTER TABLE students ADD COLUMN fee_waiver_note TEXT DEFAULT ''`,
     `ALTER TABLE marks ADD COLUMN is_optional INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE institutes ADD COLUMN parent_institute_id INTEGER DEFAULT NULL`,
+    `ALTER TABLE institutes ADD COLUMN branch_name TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN api_key TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN allowed_domains TEXT DEFAULT '*'`,
     `ALTER TABLE institutes ADD COLUMN integration_enabled INTEGER NOT NULL DEFAULT 1`,
@@ -806,7 +808,8 @@ async function ensureDbInitialized(db, env = {}) {
       ['onboarding_setup', 'Done-For-You Setup & Data Import', 'ফ্রি-ঝামেলা সেটআপ ও ডাটা ইম্পোর্ট', 'One-time full onboarding: Excel student import, logo & digital signature setup, and 30-min online staff training.', 'এককালীন সম্পূর্ণ সেটআপ: Excel থেকে সব শিক্ষার্থী ইম্পোর্ট, লোগো-স্বাক্ষর সেট ও ৩০ মিনিট অনলাইন ট্রেনিং।', 'branding', 'one_time', 2000, 0, 0, 11],
       ['custom_domain_setup', 'Custom Domain Connection Setup', 'কাস্টম ডোমেইন কানেকশন সেটআপ', 'We connect your own .edu.bd or .com domain with free SSL to your Institute360 portal (domain fee separate; free on Unlimited Pro).', 'আপনার নিজস্ব .edu.bd বা .com ডোমেইন ফ্রি SSL সহ পোর্টালে কানেক্ট করে দেওয়া হবে (ডোমেইন ফি আলাদা; Unlimited Pro-তে ফ্রি)।', 'integration', 'one_time', 1000, 0, 0, 12],
       ['website_bridge_setup', 'Website Iframe / PHP Bridge Setup', 'ওয়েবসাইট ইন্টিগ্রেশন ও PHP ব্রিজ সেটআপ', 'We embed live Notices, Results & Online Admission directly into your existing WordPress or cPanel website.', 'আপনার বর্তমান WordPress বা cPanel ওয়েবসাইটে লাইভ নোটিশ, রেজাল্ট ও অনলাইন ভর্তি ফর্ম বসিয়ে দেওয়া হবে।', 'integration', 'one_time', 1500, 0, 0, 13],
-      ['biometric_remote_setup', 'Biometric Device Remote Setup', 'বায়োমেট্রিক মেশিন রিমোট সেটআপ', 'Remote AnyDesk setup to link your campus ZKTeco / fingerprint attendance device with Institute360 cloud.', 'AnyDesk-এর মাধ্যমে আপনার ক্যাম্পাসের ZKTeco / ফিঙ্গারপ্রিন্ট হাজিরা মেশিন লাইভ ক্লাউডে সংযোগ করে দেওয়া হবে।', 'attendance', 'one_time', 1500, 0, 0, 14]
+      ['biometric_remote_setup', 'Biometric Device Remote Setup', 'বায়োমেট্রিক মেশিন রিমোট সেটআপ', 'Remote AnyDesk setup to link your campus ZKTeco / fingerprint attendance device with Institute360 cloud.', 'AnyDesk-এর মাধ্যমে আপনার ক্যাম্পাসের ZKTeco / ফিঙ্গারপ্রিন্ট হাজিরা মেশিন লাইভ ক্লাউডে সংযোগ করে দেওয়া হবে।', 'attendance', 'one_time', 1500, 0, 0, 14],
+      ['multi_branch', 'Multi-Branch & 1-Click Switcher', 'মাল্টি-ব্রাঞ্চ ও ১-ক্লিক শাখা সুইচার', 'Create separate campus branches with isolated accounts, combined KPIs, and 1-click branch switching.', 'আলাদা ক্যাম্পাস/শাখা তৈরি, সম্মিলিত হিসাব-নিকাশ এবং ১ ক্লিকে সব শাখায় সুইচ করার সুবিধা।', 'academic', 'monthly', 1000, 0, 0, 15]
     ];
     for (const a of v157Addons) {
       await db.prepare(`INSERT OR IGNORE INTO addon_catalog (feature_key, name_en, name_bn, description_en, description_bn, category, billing_type, price_bdt, quota_students, quota_teachers, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -819,7 +822,7 @@ async function ensureDbInitialized(db, env = {}) {
       await db.prepare(`INSERT OR IGNORE INTO plans (code, name_en, name_bn, price_monthly, price_yearly, max_students, max_teachers, features_en, features_bn, sort_order) VALUES ('mini', 'Mini / Maktab', 'মিনি / মক্তব (Mini)', 750, 7500, 100, 12, 'Up to 100 Students & 12 Teachers|Digital Attendance & Absent WA Alerts|Hifz Tracker & 3-Day Sabak Alert|Orphan / Lillah Fee Waiver|Cash & In-Kind Donations + Annual PDF|1-Click WhatsApp Notices & Homework', 'সর্বোচ্চ ১০০ শিক্ষার্থী ও ১২ শিক্ষক|ডিজিটাল হাজিরা ও অনুপস্থিত WhatsApp|হিফজ ট্র্যাকার ও ৩-দিন সবক অ্যালার্ট|এতিম ও লিল্লাহ ফি মওকুফ (Full/Half Free)|নগদ ও পণ্যগত দান + বার্ষিক দাতা PDF|১-ক্লিক WhatsApp নোটিশ ও হোমওয়ার্ক', 1)`).run();
       await db.prepare(`UPDATE plans SET max_students=300, max_teachers=30, sort_order=2, features_en='Everything in Mini + 300 Students & 30 Teachers|CR80 ID Cards & A5 Admit Cards|NCTB 4th Subject Bonus GPA Marksheets|Role-Based Separate Digital Signatures|1-Click Bulk Monthly Fee Generator|Exam Result WhatsApp Broadcast & TC/Cert', features_bn='Mini-এর সব + ৩০০ শিক্ষার্থী ও ৩০ শিক্ষক|CR80 আইডি কার্ড ও A5 অ্যাডমিট কার্ড|NCTB ৪র্থ বিষয় বোনাস GPA মার্কশিট|কাগজপত্রভিত্তিক আলাদা ডিজিটাল স্বাক্ষর|১-ক্লিকে মাসিক ফি বিল জেনারেটর|রেজাল্ট WhatsApp ব্রডকাস্ট ও TC/প্রশংসাপত্র' WHERE code='starter'`).run();
       await db.prepare(`UPDATE plans SET max_students=1000, max_teachers=80, sort_order=3, features_en='Everything in Starter + 1,000 Students & 80 Teachers|Accounting & Bulk Teacher Payroll|Online Admission & Guardian Portal|Board Reg Forms (Excel Auto-Builder + Photo Crop)|Principal Handover & Tenure History|SMS Gateway & Automated Cloud Backup', features_bn='Starter-এর সব + ১,০০০ শিক্ষার্থী ও ৮০ শিক্ষক|অ্যাকাউন্টিং ও বাল্ক শিক্ষক বেতন-বোনাস|অনলাইন ভর্তি ও অভিভাবক পোর্টাল|বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)|প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস|SMS গেটওয়ে ও অটো ক্লাউড ব্যাকআপ' WHERE code='standard'`).run();
-      await db.prepare(`UPDATE plans SET max_students=10000, max_teachers=500, sort_order=4, features_en='Everything in Standard + 10,000 Students & 500 Teachers|Custom Domain Connection Support (Domain fee separate) & API Bridge|Biometric / ZKTeco & QR Gate Kiosk|Multi-Branch & Advanced Audit Analytics|24/7 Priority WhatsApp & Phone Support', features_bn='Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|বায়োমেট্রিক / ZKTeco ও QR গেট কিয়স্ক|মাল্টি-ব্রাঞ্চ ও অ্যাডভান্সড অডিট অ্যানালিটিক্স|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট' WHERE code='enterprise'`).run();
+      await db.prepare(`UPDATE plans SET max_students=10000, max_teachers=500, sort_order=4, features_en='Everything in Standard + 10,000 Students & 500 Teachers|Custom Domain Connection Support (Domain fee separate) & API Bridge|Biometric / ZKTeco & QR Gate Kiosk|Multi-Branch & 1-Click Branch Switcher|24/7 Priority WhatsApp & Phone Support', features_bn='Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|বায়োমেট্রিক / ZKTeco ও QR গেট কিয়স্ক|মাল্টি-ব্রাঞ্চ ও ১-ক্লিক শাখা সুইচার|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট' WHERE code='enterprise'`).run();
     }
     await db.prepare(`INSERT OR IGNORE INTO addon_catalog (feature_key, name_en, name_bn, description_en, description_bn, category, billing_type, price_bdt, quota_students, quota_teachers, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind('custom_forms', 'Custom Student Data & Board Reg Forms', 'কাস্টম স্টুডেন্ট ফর্ম (SSC/HSC/Alim/Fazil রেজিঃ)', 'Build custom forms to collect SSC, HSC, Alim, Fazil registration data & photos from students with CSV export & A4 PDF.', 'SSC, HSC, Alim, Fazil রেজিস্ট্রেশন বা যেকোনো প্রয়োজনে শিক্ষার্থীদের থেকে কাস্টম তথ্য ও ছবি সংগ্রহ, CSV এক্সপোর্ট ও A4 প্রিন্ট।', 'academic', 'monthly', 400, 0, 0, 9).run();
@@ -892,7 +895,7 @@ async function seedInitialData(db, env = {}) {
     ('mini', 'Mini / Maktab', 'মিনি / মক্তব (Mini)', 750, 7500, 100, 12, 'Up to 100 Students & 12 Teachers|Digital Attendance & Absent WA Alerts|Hifz Tracker & 3-Day Sabak Alert|Orphan / Lillah Fee Waiver|Cash & In-Kind Donations + Annual PDF|1-Click WhatsApp Notices & Homework', 'সর্বোচ্চ ১০০ শিক্ষার্থী ও ১২ শিক্ষক|ডিজিটাল হাজিরা ও অনুপস্থিত WhatsApp|হিফজ ট্র্যাকার ও ৩-দিন সবক অ্যালার্ট|এতিম ও লিল্লাহ ফি মওকুফ (Full/Half Free)|নগদ ও পণ্যগত দান + বার্ষিক দাতা PDF|১-ক্লিক WhatsApp নোটিশ ও হোমওয়ার্ক', 1),
     ('starter', 'Starter', 'স্টার্টার (Starter)', 1500, 15000, 300, 30, 'Everything in Mini + 300 Students & 30 Teachers|CR80 ID Cards & A5 Admit Cards|NCTB 4th Subject Bonus GPA Marksheets|Role-Based Separate Digital Signatures|1-Click Bulk Monthly Fee Generator|Exam Result WhatsApp Broadcast & TC/Cert', 'Mini-এর সব + ৩০০ শিক্ষার্থী ও ৩০ শিক্ষক|CR80 আইডি কার্ড ও A5 অ্যাডমিট কার্ড|NCTB ৪র্থ বিষয় বোনাস GPA মার্কশিট|কাগজপত্রভিত্তিক আলাদা ডিজিটাল স্বাক্ষর|১-ক্লিকে মাসিক ফি বিল জেনারেটর|রেজাল্ট WhatsApp ব্রডকাস্ট ও TC/প্রশংসাপত্র', 2),
     ('standard', 'Standard', 'স্ট্যান্ডার্ড (Standard)', 3000, 30000, 1000, 80, 'Everything in Starter + 1,000 Students & 80 Teachers|Accounting & Bulk Teacher Payroll|Online Admission & Guardian Portal|Board Reg Forms (Excel Auto-Builder + Photo Crop)|Principal Handover & Tenure History|SMS Gateway & Automated Cloud Backup', 'Starter-এর সব + ১,০০০ শিক্ষার্থী ও ৮০ শিক্ষক|অ্যাকাউন্টিং ও বাল্ক শিক্ষক বেতন-বোনাস|অনলাইন ভর্তি ও অভিভাবক পোর্টাল|বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)|প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস|SMS গেটওয়ে ও অটো ক্লাউড ব্যাকআপ', 3),
-    ('enterprise', 'Unlimited Pro', 'আনলিমিটেড প্রো (Unlimited Pro)', 5500, 55000, 10000, 500, 'Everything in Standard + 10,000 Students & 500 Teachers|Custom Domain Connection Support (Domain fee separate) & API Bridge|Biometric / ZKTeco & QR Gate Kiosk|Multi-Branch & Advanced Audit Analytics|24/7 Priority WhatsApp & Phone Support', 'Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|বায়োমেট্রিক / ZKTeco ও QR গেট কিয়স্ক|মাল্টি-ব্রাঞ্চ ও অ্যাডভান্সড অডিট অ্যানালিটিক্স|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট', 4)`).run();
+    ('enterprise', 'Unlimited Pro', 'আনলিমিটেড প্রো (Unlimited Pro)', 5500, 55000, 10000, 500, 'Everything in Standard + 10,000 Students & 500 Teachers|Custom Domain Connection Support (Domain fee separate) & API Bridge|Biometric / ZKTeco & QR Gate Kiosk|Multi-Branch & 1-Click Branch Switcher|24/7 Priority WhatsApp & Phone Support', 'Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|বায়োমেট্রিক / ZKTeco ও QR গেট কিয়স্ক|মাল্টি-ব্রাঞ্চ ও ১-ক্লিক শাখা সুইচার|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট', 4)`).run();
 
   const defaultSettings = [
     ['brand_name', 'Institute360'],
@@ -1006,6 +1009,13 @@ async function getAuthUser(request, env) {
   if (!payload || !payload.uid) return null;
   const user = await env.DB.prepare('SELECT id, institute_id, role, name, email, phone, staff_uid, designation, assigned_class, last_login_at, login_count, status FROM users WHERE id = ?').bind(payload.uid).first();
   if (!user || user.status !== 'active') return null;
+  user.home_institute_id = user.institute_id;
+  if (user.role === 'admin' && payload.active_inst_id && Number(payload.active_inst_id) !== Number(user.institute_id)) {
+    const homeInst = await env.DB.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(user.institute_id).first();
+    const rootId = Number(homeInst?.parent_institute_id || user.institute_id);
+    const validBranch = await env.DB.prepare('SELECT id FROM institutes WHERE id = ? AND (id = ? OR parent_institute_id = ?)').bind(Number(payload.active_inst_id), rootId, rootId).first();
+    if (validBranch) user.institute_id = validBranch.id;
+  }
   user._viaCookie = viaCookie;
   return user;
 }
@@ -3086,12 +3096,12 @@ async function handleApi(request, env, url, path) {
   // --- SERVER-SIDE RBAC ENFORCEMENT (Teacher & Accountant Restrictions) ---
   if (method !== 'GET') {
     const isFinancePath = path.startsWith('/api/tenant/fees') || path.startsWith('/api/tenant/donations') || path.startsWith('/api/tenant/payroll') || path.startsWith('/api/tenant/expenses') || path === '/api/tenant/subscription-pay';
-    const isAdminOnlyPath = path === '/api/tenant/institute-profile' || path === '/api/tenant/document-signatures' || path === '/api/tenant/principal-handover' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users') || path.startsWith('/api/tenant/admissions') || path.startsWith('/api/tenant/teachers');
+    const isAdminOnlyPath = path === '/api/tenant/institute-profile' || path === '/api/tenant/document-signatures' || path === '/api/tenant/principal-handover' || path === '/api/tenant/branches' || path === '/api/tenant/switch-branch' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users') || path.startsWith('/api/tenant/admissions') || path.startsWith('/api/tenant/teachers');
     const isAcademicPath = path.startsWith('/api/tenant/students') || path.startsWith('/api/tenant/attendance') || path.startsWith('/api/tenant/exams') || path.startsWith('/api/tenant/marks') || path.startsWith('/api/tenant/hifz') || path.startsWith('/api/tenant/homework') || path.startsWith('/api/tenant/boarding-rooms');
     if (user.role === 'teacher' && (isFinancePath || isAdminOnlyPath)) {
       return jsonRes({ error: 'Teachers do not have permission for financial or admin settings.' }, 403);
     }
-    if (user.role === 'manager' && (path === '/api/tenant/institute-profile' || path === '/api/tenant/document-signatures' || path === '/api/tenant/principal-handover' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users'))) {
+    if (user.role === 'manager' && (path === '/api/tenant/institute-profile' || path === '/api/tenant/document-signatures' || path === '/api/tenant/principal-handover' || path === '/api/tenant/branches' || path === '/api/tenant/switch-branch' || path === '/api/tenant/integration-settings' || path.startsWith('/api/tenant/staff-users'))) {
       return jsonRes({ error: 'Only Institute Admin can modify branding, integration, or staff login accounts.' }, 403);
     }
     if (user.role === 'accountant' && (isAcademicPath || isAdminOnlyPath)) {
@@ -3237,7 +3247,16 @@ async function handleApi(request, env, url, path) {
       ? ((await db.prepare('SELECT * FROM custom_form_submissions WHERE institute_id = ? ORDER BY id DESC LIMIT 500').bind(instId).all()).results || [])
       : [];
     const principalHistory = (await db.prepare('SELECT * FROM principal_history WHERE institute_id = ? ORDER BY id DESC LIMIT 30').bind(instId).all()).results || [];
-    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash, addonCatalog, myAddons, effectiveLimits, supportTickets, customForms, formSubmissions, principalHistory });
+    const rootInstId = Number(institute?.parent_institute_id || instId);
+    const branches = user.role === 'admin'
+      ? ((await db.prepare(`SELECT i.id, i.code, i.name_en, i.name_bn, i.branch_name, i.address, i.phone, i.status, i.parent_institute_id,
+          (SELECT COUNT(*) FROM students s WHERE s.institute_id = i.id AND s.status = 'active') as student_count,
+          (SELECT COUNT(*) FROM teachers t WHERE t.institute_id = i.id AND t.status = 'active') as teacher_count,
+          (SELECT COALESCE(SUM(f.paid_amount), 0) FROM fees f WHERE f.institute_id = i.id AND f.status != 'rejected') as total_collected,
+          (SELECT COALESCE(SUM(f.due_amount), 0) FROM fees f WHERE f.institute_id = i.id AND f.status != 'rejected') as total_due
+        FROM institutes i WHERE i.id = ? OR i.parent_institute_id = ? ORDER BY i.parent_institute_id IS NOT NULL, i.id ASC`).bind(rootInstId, rootInstId).all()).results || [])
+      : [];
+    return jsonRes({ institute, plans, settings, students, teachers, attendance, fees, donations, exams, marks, hifz, payroll, expenses, notices, routines, admissions, homework, boardingRooms, libraryBooks, transportRoutes, staffUsers, staffActivities, staffLeaves, payments, unifiedPayments, trash, addonCatalog, myAddons, effectiveLimits, supportTickets, customForms, formSubmissions, principalHistory, branches });
   }
 
   // --- v133: TENANT CUSTOM STUDENT DATA / BOARD REG FORMS ---
@@ -3484,6 +3503,65 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     const res = await performPrincipalHandover(db, instId, b, user, request);
     if (res.error) return jsonRes({ error: res.error }, res.status || 400);
     return jsonRes(res);
+  }
+
+  // --- v166: MULTI-BRANCH CREATION & 1-CLICK BRANCH SWITCHER ---
+  if (path === '/api/tenant/branches' && method === 'POST') {
+    if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
+    const b = await request.json();
+    const curPlan = await db.prepare('SELECT code FROM plans WHERE id = ?').bind(inst.plan_id || 1).first();
+    const pCode = String(curPlan?.code || '').toLowerCase();
+    const activeAddons = await getActiveInstituteAddons(db, inst.id);
+    const hasBranchAddon = activeAddons.some(a => a.feature_key === 'multi_branch');
+    if (user.role !== 'superadmin' && pCode !== 'enterprise' && !hasBranchAddon && inst.status !== 'trial') {
+      return jsonRes({ error: 'Multi-Branch Management requires the Unlimited Pro plan or the Multi-Branch add-on from Feature Store.', upgrade_required: true }, 403);
+    }
+    const rootInstId = Number(inst.parent_institute_id || inst.id);
+    const rootInst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(rootInstId).first();
+    if (!rootInst) return jsonRes({ error: 'Main institute not found.' }, 404);
+    const branchName = String(b.branch_name || '').trim().slice(0, 100);
+    if (branchName.length < 2) return jsonRes({ error: 'Branch name is required (e.g. Uttara Branch).' }, 400);
+    const existingBranches = (await db.prepare('SELECT COUNT(*) as c FROM institutes WHERE parent_institute_id = ?').bind(rootInstId).first())?.c || 0;
+    const branchCode = `${rootInst.code}B${Number(existingBranches) + 2}`;
+    const nameEn = String(b.name_en || `${rootInst.name_en} — ${branchName}`).trim().slice(0, 140);
+    const nameBn = String(b.name_bn || (rootInst.name_bn ? `${rootInst.name_bn} — ${branchName}` : nameEn)).trim().slice(0, 140);
+    const brEmail = String(b.branch_admin_email || '').trim().toLowerCase().slice(0, 120);
+    const brPass = String(b.branch_admin_password || '').trim();
+    if (brEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(brEmail)) return jsonRes({ error: 'Invalid branch admin email.' }, 400);
+      if (brPass.length < 6) return jsonRes({ error: 'Branch admin password must be at least 6 characters.' }, 400);
+      const dupU = await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(brEmail).first();
+      if (dupU) return jsonRes({ error: 'This email is already registered.' }, 409);
+    }
+    const validBranchTypes = ['school', 'college', 'combined', 'alia', 'qawmi', 'alia_qawmi'];
+    const branchType = validBranchTypes.includes(String(b.type || '')) ? String(b.type) : rootInst.type;
+    const brIns = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, branch_name, parent_institute_id, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', ?)`)
+      .bind(branchCode, nameEn, nameBn, branchName, rootInstId, branchType, rootInst.eiin || '', String(b.phone || rootInst.phone || '').trim().slice(0, 30), brEmail || rootInst.email || '', String(b.address || rootInst.address || '').trim().slice(0, 240), rootInst.division || 'Chattogram', String(b.principal_name || rootInst.principal_name || '').trim().slice(0, 100), String(b.principal_title || rootInst.principal_title || 'Branch In-Charge').trim().slice(0, 80), rootInst.plan_id, rootInst.billing_cycle, rootInst.status, rootInst.subscription_start, rootInst.subscription_end, genApiKey(), rootInst.integration_enabled).run();
+    const newBranchId = brIns.meta?.last_row_id;
+    if (brEmail && newBranchId) {
+      const ph = await hashPassword(brPass);
+      await db.prepare("INSERT INTO users (institute_id, role, name, email, phone, password_hash, status, login_approved) VALUES (?, 'admin', ?, ?, ?, ?, 'active', 1)")
+        .bind(newBranchId, String(b.principal_name || branchName).trim(), brEmail, String(b.phone || '').trim(), ph).run();
+    }
+    await logAudit(db, user.email, user.role, 'BRANCH_CREATED', `Parent INST #${rootInstId} created Branch #${newBranchId} (${branchCode} — ${branchName})`, request);
+    return jsonRes({ ok: true, branch_id: newBranchId, branch_code: branchCode });
+  }
+
+  if (path === '/api/tenant/switch-branch' && method === 'POST') {
+    if (user.role !== 'admin') return jsonRes({ error: 'Institute Admin access required.' }, 403);
+    const b = await request.json();
+    const targetId = Number(b.target_institute_id);
+    if (!targetId) return jsonRes({ error: 'Target branch ID required.' }, 400);
+    const homeId = Number(user.home_institute_id || user.institute_id);
+    const homeInst = await db.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(homeId).first();
+    const rootId = Number(homeInst?.parent_institute_id || homeId);
+    const targetInst = await db.prepare('SELECT * FROM institutes WHERE id = ? AND (id = ? OR parent_institute_id = ?)').bind(targetId, rootId, rootId).first();
+    if (!targetInst) return jsonRes({ error: 'You do not have access to switch to this branch.' }, 403);
+    const isHttps = url.protocol === 'https:';
+    const newTok = await signToken({ uid: user.id, role: user.role, email: user.email, institute_id: user.home_institute_id || user.institute_id, active_inst_id: targetInst.id }, env.JWT_SECRET);
+    const newCsrf = crypto.randomUUID().replace(/-/g, '');
+    await logAudit(db, user.email, user.role, 'BRANCH_SWITCHED', `Switched to INST #${targetInst.id} (${targetInst.code})`, request);
+    return jsonRes({ ok: true, csrf_token: newCsrf, institute: targetInst }, 200, makeSessionCookies(newTok, newCsrf, isHttps));
   }
 
   if (path === '/api/tenant/integration-settings' && method === 'POST') {

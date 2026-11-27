@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS institutes (
   principal_speech TEXT DEFAULT '',
   signature_data TEXT DEFAULT '',
   document_signatures TEXT DEFAULT '{}',
+  parent_institute_id INTEGER DEFAULT NULL,
+  branch_name TEXT DEFAULT '',
   plan_id INTEGER DEFAULT 1,
   billing_cycle TEXT DEFAULT 'monthly',
   status TEXT NOT NULL DEFAULT 'trial', -- 'active' | 'trial' | 'pending' | 'suspended' | 'expired'
@@ -548,3 +550,5 @@ CREATE TABLE IF NOT EXISTS principal_history (
   FOREIGN KEY (institute_id) REFERENCES institutes(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_principal_history_inst ON principal_history (institute_id, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_institutes_parent ON institutes (parent_institute_id);
