@@ -1582,13 +1582,19 @@
       if (state.mode === 'cloud') {
         try { fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); } catch {}
       }
+      const lastInstCode = (state.user && state.user.role !== 'superadmin' && state.tenant?.institute?.code) ? state.tenant.institute.code : '';
       state.token = '';
       state.csrfToken = '';
       state.user = null;
       state.tenant = null;
-      state.view = 'landing';
       localStorage.removeItem('i360_token');
       localStorage.removeItem('i360_user');
+      if (lastInstCode) {
+        openMicroSite(lastInstCode);
+        return;
+      }
+      state.view = 'landing';
+      try { history.replaceState({}, '', '/'); } catch {}
       render();
     }
 
@@ -1770,6 +1776,12 @@
 
     async function loadTenant() {
       state.tenant = await api('/api/tenant/bootstrap');
+      if (state.tenant?.institute?.code) {
+        try {
+          const cleanPath = '/' + encodeURIComponent(state.tenant.institute.code);
+          if (window.location.pathname !== cleanPath) history.replaceState({}, '', cleanPath);
+        } catch {}
+      }
       if (!state.attClass && state.tenant?.institute) {
         const presets = CLASS_PRESETS[state.tenant.institute.type] || CLASS_PRESETS.school;
         state.attClass = state.tenant.students[0]?.class_name || presets[0];
@@ -2070,6 +2082,8 @@
                     [state.lang==='bn'?'অনলাইন ভর্তি ও অভিভাবক পোর্টাল':'Online Admission & Guardian Portal', 'Add-on', 'Add-on', '✓', '✓'],
                     [state.lang==='bn'?'বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)':'Board Reg Forms (Excel + Photo Crop + ZIP)', 'Add-on', 'Add-on', '✓', '✓'],
                     [state.lang==='bn'?'প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও SMS গেটওয়ে':'Principal Handover & SMS Gateway', 'Add-on', 'Add-on', '✓', '✓'],
+                    [state.lang==='bn'?'নিজস্ব শর্ট পোর্টাল লিংক (/CODE) ও আলিয়া+কওমি সমন্বিত':'Dedicated /CODE Portal & Combined Alia+Qawmi', '✓', '✓', '✓', '✓'],
+                    [state.lang==='bn'?'মাল্টি-ব্রাঞ্চ ও ১-ক্লিক শাখা সুইচার':'Multi-Branch & 1-Click Branch Switcher', '—', 'Add-on', 'Add-on', '✓'],
                     [state.lang==='bn'?'বায়োমেট্রিক/QR কিয়স্ক, API ও ডোমেইন সংযোগ (ডোমেইন ফি আলাদা)':'Biometric Kiosk, API & Domain Connection (Domain fee separate)', '—', 'Add-on', 'Add-on', '✓']
                   ].map(([lbl, c0, c1, c2, c3]) => `
                     <tr>
@@ -2122,7 +2136,7 @@
               ['heart', 'নগদ ও পণ্যগত দান (In-Kind) + বার্ষিক PDF', 'Cash & In-Kind Donations + Annual PDF', 'যাকাত, লিল্লাহ, চাল/কুরবানির চামড়াসহ পণ্যগত দান রেকর্ড এবং কমিটির জন্য বার্ষিক দাতা সামারি PDF।', 'Track Zakat, Lillah & In-Kind goods (rice/hides) with annual committee transparency PDFs.'],
               ['inbox', 'বোর্ড রেজিস্ট্রেশন ফর্ম ও ফটো অটো-ক্রপ', 'Board Reg Forms & Photo Auto-Crop', 'SSC/দাখিল/HSC/আলিম ফর্ম, Excel অটো-বিল্ডার, বোর্ড মাপের (300×300) ফটো ক্রপ ও বাল্ক ZIP।', 'Board reg templates, Excel-to-Form builder, exact board photo auto-crop & bulk photos ZIP.'],
               ['shield', 'প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস', 'Principal Handover & Staff Sync', 'প্রধান পরিবর্তন হলে ১ ক্লিকে অ্যাক্সেস ট্রান্সফার, পুরনো লগইন সাসপেন্ড, পেরোল সিঙ্ক ও প্রাক্তন প্রধান তালিকা।', '1-click leadership handover with login transfer, staff/payroll sync & Former Principals archive.'],
-              ['edit', 'হোমওয়ার্ক, নোটিশ ও রুটিন A4 PDF + WA', 'Homework, Notice & Routine PDF + WA', 'সব বিষয়ের হোমওয়ার্ক ডায়েরি, অফিসিয়াল নোটিশ ও রুটিন A4 PDF ও ১-ক্লিক WhatsApp শেয়ার।', 'All-subjects homework diary, official notices & class routine A4 PDF with 1-click WhatsApp.']
+              ['building', 'মাল্টি-ব্রাঞ্চ সুইচার ও নিজস্ব /CODE পোর্টাল', 'Multi-Branch Switcher & /CODE Portal', 'একাধিক শাখা ১ ক্লিকে পরিচালনা, নিজস্ব /CODE পোর্টাল এবং হোমওয়ার্ক/নোটিশ/রুটিন A4 PDF + WA।', 'Manage multiple branches in 1 click, dedicated /CODE portal, plus Homework/Notice/Routine A4 PDF + WA.']
             ].map(m => `
               <div class="mod-card">
                 <div class="mod-ico">${ico(m[0])}</div>
@@ -2838,8 +2852,25 @@
 
       let content = '';
       if (state.tab === 'overview') {
+        const branchesList = d.branches || [];
+        const branchBar = (state.user?.role === 'admin' && branchesList.length > 1) ? `
+          <div class="card" style="margin-bottom:14px;padding:12px 16px;background:#EFF6FF;border-left:4px solid var(--navy);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="color:var(--navy);font-size:0.88rem;">${state.lang==='bn'?'শাখা পরিবর্তন (Branch Switcher):':'Switch Branch:'}</strong>
+              <select class="select" style="width:auto;min-width:210px;padding:6px 10px;" onchange="switchTenantBranch(this.value)">
+                ${branchesList.map(br => `<option value="${br.id}" ${Number(br.id)===Number(inst.id)?'selected':''}>${esc(br.code)} — ${esc(br.branch_name || (br.parent_institute_id ? br.name_en : (state.lang==='bn'?'মূল ক্যাম্পাস (Main)':'Main Campus')))} (${br.student_count} stu)</option>`).join('')}
+              </select>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:0.82rem;">
+              <span class="badge badge-blue">${branchesList.length} ${state.lang==='bn'?'টি শাখা':'Branches'}</span>
+              <span class="badge badge-green">${state.lang==='bn'?'মোট শিক্ষার্থী':'Total Stu'}: ${branchesList.reduce((s,x)=>s+Number(x.student_count||0),0)}</span>
+              <span class="badge badge-amber">${state.lang==='bn'?'সম্মিলিত আদায়':'Collected'}: ৳${branchesList.reduce((s,x)=>s+Number(x.total_collected||0),0).toLocaleString()}</span>
+              <button type="button" class="btn btn-navy btn-sm" onclick="openCreateBranchModal()">+ ${state.lang==='bn'?'নতুন শাখা':'Add Branch'}</button>
+            </div>
+          </div>` : '';
         content = `
           ${subBanner}
+          ${branchBar}
           ${(() => {
             const curPlan = (d.plans || []).find(p => Number(p.id) === Number(d.institute?.plan_id || 1)) || { name_en: 'Starter', name_bn: 'স্টার্টার', max_students: 250, max_teachers: 25 };
             const maxS = Number(d.effectiveLimits?.max_students || curPlan.max_students || 250);
@@ -3746,7 +3777,7 @@
         `;
       } else if (state.tab === 'admissions') {
         const adms = d.admissions || [];
-        const admShareUrl = `${window.location.origin}/?admission=${encodeURIComponent(inst.code)}`;
+        const admShareUrl = `${window.location.origin}/${encodeURIComponent(inst.code)}/apply`;
         const admWaText = encodeURIComponent(`${inst.name_bn || inst.name_en} — অনলাইন ভর্তি আবেদন লিংক: ${admShareUrl}`);
         content = `
           <div class="panel-header">
@@ -3802,6 +3833,25 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-navy btn-sm" onclick="openMicroSite('${esc(inst.code)}')">${t('microsite')}</button>
               <button class="btn btn-primary btn-sm" onclick="downloadPhpBridge()">Download PHP Server Bridge</button>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:14px;border-left:4px solid var(--emerald);background:#F0FDF4;">
+            <div style="font-weight:700;color:var(--navy);margin-bottom:8px;">${state.lang==='bn'?'আপনার প্রতিষ্ঠানের শর্ট ওয়েবসাইট লিংক (Clean URLs)':'Your Clean Institute URLs'}</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <div style="flex:1;min-width:240px;">
+                <small style="color:var(--muted);display:block;">${state.lang==='bn'?'প্রতিষ্ঠানের মেইন লিংক (Website / Microsite)':'Institute Portal & Microsite URL'}</small>
+                <div style="display:flex;gap:6px;margin-top:3px;">
+                  <input class="input" readonly value="${esc(baseDomain + '/' + inst.code)}" style="font-size:0.84rem;background:#fff;" onclick="this.select()" />
+                  <button type="button" class="btn btn-navy btn-sm" onclick="copyText('${esc(baseDomain + '/' + inst.code)}')">Copy</button>
+                </div>
+              </div>
+              <div style="flex:1;min-width:240px;">
+                <small style="color:var(--muted);display:block;">${state.lang==='bn'?'অনলাইন ভর্তি লিংক (Online Admission)':'Online Admission URL'}</small>
+                <div style="display:flex;gap:6px;margin-top:3px;">
+                  <input class="input" readonly value="${esc(baseDomain + '/' + inst.code + '/apply')}" style="font-size:0.84rem;background:#fff;" onclick="this.select()" />
+                  <button type="button" class="btn btn-navy btn-sm" onclick="copyText('${esc(baseDomain + '/' + inst.code + '/apply')}')">Copy</button>
+                </div>
+              </div>
             </div>
           </div>
           <div class="sub-banner ${isEnabled ? '' : 'warn'}">
@@ -4021,6 +4071,33 @@
                     </table>
                   </div>
                 </div>` : `<small style="color:var(--muted);">${state.lang==='bn'?'এখনো কোনো হ্যান্ডওভার রেকর্ড নেই।':'No former principal handover records yet.'}</small>`}
+            </div>
+
+            <div class="card" style="margin-top:18px;border-left:4px solid #0E7490;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                <div>
+                  <h3 style="margin:0;color:var(--navy);">${state.lang==='bn'?'মাল্টি-ব্রাঞ্চ / শাখা ব্যবস্থাপনা (Multi-Branch Management)':'Multi-Branch Management & 1-Click Switcher'}</h3>
+                  <p style="margin:4px 0 0;font-size:0.84rem;color:var(--muted);">${state.lang==='bn'?'একাধিক ক্যাম্পাস বা শাখা থাকলে নতুন শাখা খুলুন এবং ১ ক্লিকেই সব শাখার ড্যাশবোর্ড ও সম্মিলিত হিসাব পরিচালনা করুন।':'Add separate campus branches with isolated accounts and switch between all branches in 1 click.'}</p>
+                </div>
+                <button type="button" class="btn btn-navy btn-sm" onclick="openCreateBranchModal()">+ ${state.lang==='bn'?'নতুন শাখা যোগ করুন':'Add New Branch'}</button>
+              </div>
+              ${(d.branches || []).length ? `
+                <div class="table-wrap" style="margin-top:8px;">
+                  <table>
+                    <thead><tr><th>Code</th><th>Branch / Campus</th><th>Students</th><th>Collected / Due</th><th>Action</th></tr></thead>
+                    <tbody>
+                      ${(d.branches || []).map(br => `
+                        <tr>
+                          <td><strong>${esc(br.code)}</strong></td>
+                          <td><strong>${esc(br.branch_name || (br.parent_institute_id ? br.name_en : (state.lang==='bn'?'মূল ক্যাম্পাস (Main)':'Main Campus')))}</strong><br><small style="color:var(--muted);">${esc(br.address || '-')}</small></td>
+                          <td>${Number(br.student_count || 0)}</td>
+                          <td><strong style="color:var(--emerald);">৳${Number(br.total_collected||0).toLocaleString()}</strong> / <span style="color:var(--rose);">৳${Number(br.total_due||0).toLocaleString()}</span></td>
+                          <td>${Number(br.id) === Number(inst.id) ? `<span class="badge badge-green">${state.lang==='bn'?'বর্তমান শাখা':'Current'}</span>` : `<button type="button" class="btn btn-primary btn-sm" onclick="switchTenantBranch(${br.id})">${state.lang==='bn'?'সুইচ করুন':'Switch'}</button>`}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>` : ''}
             </div>`;
           })()}
         `;
@@ -4030,7 +4107,7 @@
         const curPlan = (d.plans || []).find(p => Number(p.id) === Number(inst.plan_id || 1)) || { code: 'starter' };
         const pCode = String(curPlan.code || 'starter').toLowerCase();
         const planIncluded = (fk) => {
-          if (pCode === 'enterprise' && ['sms','admission','payroll','integration','biometric_kiosk','custom_forms'].includes(fk)) return true;
+          if (pCode === 'enterprise' && ['sms','admission','payroll','integration','biometric_kiosk','custom_forms','multi_branch'].includes(fk)) return true;
           if (pCode === 'standard' && ['sms','admission','payroll','custom_forms'].includes(fk)) return true;
           return false;
         };
@@ -4718,7 +4795,7 @@
       } catch (err) { toast(err.message); }
     }
 
-    function openPortalModal() {
+    function openPortalModal(prefillCode = '') {
       showModal(`${t('parentPortal')}`, `
         <form onsubmit="submitPortalLookup(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div class="field"><label>Institute Code *</label><input class="input" name="institute_code" required placeholder="e.g. SCH101 / ALI202 / QWM303" /></div>
@@ -5593,6 +5670,58 @@
         toast(state.lang === 'bn'
           ? (res.transferred_login ? 'হ্যান্ডওভার ও অ্যাডমিন লগইন ট্রান্সফার সম্পন্ন!' : 'প্রতিষ্ঠান প্রধান পরিবর্তন সম্পন্ন!')
           : (res.transferred_login ? 'Handover & admin login transfer completed!' : 'Principal handover completed!'));
+      } catch (err) { toast(err.message); }
+    }
+
+    // --- v166: MULTI-BRANCH UI HANDLERS ---
+    function openCreateBranchModal() {
+      const bn = state.lang === 'bn';
+      showModal(bn ? 'নতুন শাখা / ক্যাম্পাস যুক্ত করুন' : 'Add New Campus Branch', `
+        <form onsubmit="submitCreateBranch(event)" style="display:flex;flex-direction:column;gap:11px;">
+          <div class="form-grid">
+            <div class="field"><label>${bn ? 'শাখার নাম * (যেমন: উত্তরা শাখা / বালিকা শাখা)' : 'Branch Name * (e.g. Uttara Branch)'}</label><input class="input" name="branch_name" required placeholder="e.g. Uttara Branch" /></div>
+            <div class="field"><label>${bn ? 'শাখার ধরন (Institute Type)' : 'Branch Institute Type'}</label>
+              <select class="select" name="type">
+                <option value="school" ${state.tenant?.institute?.type==='school'?'selected':''}>School (Class 1–10)</option>
+                <option value="college" ${state.tenant?.institute?.type==='college'?'selected':''}>College (HSC)</option>
+                <option value="combined" ${state.tenant?.institute?.type==='combined'?'selected':''}>School &amp; College (Combined)</option>
+                <option value="alia" ${state.tenant?.institute?.type==='alia'?'selected':''}>Alia Madrasha (Ebtedayee – Fazil)</option>
+                <option value="qawmi" ${state.tenant?.institute?.type==='qawmi'?'selected':''}>Qawmi / Hifz Madrasha</option>
+                <option value="alia_qawmi" ${state.tenant?.institute?.type==='alia_qawmi'?'selected':''}>Alia &amp; Qawmi / Hifz Combined</option>
+              </select>
+            </div>
+            <div class="field"><label>${bn ? 'শাখার ফোন' : 'Branch Phone'}</label><input class="input" name="phone" placeholder="01XXXXXXXXX" /></div>
+            <div class="field"><label>${bn ? 'শাখার ঠিকানা' : 'Branch Address'}</label><input class="input" name="address" placeholder="Road, Area, City" /></div>
+            <div class="field"><label>${bn ? 'শাখা প্রধান / ইনচার্জের নাম' : 'Branch In-Charge / Head Name'}</label><input class="input" name="principal_name" placeholder="Optional" /></div>
+          </div>
+          <div style="border-top:1px dashed var(--border);padding-top:10px;">
+            <strong style="font-size:0.86rem;color:var(--navy);">${bn ? 'আলাদা শাখা অ্যাডমিন লগইন (ঐচ্ছিক)' : 'Dedicated Branch Admin Login (Optional)'}</strong>
+            <div class="form-grid" style="margin-top:6px;">
+              <div class="field"><label>${bn ? 'শাখা অ্যাডমিন ইমেইল' : 'Branch Admin Email'}</label><input class="input" type="email" name="branch_admin_email" placeholder="branch2@school.edu.bd" /></div>
+              <div class="field"><label>${bn ? 'পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)' : 'Password (min 6 chars)'}</label><input class="input" type="password" name="branch_admin_password" minlength="6" /></div>
+            </div>
+          </div>
+          <button class="btn btn-primary">${bn ? 'নতুন শাখা তৈরি করুন' : 'Create Branch'}</button>
+        </form>
+      `);
+    }
+    async function submitCreateBranch(e) {
+      e.preventDefault();
+      try {
+        const res = await api('/api/tenant/branches', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+        closeModal();
+        await loadTenant();
+        toast(state.lang === 'bn' ? `নতুন শাখা (${res.branch_code}) তৈরি হয়েছে!` : `Branch ${res.branch_code} created!`);
+      } catch (err) { toast(err.message); }
+    }
+    async function switchTenantBranch(targetId) {
+      if (!targetId) return;
+      try {
+        const res = await api('/api/tenant/switch-branch', { method: 'POST', body: JSON.stringify({ target_institute_id: Number(targetId) }) });
+        if (res.csrf_token) state.csrfToken = res.csrf_token;
+        state.attClass = '';
+        await loadTenant();
+        toast(state.lang === 'bn' ? `${res.institute?.branch_name || res.institute?.name_en}-এ সুইচ হয়েছে!` : `Switched to ${res.institute?.branch_name || res.institute?.name_en}!`);
       } catch (err) { toast(err.message); }
     }
 
@@ -6502,17 +6631,25 @@
       const m = state.microData;
       if (!m || !m.institute) return renderLandingView();
       const inst = m.institute;
+      const isBn = state.lang === 'bn';
+      const clsLabel = isBn ? 'শ্রেণি / বিভাগ *' : 'Class / Department *';
       const classes = CLASS_PRESETS[inst.type] || CLASS_PRESETS.school;
+      try {
+        const cleanPath = '/' + encodeURIComponent(inst.code);
+        if (window.location.pathname !== cleanPath) history.replaceState({}, '', cleanPath);
+      } catch {}
       return `
         <section class="hero" style="padding:36px 18px;">
           <div class="hero-inner">
-            <span class="badge badge-green" style="margin-bottom:10px;">${inst.type.toUpperCase()} • Code: ${esc(inst.code)} • EIIN: ${esc(inst.eiin || '-')}</span>
-            <h1 style="font-size:clamp(1.6rem,3vw,2.4rem);">${esc(state.lang === 'bn' ? (inst.name_bn || inst.name_en) : inst.name_en)}</h1>
+            ${inst.logo_data ? `<img src="${esc(inst.logo_data)}" alt="Logo" style="height:64px;object-fit:contain;background:#fff;padding:6px 10px;border-radius:12px;margin:0 auto 10px;display:block;" />` : ''}
+            <span class="badge badge-green" style="margin-bottom:10px;">${esc(String(inst.type||'').toUpperCase())} • Code: ${esc(inst.code)} • EIIN: ${esc(inst.eiin || '-')}</span>
+            <h1 style="font-size:clamp(1.6rem,3vw,2.4rem);">${esc(isBn ? (inst.name_bn || inst.name_en) : inst.name_en)}</h1>
             <p style="margin-bottom:16px;">${esc(inst.address)} • ${esc(inst.phone)}</p>
             <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
-              <button class="btn btn-primary btn-sm" onclick="document.getElementById('msAdmission').scrollIntoView({behavior:'smooth'})">Online Admission</button>
-              <button class="btn btn-ghost btn-sm" onclick="openPortalModal()">Result / Parent Portal</button>
-              <button class="btn btn-ghost btn-sm" onclick="goHome()">← Back</button>
+              <button class="btn btn-primary btn-sm" onclick="openLoginModal()">${ico('lock')} ${isBn ? 'অ্যাডমিন / শিক্ষক লগইন' : 'Admin / Staff Login'}</button>
+              <button class="btn btn-success btn-sm" onclick="openPortalModal('${esc(inst.code)}')">${ico('students')} ${isBn ? 'রেজাল্ট / অভিভাবক পোর্টাল' : 'Result / Parent Portal'}</button>
+              <button class="btn btn-ghost btn-sm" onclick="document.getElementById('msAdmission').scrollIntoView({behavior:'smooth'})">${ico('inbox')} ${isBn ? 'অনলাইন ভর্তি' : 'Online Admission'}</button>
+              <button class="btn btn-ghost btn-sm" onclick="openVerifyLookupModal()">${ico('shield')} ${isBn ? 'ভেরিফাই (রসিদ/রেজাল্ট)' : 'Verify Receipt / Result'}</button>
             </div>
           </div>
         </section>
@@ -6748,7 +6885,7 @@
       const rcp = state.publicAdmReceipt;
       const inst = state.publicAdmData?.institute || {};
       if (!rcp) return;
-      const qrUri = typeof makeQrDataUri === 'function' ? makeQrDataUri(`${window.location.origin}/?admission=${encodeURIComponent(inst.code || '')}&ref=${encodeURIComponent(rcp.ref_no || '')}`) : '';
+      const qrUri = typeof makeQrDataUri === 'function' ? makeQrDataUri(`${window.location.origin}/${encodeURIComponent(inst.code || '')}/apply?ref=${encodeURIComponent(rcp.ref_no || '')}`) : '';
       const win = window.open('', '_blank', 'width=850,height=700');
       if (!win) return toast('Please allow popups to print Admit Card.');
       win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Admission Admit Card - ${esc(rcp.ref_no)}</title>
@@ -10059,6 +10196,14 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         return;
       }
       if (shortRoute?.type === 'site') {
+        if (state.user && state.token && state.user.role !== 'superadmin' && !qp.get('public')) {
+          try {
+            state.view = 'tenant';
+            state.tab = 'overview';
+            await loadTenant();
+            if (String(state.tenant?.institute?.code || '').toUpperCase() === shortRoute.code) return;
+          } catch {}
+        }
         await openMicroSite(shortRoute.code);
         return;
       }

@@ -1,5 +1,5 @@
-// Institute360 PWA Service Worker v163 — Always Live HTML & Live D1 API
-const CACHE_NAME = 'institute360-v163';
+// Institute360 PWA Service Worker v167 — Always Live HTML & Live D1 API
+const CACHE_NAME = 'institute360-v167';
 const STATIC_ASSETS = ['/manifest.json', '/style.css?v=163', '/logo.png', '/favicon.png'];
 
 self.addEventListener('install', event => {
