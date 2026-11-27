@@ -2155,7 +2155,7 @@
               <div><div style="color:var(--teal);margin-bottom:6px;">${ico('globe')}</div><strong>${state.lang === 'bn' ? '২৪/৭ ক্লাউড অ্যাক্সেস' : '24/7 Cloud Access'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'মোবাইল ও কম্পিউটারে যেকোনো স্থান থেকে' : 'Use from mobile or PC anywhere'}</p></div>
               <div><div style="color:var(--teal);margin-bottom:6px;">${ico('chart')}</div><strong>${state.lang === 'bn' ? 'অটো ডে-ক্লোজিং রিপোর্ট' : 'Auto Day-Closing Report'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'প্রতিদিনের আয়-ব্যয় এক ক্লিকে' : 'Daily cash summary in 1 click'}</p></div>
               <div><div style="color:var(--teal);margin-bottom:6px;">${ico('building')}</div><strong>${state.lang === 'bn' ? 'বাংলাদেশের ৮ বিভাগেই' : 'All 8 Divisions of BD'}</strong><p style="font-size:0.83rem;">Dhaka, Chattogram, Rajshahi, Khulna, Sylhet, Barishal, Rangpur, Mymensingh</p></div>
-              <div><div style="color:var(--teal);margin-bottom:6px;">${ico('shield')}</div><strong>${state.lang === 'bn' ? 'নিরাপদ ক্লাউড ব্যাকআপ' : 'Cloud D1 Security'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'প্রতিটি প্রতিষ্ঠানের ডেটা সম্পূর্ণ আলাদা' : 'Strict multi-tenant data isolation'}</p></div>
+              <div><div style="color:var(--teal);margin-bottom:6px;">${ico('shield')}</div><strong>${state.lang === 'bn' ? 'নিরাপদ ক্লাউড ব্যাকআপ' : 'Enterprise Cloud Security'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'প্রতিটি প্রতিষ্ঠানের ডেটা সম্পূর্ণ আলাদা' : 'Strict multi-tenant data isolation'}</p></div>
             </div>
           </div>
         </section>
@@ -2189,10 +2189,10 @@
             </details>
             <details class="faq-item">
               <summary>${state.lang === 'bn' ? '৩. কীভাবে সাবস্ক্রিপশন কিনবো বা রিনিউ করবো?' : '3. How do institutions purchase or renew subscriptions?'}</summary>
-              <p>${state.lang === 'bn' ? '১৪ দিনের ফ্রি ট্রায়াল দিয়ে শুরু করা যাবে। এরপর বিকাশ, নগদ, রকেট বা ব্যাংক ট্রান্সফারের Transaction ID সাবমিট করলেই সুপার অ্যাডমিন অনুমোদনের সাথে সাথে অ্যাকাউন্ট অ্যাক্টিভ হয়ে যাবে।' : 'Start with a 14-day free trial, then pay monthly or yearly via bKash, Nagad, Rocket, or Bank transfer and submit your TrxID for instant activation.'}</p>
+              <p>${state.lang === 'bn' ? '১৪ দিনের ফ্রি ট্রায়াল দিয়ে শুরু করা যাবে। এরপর বিকাশ, নগদ, রকেট বা ব্যাংক ট্রান্সফারের Transaction ID সাবমিট করলেই Institute360 টিমের অনুমোদনের সাথে সাথে অ্যাকাউন্ট অ্যাক্টিভ হয়ে যাবে।' : 'Start with a 14-day free trial, then pay monthly or yearly via bKash, Nagad, Rocket, or Bank transfer and submit your TrxID for instant activation.'}</p>
             </details>
                       <details class="faq-item">
-              <summary>${state.lang === 'bn' ? '৫. ডেটা ব্যাকআপ, বাংলা সাপোর্ট ও মোবাইল/অফলাইন সুবিধা কেমন?' : '5. How do backups, Bangla support, and mobile/offline access work?'}</summary>
+              <summary>${state.lang === 'bn' ? '৪. ডেটা ব্যাকআপ, বাংলা সাপোর্ট ও মোবাইল/অফলাইন সুবিধা কেমন?' : '4. How do backups, Bangla support, and mobile/offline access work?'}</summary>
               <p>${state.lang === 'bn' ? 'সিস্টেম প্রতিদিন রাতে অটোমেটিক ক্লাউড ব্যাকআপ নেয় এবং যেকোনো সময় ১ ক্লিকে সম্পূর্ণ ব্যাকআপ ডাউনলোড করা যায়। পুরো সফটওয়্যারটি বাংলা ও ইংরেজিতে চলে এবং মোবাইলে PWA অ্যাপ হিসেবে ইনস্টল করে খুব কম ইন্টারনেটেই দ্রুত ব্যবহার করা যায়।' : 'Automated cloud backups run every night with 1-click JSON export anytime. Full Bangla & English UI works smoothly on low-bandwidth mobile connections as an installable PWA.'}</p>
             </details>
 </div>
@@ -2225,7 +2225,7 @@
               </ul>
             </div>
           </div>
-          <div class="footer-bottom"><div style="margin-bottom:8px;"><a href="javascript:void(0)" onclick="openLegalModal('privacy')" style="margin:0 8px;">Privacy Policy</a> • <a href="javascript:void(0)" onclick="openLegalModal('terms')" style="margin:0 8px;">Terms of Service</a> • <a href="javascript:void(0)" onclick="openLegalModal('refund')" style="margin:0 8px;">Refund Policy</a> • <a href="javascript:void(0)" onclick="openLegalModal('partner')" style="margin:0 8px;">Partner Policy</a></div>© ${new Date().getFullYear()} <strong>Institute360</strong> — All Rights Reserved. Powered by Cloudflare Workers &amp; D1.</div>
+          <div class="footer-bottom"><div style="margin-bottom:8px;"><a href="javascript:void(0)" onclick="openLegalModal('privacy')" style="margin:0 8px;">Privacy Policy</a> • <a href="javascript:void(0)" onclick="openLegalModal('terms')" style="margin:0 8px;">Terms of Service</a> • <a href="javascript:void(0)" onclick="openLegalModal('refund')" style="margin:0 8px;">Refund Policy</a> • <a href="javascript:void(0)" onclick="openLegalModal('partner')" style="margin:0 8px;">Partner Policy</a></div>© ${new Date().getFullYear()} <strong>Institute360</strong> — All Rights Reserved.</div>
         </footer>
       `;
     }
@@ -2955,7 +2955,7 @@
           ${renderBarChart(state.lang==='bn' ? 'আর্থিক ও ফি আদায় গ্রাফ (Profit & Loss Overview)' : 'Financial & Fee Collection Chart (BDT)', [
             { label: state.lang==='bn' ? 'আদায়কৃত ফি (Fees Paid)' : 'Fees Collected', value: totalFeePaid, display: '৳' + totalFeePaid.toLocaleString(), color: '#1B8A2F' },
             { label: state.lang==='bn' ? 'বকেয়া ফি (Fees Due)' : 'Fees Due', value: totalFeeDue, display: '৳' + totalFeeDue.toLocaleString(), color: '#F59E0B' },
-            { label: state.lang==='bn' ? 'লিল্লাহ / অনুদান (Donations)' : 'Lillah & Donations', value: totalDonations, display: '৳' + totalDonations.toLocaleString(), color: '#0EA5E9' },
+            { label: isMadrasha ? (state.lang==='bn' ? 'লিল্লাহ / অনুদান (Donations)' : 'Lillah & Donations') : (state.lang==='bn' ? 'অনুদান ও ফান্ড (Donations)' : 'Grants & Donations'), value: totalDonations, display: '৳' + totalDonations.toLocaleString(), color: '#0EA5E9' },
             { label: state.lang==='bn' ? 'মোট ব্যয় ও বেতন (Expenses & Payroll)' : 'Total Expenses & Payroll', value: totalExpenses, display: '৳' + totalExpenses.toLocaleString(), color: '#E11D48' },
             { label: state.lang==='bn' ? 'নিট ব্যালেন্স (Net Balance)' : 'Net Balance', value: Math.max(0, netBalance), display: '৳' + netBalance.toLocaleString(), color: '#0A2647' }
           ])}
@@ -3443,7 +3443,7 @@
       } else if (state.tab === 'donations') {
         content = `
           <div class="panel-header">
-            <h2>${t('donations')} — ${t('bdt')}${totalDonations.toLocaleString()}</h2>
+            <h2>${isMadrasha ? t('donations') : (state.lang==='bn'?'অনুদান ও ফান্ড':'Donations &amp; Grants')} — ${t('bdt')}${totalDonations.toLocaleString()}</h2>
             <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" onclick="printDonationsReport()">${ico('print')} ${state.lang==='bn'?'অনুদান রিপোর্ট প্রিন্ট':'Print Donation Report'}</button><button class="btn btn-navy btn-sm" onclick="printAnnualDonorSummary()">${ico('printer')} ${state.lang==='bn'?'বার্ষিক দাতা সামারি (PDF)':'Annual Donor Summary (PDF)'}</button><button class="btn btn-primary btn-sm" onclick="openDonationModal()">+ ${t('add')}</button></div>
           </div>
           <div class="table-wrap">
@@ -4238,7 +4238,7 @@
                     <span class="badge ${tk.status==='resolved'?'badge-green':tk.status==='in_progress'?'badge-blue':'badge-amber'}">${esc(tk.status)}</span>
                   </div>
                   <div style="font-size:0.82rem;color:var(--muted);margin-bottom:6px;">${esc(tk.message)}</div>
-                  ${tk.admin_reply ? `<div style="background:#F0FDF4;border-left:3px solid var(--emerald);padding:8px 10px;border-radius:6px;font-size:0.83rem;"><strong>Super Admin Reply:</strong> ${esc(tk.admin_reply)}</div>` : `<small style="color:var(--muted);">${state.lang==='bn'?'সুপার অ্যাডমিনের রিপ্লাইয়ের অপেক্ষায়...':'Awaiting Super Admin reply...'}</small>`}
+                  ${tk.admin_reply ? `<div style="background:#F0FDF4;border-left:3px solid var(--emerald);padding:8px 10px;border-radius:6px;font-size:0.83rem;"><strong>Institute360 Support:</strong> ${esc(tk.admin_reply)}</div>` : `<small style="color:var(--muted);">${state.lang==='bn'?'Institute360 সাপোর্ট টিমের রিপ্লাইয়ের অপেক্ষায়...':'Awaiting Institute360 Support reply...'}</small>`}
                 </div>`).join('') : `<p style="color:var(--muted);font-size:0.86rem;">${state.lang==='bn'?'এখনও কোনো সাপোর্ট টিকিট পাঠানো হয়নি।':'No support tickets submitted yet.'}</p>`}
             </div>
           </div>
@@ -4367,13 +4367,13 @@
             ${(state.user?.role === 'admin' || state.user?.role === 'manager') ? `<button class="nav-item ${state.tab === 'customForms' ? 'active' : ''}" onclick="setTab('customForms')">${ico('exam')} ${state.lang==='bn'?'স্টুডেন্ট ফর্ম / রেজিঃ':'Student Forms / Reg'}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'attendance' ? 'active' : ''}" onclick="setTab('attendance')">${ico('check')} ${t('attendance')}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'exams' ? 'active' : ''}" onclick="setTab('exams')">${ico('exam')} ${t('exams')}</button>` : ''}
-            ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'hifz' ? 'active' : ''}" onclick="setTab('hifz')">${ico('book')} ${t('hifz')}</button>` : ''}
+            ${isMadrasha && state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'hifz' ? 'active' : ''}" onclick="setTab('hifz')">${ico('book')} ${t('hifz')}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'homework' ? 'active' : ''}" onclick="setTab('homework')">${ico('book')} ${t('homework')}</button>` : ''}
             <button class="nav-item ${state.tab === 'notices' ? 'active' : ''}" onclick="setTab('notices')">${ico('bell')} ${t('notices')}</button>
 
             <div class="nav-group-label">${state.lang === 'bn' ? 'অ্যাকাউন্টস ও বোর্ডিং' : 'Accounts & Campus'}</div>
             ${state.user?.role !== 'teacher' ? `<button class="nav-item ${state.tab === 'fees' ? 'active' : ''}" onclick="setTab('fees')">${ico('cash')} ${t('fees')}</button>` : ''}
-            ${state.user?.role !== 'teacher' ? `<button class="nav-item ${state.tab === 'donations' ? 'active' : ''}" onclick="setTab('donations')">${ico('heart')} ${t('donations')}</button>` : ''}
+            ${state.user?.role !== 'teacher' ? `<button class="nav-item ${state.tab === 'donations' ? 'active' : ''}" onclick="setTab('donations')">${ico('heart')} ${isMadrasha ? t('donations') : (state.lang==='bn'?'অনুদান ও ফান্ড':'Donations &amp; Grants')}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'boarding' ? 'active' : ''}" onclick="setTab('boarding')">${ico('building')} ${t('boarding')}</button>` : ''}
             ${state.user?.role !== 'accountant' ? `<button class="nav-item ${state.tab === 'campus' ? 'active' : ''}" onclick="setTab('campus')">${ico('book')} ${t('campus')}</button>` : ''}
             ${state.user?.role !== 'teacher' ? `<button class="nav-item ${state.tab === 'payroll' ? 'active' : ''}" onclick="setTab('payroll')">${ico('briefcase')} ${t('payroll')}</button>` : `<button class="nav-item ${state.tab === 'myPayroll' ? 'active' : ''}" onclick="setTab('myPayroll')">${ico('briefcase')} ${state.lang==='bn'?'আমার বেতন ও বোনাস':'My Payslips & Bonus'}</button>`}
@@ -4783,7 +4783,7 @@
           <div id="signupOnlineCalcBox" style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:9px 12px;font-size:0.85rem;color:#0A2647;"></div>
           <div style="background:#F0FDFA;border:1px solid #99F6E4;padding:12px;border-radius:10px;font-size:0.85rem;">
             <strong>Payment Info (Optional — leave TrxID blank for 14-Day Free Trial):</strong><br>
-            bKash: ${esc(set.bkash_number || '')} • Nagad: ${esc(set.nagad_number || '')}
+            bKash: ${esc(set.bkash_number || '')} • Nagad: ${esc(set.nagad_number || '')}${set.rocket_number ? ` • Rocket: ${esc(set.rocket_number)}` : ''}${set.bank_info ? `<br>Bank: ${esc(set.bank_info)}` : ''}
           </div>
           <div class="form-grid">
             <div class="field"><label>${t('method')}</label><select class="select" name="payment_method"><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
@@ -4836,7 +4836,7 @@
         const res = await api('/api/auth/signup-institute', { method: 'POST', body: JSON.stringify(fd) });
         if (res.pending_approval) {
           closeModal();
-          toast(state.lang === 'bn' ? `রেজিস্ট্রেশন সফল (কোড: ${res.institute_code})! প্রথম লগইনের জন্য Super Admin অনুমোদন করলে লগইন করতে পারবেন।` : `Registered (Code: ${res.institute_code})! First login is pending Super Admin approval.`);
+          toast(state.lang === 'bn' ? `রেজিস্ট্রেশন সফল (কোড: ${res.institute_code})! Institute360-এর ভেরিফিকেশন ও অনুমোদনের পরই লগইন করতে পারবেন।` : `Registered (Code: ${res.institute_code})! First login is pending verification & approval from Institute360.`);
           return;
         }
         closeModal();
@@ -4937,7 +4937,7 @@
             <div class="field"><label>${state.lang==='bn'?'ফি মওকুফ / এতিম-লিল্লাহ কোটা':'Fee Waiver / Orphan-Lillah Quota'}</label>
               <select class="select" name="fee_waiver_type" onchange="const cw=document.getElementById('stuCustomWaiverWrap');if(cw)cw.style.display=this.value==='custom'?'block':'none';">
                 <option value="none" ${(st?.fee_waiver_type||'none')==='none'?'selected':''}>${state.lang==='bn'?'সাধারণ (০% ছাড়)':'Regular (0% Waiver)'}</option>
-                <option value="full_free" ${st?.fee_waiver_type==='full_free'?'selected':''}>${state.lang==='bn'?'ফুল-ফ্রি — এতিম / লিল্লাহ (১০০%)':'Full Free — Orphan / Lillah (100%)'}</option>
+                <option value="full_free" ${st?.fee_waiver_type==='full_free'?'selected':''}>${['alia','qawmi','alia_qawmi'].includes(state.tenant?.institute?.type) ? (state.lang==='bn'?'ফুল-ফ্রি — এতিম / লিল্লাহ (১০০%)':'Full Free — Orphan / Lillah (100%)') : (state.lang==='bn'?'ফুল-ফ্রি — বৃত্তি / দরিদ্র তহবিল (১০০%)':'Full Free — Scholarship / Poor Fund (100%)')}</option>
                 <option value="half_free" ${st?.fee_waiver_type==='half_free'?'selected':''}>${state.lang==='bn'?'হাফ-ফ্রি (৫০%)':'Half-Free (50%)'}</option>
                 <option value="custom" ${st?.fee_waiver_type==='custom'?'selected':''}>${state.lang==='bn'?'কাস্টম ডিসকাউন্ট (%)':'Custom Scholarship (%)'}</option>
               </select>
@@ -5036,7 +5036,7 @@
             <div class="field"><label>Month / Label</label><input class="input" name="month_label" value="November 2026" /></div>
             <div class="field"><label>${t('amount')} *</label><input class="input" type="number" name="amount" required value="1500" /></div>
             <div class="field"><label>${t('paidAmount')} *</label><input class="input" type="number" name="paid_amount" required value="1500" /></div>
-            <div class="field"><label>${t('method')}</label><select class="select" name="method"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Bank</option></select></div>
+            <div class="field"><label>${t('method')}</label><select class="select" name="method"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
           </div>
           <button class="btn btn-primary"> ${t('save')}</button>
         </form>
@@ -5049,15 +5049,26 @@
     }
 
     function openDonationModal() {
-      showModal(`${t('donations')}`, `
+      const iType = String(state.tenant?.institute?.type || 'school');
+      const isMad = iType === 'alia' || iType === 'qawmi' || iType === 'alia_qawmi';
+      const bn = state.lang === 'bn';
+      const modalTitle = isMad ? t('donations') : (bn ? 'অনুদান ও ফান্ড (Donations & Grants)' : 'Donations & Grants');
+      const fundOpts = isMad
+        ? `<option value="lillah">Lillah Boarding</option><option value="zakat">Zakat</option><option value="fitra">Fitra</option><option value="sadaka">Sadaka</option><option value="development">Madrasha Development</option><option value="in_kind">${bn?'পণ্যগত দান — চাল / চামড়া / সামগ্রী (In-Kind)':'In-Kind Goods (Rice / Hide / Books / Materials)'}</option>`
+        : `<option value="scholarship">${bn?'বৃত্তি ও দরিদ্র তহবিল (Scholarship / Poor Fund)':'Scholarship / Poor Fund'}</option><option value="development">${bn?'উন্নয়ন ও ভবন ফান্ড (Development / Building)':'Development / Building Fund'}</option><option value="alumni">${bn?'প্রাক্তন শিক্ষার্থী / অভিভাবক ফান্ড (Alumni / PTA)':'Alumni / PTA Contribution'}</option><option value="library_lab">${bn?'লাইব্রেরি / ল্যাব / ক্রীড়া ফান্ড':'Library / Lab / Sports Fund'}</option><option value="general">${bn?'সাধারণ অনুদান (General Donation)':'General Donation'}</option><option value="in_kind">${bn?'পণ্যগত অনুদান — বই / কম্পিউটার / ফ্যান (In-Kind)':'In-Kind Goods (Books / Computers / Equipment)'}</option>`;
+      const noteLbl = isMad
+        ? (bn ? 'বিবরণ / পণ্যের পরিমাণ (যেমন: ৫ বস্তা চাল)' : 'Note / Item Qty (e.g. 5 Bags Rice / 2 Hides)')
+        : (bn ? 'বিবরণ / পণ্যের পরিমাণ (যেমন: ২০টি বই / ২টি ফ্যান)' : 'Note / Item Qty (e.g. 20 Books / 2 Ceiling Fans)');
+      const notePh = isMad ? 'e.g. 5 Bags Rice / Qurbani Hide / Zakat' : 'e.g. Library Books / Computers / Scholarship Grant';
+      showModal(modalTitle, `
         <form onsubmit="saveDonation(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div class="form-grid">
             <div class="field"><label>Donor Name *</label><input class="input" name="donor_name" required /></div>
             <div class="field"><label>Phone</label><input class="input" name="donor_phone" /></div>
-            <div class="field"><label>Fund Type</label><select class="select" name="fund_type"><option value="lillah">Lillah Boarding</option><option value="zakat">Zakat</option><option value="fitra">Fitra</option><option value="sadaka">Sadaka</option><option value="development">Madrasha Development</option><option value="in_kind">${state.lang==='bn'?'পণ্যগত দান — চাল / চামড়া / সামগ্রী (In-Kind)':'In-Kind Goods (Rice / Hide / Books / Materials)'}</option></select></div>
-            <div class="field"><label>${state.lang==='bn'?'পরিমাণ / আনুমানিক মূল্য (৳) *':'Amount / Est. Value (৳) *'}</label><input class="input" type="number" min="0" name="amount" required placeholder="0 if non-cash" /></div>
-            <div class="field"><label>${t('method')}</label><select class="select" name="method"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Bank</option><option value="In-Kind (Goods)">In-Kind (Goods / পণ্য)</option></select></div>
-            <div class="field"><label>${state.lang==='bn'?'বিবরণ / পণ্যের পরিমাণ (যেমন: ৫ বস্তা চাল)':'Note / Item Qty (e.g. 5 Bags Rice / 2 Hides)'}</label><input class="input" name="note" placeholder="e.g. 5 Bags Rice / Qurbani Hide / Zakat" /></div>
+            <div class="field"><label>Fund Type</label><select class="select" name="fund_type">${fundOpts}</select></div>
+            <div class="field"><label>${bn?'পরিমাণ / আনুমানিক মূল্য (৳) *':'Amount / Est. Value (৳) *'}</label><input class="input" type="number" min="0" name="amount" required placeholder="0 if non-cash" /></div>
+            <div class="field"><label>${t('method')}</label><select class="select" name="method"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option><option value="In-Kind (Goods)">In-Kind (Goods / পণ্য)</option></select></div>
+            <div class="field"><label>${noteLbl}</label><input class="input" name="note" placeholder="${notePh}" /></div>
           </div>
           <button class="btn btn-primary"> ${t('save')}</button>
         </form>
@@ -5501,7 +5512,7 @@
         <form onsubmit="submitRenew(event)" style="display:flex;flex-direction:column;gap:12px;">
           <div style="background:#F0FDFA;border:1px solid #99F6E4;padding:12px;border-radius:10px;font-size:0.86rem;">
             <strong>Send Payment to:</strong><br>
-            bKash: ${esc(set.bkash_number || '')} • Nagad: ${esc(set.nagad_number || '')}<br>
+            bKash: ${esc(set.bkash_number || '')} • Nagad: ${esc(set.nagad_number || '')}${set.rocket_number ? ` • Rocket: ${esc(set.rocket_number)}` : ''}<br>
             Bank: ${esc(set.bank_info || '')}
           </div>
           <div class="form-grid">
@@ -5531,7 +5542,7 @@
     async function submitRenew(e) {
       e.preventDefault();
       await api('/api/tenant/subscription-pay', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
-      closeModal(); await loadTenant(); toast('Payment submitted! Waiting for Super Admin approval.');
+      closeModal(); await loadTenant(); toast('Payment submitted! Pending verification & approval from Institute360.');
     }
 
     function handleLogoUpload(input) {
@@ -10514,13 +10525,13 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
           <input type="hidden" name="addon_id" value="${a.id}" />
           <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:12px;font-size:0.86rem;">
             <div><strong>${esc(state.lang==='bn'?(a.name_bn||a.name_en):a.name_en)}</strong> — <strong style="color:var(--emerald);">৳${Number(a.price_bdt||0).toLocaleString()}</strong> (${esc(a.billing_type)})</div>
-            <div style="margin-top:6px;color:var(--muted);">bKash: <strong>${esc(s.bkash_number || '-')}</strong> • Nagad: <strong>${esc(s.nagad_number || '-')}</strong></div>
+            <div style="margin-top:6px;color:var(--muted);">bKash: <strong>${esc(s.bkash_number || '-')}</strong> • Nagad: <strong>${esc(s.nagad_number || '-')}</strong>${s.rocket_number ? ` • Rocket: <strong>${esc(s.rocket_number)}</strong>` : ''}</div>
           </div>
           <div class="form-grid">
             <div class="field"><label>Payment Method</label><select class="select" name="payment_method"><option value="bKash">bKash</option><option value="Nagad">Nagad</option><option value="Rocket">Rocket</option><option value="Bank">Bank Transfer</option></select></div>
             <div class="field"><label>Transaction ID (TrxID)</label><input class="input" name="trx_id" placeholder="e.g. BKS847291" /></div>
           </div>
-          <div class="field"><label>Note (Optional)</label><input class="input" name="note" placeholder="Any extra note for Super Admin..." /></div>
+          <div class="field"><label>Note (Optional)</label><input class="input" name="note" placeholder="Any extra note for Institute360 Support..." /></div>
           <button class="btn btn-primary" type="submit">${state.lang==='bn'?'রিকোয়েস্ট পাঠান':'Submit Unlock Request'}</button>
         </form>
       `);
