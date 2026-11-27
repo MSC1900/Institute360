@@ -634,7 +634,7 @@ async function notifyIssueAlert(db, title, detail) {
   lastIssueAlertTs = now;
   try { await sendOwnerAlert(db, title, detail); } catch {}
 }
-const CURRENT_SCHEMA_VERSION = 'v167_full_sync';
+const CURRENT_SCHEMA_VERSION = 'v171_sa_team_rbac';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
@@ -2608,6 +2608,11 @@ async function handleApi(request, env, url, path) {
   const adminPmtMatch = path.match(/^\/api\/admin\/payments\/(\d+)\/(approve|reject|refund)$/);
   if (adminPmtMatch && method === 'POST') {
     if (user.role !== 'superadmin' && user.role !== 'admin') return jsonRes({ error: 'Admin access required.' }, 403);
+    if (user.role === 'superadmin' && !['owner', 'billing'].includes(String(user.sa_role || 'owner').toLowerCase())) {
+      await logAudit(db, user.email, `superadmin:${user.sa_role || 'unknown'}`, 'SA_RBAC_BLOCKED', `POST ${path}`, request);
+      try { await sendOwnerAlert(db, 'Security Alert: Blocked Payment Action', `${user.email} (${user.sa_role}) attempted ${path}`); } catch {}
+      return jsonRes({ error: 'Only Platform Owner or Billing role can approve, reject, or refund payments.' }, 403);
+    }
     const pid = Number(adminPmtMatch[1]);
     const act = adminPmtMatch[2];
     const pmt = await db.prepare('SELECT * FROM payments WHERE id = ?').bind(pid).first();

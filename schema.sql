@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS users (
   staff_uid TEXT DEFAULT '',
   designation TEXT DEFAULT '',
   assigned_class TEXT DEFAULT 'ALL',
+  sa_role TEXT DEFAULT 'owner',
+  access_expires_at TEXT DEFAULT '',
   last_login_at TEXT DEFAULT '',
   login_count INTEGER NOT NULL DEFAULT 0,
   totp_secret TEXT DEFAULT '',
