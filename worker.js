@@ -126,7 +126,11 @@ function parseCookies(request) {
   const out = {};
   for (const part of raw.split(';')) {
     const idx = part.indexOf('=');
-    if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    if (idx > 0) {
+      const key = part.slice(0, idx).trim();
+      const value = part.slice(idx + 1).trim();
+      try { out[key] = decodeURIComponent(value); } catch { out[key] = ''; }
+    }
   }
   return out;
 }
@@ -993,13 +997,10 @@ async function seedInitialData(db, env = {}) {
 }
 
 async function getAuthUser(request, env) {
-  const authHeader = request.headers.get('Authorization') || '';
-  let token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  let viaCookie = false;
-  if (!token) {
-    const cookies = parseCookies(request);
-    if (cookies.i360_session) { token = cookies.i360_session; viaCookie = true; }
-  }
+  // v163: browser sessions are cookie-only. Never accept JWTs from localStorage/Bearer headers.
+  const cookies = parseCookies(request);
+  const token = cookies.i360_session || '';
+  const viaCookie = Boolean(token);
   if (!token) return null;
   const payload = await verifyToken(token, env.JWT_SECRET);
   if (!payload || !payload.uid) return null;
@@ -1795,7 +1796,7 @@ async function handleApi(request, env, url, path) {
         }
       } catch {}
     }
-    return jsonRes({ token, csrf_token: csrfTok, user: safeUser, institute: safeInstitute }, 200, makeSessionCookies(token, csrfTok, isHttps));
+    return jsonRes({ csrf_token: csrfTok, user: safeUser, institute: safeInstitute }, 200, makeSessionCookies(token, csrfTok, isHttps));
   }
 
   if (path === '/api/public/bootstrap' && method === 'GET') {
@@ -1993,7 +1994,7 @@ async function handleApi(request, env, url, path) {
       const bypassTok = await signToken({ maint_bypass: true, uid: user.id }, env.JWT_SECRET, 7200);
       extraHeaders.push(`i360_maint_bypass=${encodeURIComponent(bypassTok)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200${isHttps ? '; Secure' : ''}`);
     }
-    return jsonRes({ token, csrf_token: csrfTok, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute }, 200, extraHeaders);
+    return jsonRes({ csrf_token: csrfTok, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute }, 200, extraHeaders);
   }
 
   if (path === '/api/auth/signup-institute' && method === 'POST') {
@@ -2305,8 +2306,10 @@ async function handleApi(request, env, url, path) {
   // CSRF Protection: Cookie-authenticated state-changing requests must send matching X-CSRF-Token header
   if (user._viaCookie && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     const cookies = parseCookies(request);
+    const origin = request.headers.get('Origin');
+    const originAllowed = Boolean(origin) && (() => { try { return new URL(origin).origin === url.origin; } catch { return false; } })();
     const csrfHdr = String(request.headers.get('X-CSRF-Token') || '').trim();
-    if (!cookies.i360_csrf || !csrfHdr || csrfHdr !== cookies.i360_csrf) {
+    if (!originAllowed || !cookies.i360_csrf || !csrfHdr || csrfHdr !== cookies.i360_csrf) {
       await logAudit(db, user.email, user.role, 'CSRF_BLOCKED', `${method} ${path}`, request);
       return jsonRes({ error: 'Security check failed (Invalid CSRF token). Please refresh and try again.' }, 403);
     }
