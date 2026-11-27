@@ -2087,7 +2087,7 @@ async function handleApi(request, env, url, path) {
     const institute = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(instId).first();
     await logAudit(db, email, 'admin', 'SIGNUP_PENDING_FIRST_LOGIN', `Institute ${code}`, request);
     await sendOwnerAlert(db, 'New Institute Registration', `Institute: ${b.name_en} (${code})\nType: ${b.type || 'school'}\nPhone: ${b.phone || '-'} | Email: ${email}\nTrxID: ${b.trx_id || '14-Day Free Trial'}`);
-    return jsonRes({ ok: true, pending_approval: true, institute_code: code, message: 'Registration submitted! Your first login is pending Super Admin approval.', institute }, 201);
+    return jsonRes({ ok: true, pending_approval: true, institute_code: code, message: 'Registration submitted! Your account is pending verification & approval from Institute360.', institute }, 201);
   }
 
   if (path === '/api/public/promo-check' && method === 'GET') {
@@ -3605,7 +3605,7 @@ async function handleApi(request, env, url, path) {
     if (!isDemoInstituteCode(inst.code)) try { await sendOwnerAlert(db, 'New Feature Store Order', `Institute: ${inst.name_en} (${inst.code})
 Add-on: ${addon.name_en} (৳${addon.price_bdt})
 Method: ${methodPay} | TrxID: ${trx || 'Not provided'}`); } catch {}
-    return jsonRes({ ok: true, message: 'Add-on request submitted! Super Admin will verify & unlock it shortly.' }, 201);
+    return jsonRes({ ok: true, message: 'Add-on request submitted! Institute360 Team will verify & unlock it shortly.' }, 201);
   }
 
   if (path === '/api/tenant/tickets' && method === 'POST') {
