@@ -7866,32 +7866,6 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         </div>
       `);
     }
-    function handleScannedQrValue(rawVal) {
-      const clean = String(rawVal || '').trim().toUpperCase();
-      const uid = clean.includes('|') ? clean.split('|').pop() : clean;
-      const st = (state.tenant?.students || []).find(s => s.student_uid.toUpperCase() === uid || s.roll_no === uid);
-      const card = document.getElementById('qrVerifyCard');
-      if (!st) { toast('Unknown QR Code: ' + uid); return; }
-      const already = (state.tenant?.attendance || []).some(a => a.target_type==='student' && a.target_id===st.id && a.att_date===state.attDate && a.status==='present');
-      if (card) {
-        card.classList.remove('hidden');
-        card.innerHTML = `
-          <div style="display:flex;align-items:center;gap:12px;">
-            ${st.photo_data ? `<img src="${st.photo_data}" style="width:64px;height:74px;object-fit:cover;border-radius:8px;border:2px solid var(--teal);" />` : `<div style="width:64px;height:74px;background:#E2E8F0;border-radius:8px;display:grid;place-items:center;font-size:11px;">NO PHOTO</div>`}
-            <div style="flex:1;">
-              <strong style="font-size:1rem;color:var(--navy);">${esc(st.name)}</strong><br>
-              <small>${esc(st.class_name)} (${esc(st.section)}) • Roll: ${esc(formatRoll(st.roll_no))} • ID: ${esc(st.student_uid)}</small>
-              ${already ? `<div style="color:var(--amber);font-weight:700;font-size:0.82rem;margin-top:4px;">Already marked PRESENT today (Duplicate blocked)</div>` : `
-                <div style="margin-top:8px;display:flex;gap:8px;">
-                  <button class="btn btn-primary btn-sm" onclick="confirmAntiProxyAttendance(${st.id})">Confirm Face &amp; Mark Present</button>
-                  <button class="btn btn-danger btn-sm" onclick="rejectProxyScan()">Reject Proxy</button>
-                </div>
-              `}
-            </div>
-          </div>
-        `;
-      }
-    }
     async function confirmAntiProxyAttendance(studentId) {
       const st = state.tenant.students.find(s => s.id === Number(studentId));
       if (!st) return;
