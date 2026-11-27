@@ -485,17 +485,32 @@ async function getActiveInstituteAddons(db, instId) {
   return rows;
 }
 
+async function getOrgFamilyCounts(db, inst) {
+  const rootId = Number(inst?.parent_institute_id || inst?.id || 0);
+  if (!rootId) return { students: 0, teachers: 0, root_id: 0 };
+  const sRow = await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id IN (SELECT id FROM institutes WHERE id = ? OR parent_institute_id = ?)').bind(rootId, rootId).first();
+  const tRow = await db.prepare('SELECT COUNT(*) as c FROM teachers WHERE institute_id IN (SELECT id FROM institutes WHERE id = ? OR parent_institute_id = ?)').bind(rootId, rootId).first();
+  return { students: Number(sRow?.c || 0), teachers: Number(tRow?.c || 0), root_id: rootId };
+}
+
 async function getEffectiveLimits(db, inst) {
-  const plan = await getInstitutePlan(db, inst);
-  const addons = await getActiveInstituteAddons(db, inst?.id);
+  const rootId = Number(inst?.parent_institute_id || inst?.id || 0);
+  const rootInst = (inst?.parent_institute_id && rootId)
+    ? ((await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(rootId).first()) || inst)
+    : inst;
+  const plan = await getInstitutePlan(db, rootInst);
+  const addons = await getActiveInstituteAddons(db, rootId);
   const extraS = addons.reduce((a, b) => a + Number(b.quota_students || 0), 0);
   const extraT = addons.reduce((a, b) => a + Number(b.quota_teachers || 0), 0);
+  const orgCounts = await getOrgFamilyCounts(db, rootInst);
   return {
     plan,
     extra_students: extraS,
     extra_teachers: extraT,
     max_students: Number(plan.max_students || 250) + extraS,
     max_teachers: Number(plan.max_teachers || 25) + extraT,
+    org_students: orgCounts.students,
+    org_teachers: orgCounts.teachers,
     active_addons: addons
   };
 }
@@ -513,7 +528,8 @@ async function checkPlanFeature(db, inst, featureKey, userRole = '') {
   if (inst.status === 'trial') return { ok: true, plan };
   if (code === 'enterprise') return { ok: true, plan };
   try {
-    const unlocked = await db.prepare(`SELECT id FROM institute_addons WHERE institute_id = ? AND feature_key = ? AND status = 'active' AND (expires_at = '' OR expires_at >= ?) LIMIT 1`).bind(inst.id, featureKey, todayISO()).first();
+    const rootFeatureId = Number(inst.parent_institute_id || inst.id);
+    const unlocked = await db.prepare(`SELECT id FROM institute_addons WHERE institute_id IN (?, ?) AND feature_key = ? AND status = 'active' AND (expires_at = '' OR expires_at >= ?) LIMIT 1`).bind(inst.id, rootFeatureId, featureKey, todayISO()).first();
     if (unlocked) return { ok: true, plan, via_addon: true };
   } catch {}
   if (code === 'standard') {
@@ -693,6 +709,8 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT ''`,
     `ALTER TABLE users ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ADD COLUMN assigned_class TEXT DEFAULT 'ALL'`,
+    `ALTER TABLE users ADD COLUMN sa_role TEXT DEFAULT 'owner'`,
+    `ALTER TABLE users ADD COLUMN access_expires_at TEXT DEFAULT ''`,
     `ALTER TABLE promo_codes ADD COLUMN partner_name TEXT DEFAULT ''`,
     `ALTER TABLE promo_codes ADD COLUMN commission_percent REAL NOT NULL DEFAULT 0`,
     `ALTER TABLE promo_codes ADD COLUMN applicable_plan TEXT DEFAULT 'ALL'`
@@ -1007,8 +1025,12 @@ async function getAuthUser(request, env) {
   if (!token) return null;
   const payload = await verifyToken(token, env.JWT_SECRET);
   if (!payload || !payload.uid) return null;
-  const user = await env.DB.prepare('SELECT id, institute_id, role, name, email, phone, staff_uid, designation, assigned_class, last_login_at, login_count, status FROM users WHERE id = ?').bind(payload.uid).first();
+  const user = await env.DB.prepare('SELECT id, institute_id, role, sa_role, access_expires_at, name, email, phone, staff_uid, designation, assigned_class, last_login_at, login_count, status FROM users WHERE id = ?').bind(payload.uid).first();
   if (!user || user.status !== 'active') return null;
+  if (user.access_expires_at && String(user.access_expires_at).trim()) {
+    const expMs = Date.parse(user.access_expires_at);
+    if (Number.isFinite(expMs) && Date.now() > expMs) return null;
+  }
   user.home_institute_id = user.institute_id;
   if (user.role === 'admin' && payload.active_inst_id && Number(payload.active_inst_id) !== Number(user.institute_id)) {
     const homeInst = await env.DB.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(user.institute_id).first();
@@ -1922,6 +1944,12 @@ async function handleApi(request, env, url, path) {
     }
     const user = await db.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(email).first();
     const valid = user ? await verifyPassword(password, user.password_hash) : false;
+    if (user && user.access_expires_at && String(user.access_expires_at).trim()) {
+      const expMs = Date.parse(user.access_expires_at);
+      if (Number.isFinite(expMs) && Date.now() > expMs) {
+        return jsonRes({ error: 'Temporary access has expired. Please contact the platform Owner to renew.' }, 403);
+      }
+    }
     if (user && user.role === 'superadmin' && (expectedGate.length < 16 || providedGate !== expectedGate)) {
       await logAudit(db, email || 'unknown', 'guest', 'UNAUTHORIZED_ADMIN_LOGIN_ATTEMPT', 'Missing or invalid secret gate', request);
       return jsonRes({ error: expectedGate.length < 16 ? 'ADMIN_GATE secret must be at least 16 characters in Cloudflare Secrets.' : 'Invalid Super Admin URL gate (?admin=...) — check ADMIN_GATE secret.' }, 401);
@@ -2617,6 +2645,73 @@ async function handleApi(request, env, url, path) {
   // --- SUPER ADMIN ROUTES (FULL MASTER CONTROL) ---
   if (path.startsWith('/api/superadmin/')) {
     if (user.role !== 'superadmin') return jsonRes({ error: 'Super Admin access required' }, 403);
+    const saRole = String(user.sa_role || 'owner').toLowerCase();
+    const SA_ROLE_ALLOW = {
+      support: ['/api/superadmin/dashboard', '/api/superadmin/tickets/reply', '/api/superadmin/auto-diagnose', '/api/superadmin/auto-solve', '/api/superadmin/integrity-check', '/api/superadmin/integrity-clean', '/api/superadmin/system-health', '/api/superadmin/error-logs/clear'],
+      billing: ['/api/superadmin/dashboard', '/api/superadmin/payment-action', '/api/superadmin/payments/clear-legacy', '/api/superadmin/reconciliation', '/api/superadmin/partner-payouts', '/api/superadmin/promo-codes', '/api/superadmin/promo-codes/action', '/api/superadmin/institute-addons/grant', '/api/superadmin/institute-addons/action'],
+      sales: ['/api/superadmin/dashboard', '/api/superadmin/lead-action', '/api/superadmin/institute-action', '/api/superadmin/promo-codes']
+    };
+    if (saRole !== 'owner') {
+      const allowedPaths = SA_ROLE_ALLOW[saRole] || ['/api/superadmin/dashboard'];
+      if (!allowedPaths.includes(path)) {
+        await logAudit(db, user.email, `superadmin:${saRole}`, 'SA_RBAC_BLOCKED', `${method} ${path}`, request);
+        try { await sendOwnerAlert(db, 'Security Alert: Blocked Team Action', `${user.email} (${saRole}) attempted restricted action: ${method} ${path}`); } catch {}
+        return jsonRes({ error: `Access denied for '${saRole}' role. Owner permission required.` }, 403);
+      }
+    }
+
+    // --- v170: SUPER ADMIN TEAM & TIME-LIMITED SUPPORT ACCESS MANAGER ---
+    if (path === '/api/superadmin/team' && method === 'POST') {
+      if (saRole !== 'owner') return jsonRes({ error: 'Only Platform Owner can manage Super Admin team.' }, 403);
+      const b = await request.json();
+      const name = String(b.name || '').trim().slice(0, 100);
+      const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
+      const phone = String(b.phone || '').trim().slice(0, 30);
+      const password = String(b.password || '').trim();
+      const targetRole = ['owner', 'support', 'billing', 'sales'].includes(String(b.sa_role || '').toLowerCase())
+        ? String(b.sa_role).toLowerCase() : 'support';
+      const expHours = Math.max(0, Math.min(8760, Number(b.expires_hours || 0)));
+      if (name.length < 2) return jsonRes({ error: 'Member name is required.' }, 400);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonRes({ error: 'Valid email is required.' }, 400);
+      if (password.length < 8) return jsonRes({ error: 'Password must be at least 8 characters for Super Admin team.' }, 400);
+      const dup = await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
+      if (dup) return jsonRes({ error: 'Email is already registered.' }, 409);
+      const ph = await hashPassword(password);
+      const accessExpiresAt = expHours > 0 ? new Date(Date.now() + expHours * 3600 * 1000).toISOString() : '';
+      const ins = await db.prepare("INSERT INTO users (institute_id, role, sa_role, access_expires_at, name, email, phone, password_hash, status, login_approved) VALUES (NULL, 'superadmin', ?, ?, ?, ?, ?, ?, 'active', 1)")
+        .bind(targetRole, accessExpiresAt, name, email, phone, ph).run();
+      await logAudit(db, user.email, 'superadmin:owner', 'SA_TEAM_CREATED', `Added ${email} as ${targetRole}${accessExpiresAt ? ' (expires ' + accessExpiresAt + ')' : ' (permanent)'}`, request);
+      try { await sendOwnerAlert(db, 'Super Admin Team Added', `${user.email} added ${name} (${email}) as ${targetRole.toUpperCase()}${expHours ? ` for ${expHours}h` : ' (Permanent)'}.`); } catch {}
+      return jsonRes({ ok: true, member_id: ins.meta?.last_row_id, sa_role: targetRole, access_expires_at: accessExpiresAt });
+    }
+
+    if (path === '/api/superadmin/team/action' && method === 'POST') {
+      if (saRole !== 'owner') return jsonRes({ error: 'Only Platform Owner can modify team members.' }, 403);
+      const b = await request.json();
+      const targetId = Number(b.user_id || 0);
+      const action = String(b.action || '');
+      if (!targetId) return jsonRes({ error: 'User ID required.' }, 400);
+      if (targetId === Number(user.id) && ['suspend', 'delete'].includes(action)) {
+        return jsonRes({ error: 'You cannot suspend or delete your own active Owner account.' }, 400);
+      }
+      const target = await db.prepare("SELECT id, email, name, sa_role, status FROM users WHERE id = ? AND role = 'superadmin'").bind(targetId).first();
+      if (!target) return jsonRes({ error: 'Team member not found.' }, 404);
+      if (action === 'suspend') {
+        await db.prepare("UPDATE users SET status = 'suspended' WHERE id = ?").bind(targetId).run();
+      } else if (action === 'activate') {
+        await db.prepare("UPDATE users SET status = 'active' WHERE id = ?").bind(targetId).run();
+      } else if (action === 'extend_24h') {
+        const nextExp = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+        await db.prepare("UPDATE users SET status = 'active', access_expires_at = ? WHERE id = ?").bind(nextExp, targetId).run();
+      } else if (action === 'delete') {
+        await db.prepare("DELETE FROM users WHERE id = ? AND role = 'superadmin'").bind(targetId).run();
+      } else {
+        return jsonRes({ error: 'Invalid action.' }, 400);
+      }
+      await logAudit(db, user.email, 'superadmin:owner', 'SA_TEAM_ACTION', `${action.toUpperCase()} on ${target.email} (${target.sa_role || 'owner'})`, request);
+      try { await sendOwnerAlert(db, 'Super Admin Team Updated', `${user.email} executed ${action.toUpperCase()} on ${target.email}.`); } catch {}
+      return jsonRes({ ok: true });
+    }
 
     if (path === '/api/superadmin/seed-demo' && method === 'POST') {
       if (env.DEMO_LOGIN_ENABLED !== 'true') return jsonRes({ error: 'Demo data seeding is disabled. Enable DEMO_LOGIN_ENABLED only for a dedicated demo environment.' }, 403);
@@ -2658,7 +2753,12 @@ async function handleApi(request, env, url, path) {
       const supportTickets = (await db.prepare('SELECT * FROM support_tickets ORDER BY CASE status WHEN "open" THEN 0 WHEN "in_progress" THEN 1 ELSE 2 END, id DESC LIMIT 200').all()).results || [];
       const errorLogs = (await db.prepare('SELECT * FROM error_logs ORDER BY id DESC LIMIT 60').all()).results || [];
       const errors24h = (await db.prepare("SELECT COUNT(*) as c FROM error_logs WHERE created_at >= datetime('now', '-1 day')").first())?.c || 0;
-      return jsonRes({ institutes, payments, unifiedPayments, plans, settings, leads, auditLogs, autoBackups, promoCodes, partnerPayouts, addonCatalog, instituteAddons, supportTickets, errorLogs, errors24h });
+      const saTeam = saRole === 'owner'
+        ? ((await db.prepare("SELECT id, name, email, phone, COALESCE(sa_role, 'owner') as sa_role, status, COALESCE(access_expires_at, '') as access_expires_at, last_login_at, last_login_ip, login_count, created_at FROM users WHERE role = 'superadmin' ORDER BY id ASC").all()).results || [])
+        : [];
+      const safeSettings = saRole === 'owner' ? settings : { brand_name: settings.brand_name || 'Institute360', support_whatsapp: settings.support_whatsapp || '' };
+      const safeBackups = saRole === 'owner' ? autoBackups : [];
+      return jsonRes({ institutes, payments, unifiedPayments, plans, settings: safeSettings, leads, auditLogs, autoBackups: safeBackups, promoCodes, partnerPayouts, addonCatalog, instituteAddons, supportTickets, errorLogs, errors24h, saTeam, mySaRole: saRole });
     }
 
     if (path === '/api/superadmin/institute-action' && method === 'POST') {
@@ -2762,6 +2862,7 @@ async function handleApi(request, env, url, path) {
       const id = Number(path.split('/').pop());
       const row = await db.prepare('SELECT backup_date, payload_json FROM auto_backups WHERE id = ?').bind(id).first();
       if (!row) return jsonRes({ error: 'Snapshot not found' }, 404);
+      try { await sendOwnerAlert(db, 'Security Alert: Backup Downloaded', `${user.email} downloaded full D1 backup #${id} (${row.backup_date}).`); } catch {}
       return jsonRes({ backup_date: row.backup_date, data: await loadBackupPayload(env, JSON.parse(row.payload_json)) });
     }
 
@@ -2833,6 +2934,7 @@ async function handleApi(request, env, url, path) {
         }
       }
       await logAudit(db, user.email, user.role, 'SA_RESTORE_BACKUP', `Plans:${restoredPlans} Settings:${restoredSettings} Insts:${restoredInsts}`, request);
+      try { await sendOwnerAlert(db, 'Security Alert: Database Restored', `${user.email} restored D1 snapshot (Insts: ${restoredInsts}, Rows: ${restoredRows}).`); } catch {}
       return jsonRes({ ok: true, restored: { plans: restoredPlans, settings: restoredSettings, institutes: restoredInsts, table_rows_attempted: restoredRows } });
     }
 
@@ -2877,6 +2979,167 @@ async function handleApi(request, env, url, path) {
       } catch {}
       await logAudit(db, user.email, user.role, 'DB_ORPHAN_CLEANUP', `Cleaned ${cleaned} orphan record(s)`, request);
       return jsonRes({ ok: true, cleaned });
+    }
+
+    // --- v169: 1-CLICK ERROR & BUG DETECTION + AUTO-SOLVER ---
+    if (path === '/api/superadmin/auto-diagnose' && method === 'GET') {
+      const today = todayISO();
+      const nowSec = Math.floor(Date.now() / 1000);
+      const orphanStudents = Number((await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id NOT IN (SELECT id FROM institutes)').first())?.c || 0);
+      const orphanFees = Number((await db.prepare('SELECT COUNT(*) as c FROM fees WHERE student_id NOT IN (SELECT id FROM students) OR institute_id NOT IN (SELECT id FROM institutes)').first())?.c || 0);
+      const orphanPayments = Number((await db.prepare('SELECT COUNT(*) as c FROM payments WHERE institute_id IS NOT NULL AND institute_id NOT IN (SELECT id FROM institutes)').first())?.c || 0);
+      const orphanTotal = orphanStudents + orphanFees + orphanPayments;
+
+      const feeMathBugs = Number((await db.prepare("SELECT COUNT(*) as c FROM fees WHERE amount < 0 OR paid_amount < 0 OR due_amount < 0 OR ABS((amount - paid_amount) - due_amount) > 0.01 OR (due_amount <= 0 AND status NOT IN ('paid','rejected'))").first())?.c || 0);
+      const expiredSubs = Number((await db.prepare("SELECT COUNT(*) as c FROM institutes WHERE status IN ('active','trial') AND subscription_end != '' AND subscription_end < ?").bind(today).first())?.c || 0);
+      const expiredAddons = Number((await db.prepare("SELECT COUNT(*) as c FROM institute_addons WHERE status = 'active' AND expires_at != '' AND expires_at < ?").bind(today).first())?.c || 0);
+      const brokenBranches = Number((await db.prepare('SELECT COUNT(*) as c FROM institutes WHERE parent_institute_id IS NOT NULL AND parent_institute_id NOT IN (SELECT id FROM institutes)').first())?.c || 0);
+      const missingApiOrPlan = Number((await db.prepare("SELECT COUNT(*) as c FROM institutes WHERE api_key IS NULL OR api_key = '' OR plan_id NOT IN (SELECT id FROM plans)").first())?.c || 0);
+      const expiredTrash = Number((await db.prepare("SELECT COUNT(*) as c FROM trash_bin WHERE expires_at != '' AND expires_at < ?").bind(today).first())?.c || 0);
+      const staleRateLimits = Number((await db.prepare('SELECT COUNT(*) as c FROM login_attempts WHERE locked_until > 0 AND locked_until < ?').bind(nowSec).first())?.c || 0);
+      const staleTotal = expiredTrash + staleRateLimits;
+      const idxCount = Number((await db.prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'").first())?.c || 0);
+      const trgCount = Number((await db.prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='trigger'").first())?.c || 0);
+      const schemaMissing = (idxCount < 18 || trgCount < 10) ? 1 : 0;
+      const loggedErrors = Number((await db.prepare('SELECT COUNT(*) as c FROM error_logs').first())?.c || 0);
+      const recentErrors = (await db.prepare('SELECT id, path, method, message, created_at FROM error_logs ORDER BY id DESC LIMIT 15').all()).results || [];
+
+      const checks = [
+        { key: 'orphan_records', label_en: 'Orphan Database Records', label_bn: 'অরফ্যান (অতিরিক্ত/ভাঙা) ডেটাবেস রেকর্ড', count: orphanTotal, auto_fixable: true, detail: `Students: ${orphanStudents}, Fees: ${orphanFees}, Payments: ${orphanPayments}` },
+        { key: 'fee_math_bugs', label_en: 'Corrupted / Mismatched Fee Balances', label_bn: 'ফি হিসাব ও নেগেটিভ ব্যালেন্স বাগ', count: feeMathBugs, auto_fixable: true, detail: 'Negative amounts, due != amount - paid, or wrong paid status' },
+        { key: 'expired_subs', label_en: 'Overdue Active/Trial Subscriptions', label_bn: 'মেয়াদোত্তীর্ণ অ্যাক্টিভ/ট্রায়াল সাবস্ক্রিপশন', count: expiredSubs, auto_fixable: true, detail: 'Institutes past subscription_end still marked active/trial' },
+        { key: 'expired_addons', label_en: 'Expired Add-ons Still Active', label_bn: 'মেয়াদোত্তীর্ণ অ্যাক্টিভ অ্যাড-অন', count: expiredAddons, auto_fixable: true, detail: 'Feature Store add-ons past expires_at' },
+        { key: 'broken_branches', label_en: 'Broken Branch Parent Links', label_bn: 'ভাঙা শাখা (Parent Link) রেফারেন্স', count: brokenBranches, auto_fixable: true, detail: 'Branches referencing a deleted main institute' },
+        { key: 'missing_api_or_plan', label_en: 'Missing API Keys or Invalid Plan IDs', label_bn: 'মিসিং API Key বা ভুল প্ল্যান আইডি', count: missingApiOrPlan, auto_fixable: true, detail: 'Institutes missing API key or valid plan mapping' },
+        { key: 'stale_locks_trash', label_en: 'Expired Trash & Stale Rate-Limit Locks', label_bn: 'মেয়াদোত্তীর্ণ ট্র্যাশ ও পুরনো লগইন লক', count: staleTotal, auto_fixable: true, detail: `Expired trash: ${expiredTrash}, Stale rate limits: ${staleRateLimits}` },
+        { key: 'schema_health', label_en: 'D1 Indexes & Integrity Triggers', label_bn: 'D1 ইনডেক্স ও ইন্টিগ্রিটি ট্রিগার হেলথ', count: schemaMissing, auto_fixable: true, detail: `${idxCount} indexes, ${trgCount} triggers active` },
+        { key: 'logged_errors', label_en: 'Logged Runtime & Client JS Errors', label_bn: 'লগ হওয়া সার্ভার ও ওয়েবসাইট এরর', count: loggedErrors, auto_fixable: true, detail: loggedErrors ? 'Review recent error log entries below' : 'No runtime or client JS errors' }
+      ];
+      const totalIssues = checks.reduce((s, c) => s + Number(c.count || 0), 0);
+      const failingChecks = checks.filter(c => c.count > 0).length;
+      const healthScore = Math.max(0, Math.round(((checks.length - failingChecks) / checks.length) * 100));
+      return jsonRes({ ok: totalIssues === 0, total_issues: totalIssues, failing_checks: failingChecks, health_score: healthScore, checks, recent_errors: recentErrors });
+    }
+
+    if (path === '/api/superadmin/auto-solve' && method === 'POST') {
+      const b = await request.json().catch(() => ({}));
+      const clearErrors = b.clear_errors !== false;
+      const today = todayISO();
+      const nowSec = Math.floor(Date.now() / 1000);
+      const fixed = {
+        orphan_records: 0,
+        fee_math_bugs: 0,
+        expired_subs: 0,
+        expired_addons: 0,
+        broken_branches: 0,
+        missing_api_or_plan: 0,
+        stale_locks_trash: 0,
+        schema_repaired: false,
+        cleared_errors: 0
+      };
+
+      // 1. Clean orphan records
+      const orphanTables = [
+        'marks', 'hifz_progress', 'fees', 'attendance', 'payroll', 'expenses', 'donations',
+        'exams', 'notices', 'routines', 'online_admissions', 'homework', 'boarding_rooms',
+        'staff_activity_logs', 'staff_leaves', 'library_books', 'transport_routes',
+        'subscription_payments', 'trash_bin', 'institute_addons', 'support_tickets',
+        'custom_form_submissions', 'custom_forms', 'principal_history', 'students', 'teachers'
+      ];
+      for (const tbl of orphanTables) {
+        try {
+          const r = await db.prepare(`DELETE FROM ${tbl} WHERE institute_id NOT IN (SELECT id FROM institutes)`).run();
+          fixed.orphan_records += Number(r?.meta?.changes || 0);
+        } catch {}
+      }
+      try {
+        const rf = await db.prepare('DELETE FROM fees WHERE student_id NOT IN (SELECT id FROM students)').run();
+        fixed.orphan_records += Number(rf?.meta?.changes || 0);
+      } catch {}
+      try {
+        const rp = await db.prepare('DELETE FROM payments WHERE institute_id IS NOT NULL AND institute_id NOT IN (SELECT id FROM institutes)').run();
+        fixed.orphan_records += Number(rp?.meta?.changes || 0);
+      } catch {}
+
+      // 2. Auto-repair fee math & negative balances
+      try {
+        const rNeg = await db.prepare(`UPDATE fees SET
+          amount = CASE WHEN amount < 0 THEN 0 ELSE amount END,
+          paid_amount = CASE WHEN paid_amount < 0 THEN 0 ELSE paid_amount END
+          WHERE amount < 0 OR paid_amount < 0`).run();
+        fixed.fee_math_bugs += Number(rNeg?.meta?.changes || 0);
+        const rDue = await db.prepare(`UPDATE fees SET
+          due_amount = CASE WHEN (amount - paid_amount) < 0 THEN 0 ELSE (amount - paid_amount) END,
+          status = CASE
+            WHEN status = 'rejected' THEN 'rejected'
+            WHEN (amount - paid_amount) <= 0 THEN 'paid'
+            WHEN paid_amount > 0 THEN 'partial'
+            ELSE 'unpaid'
+          END
+          WHERE due_amount < 0 OR ABS((amount - paid_amount) - due_amount) > 0.01 OR (due_amount <= 0 AND status NOT IN ('paid','rejected'))`).run();
+        fixed.fee_math_bugs += Number(rDue?.meta?.changes || 0);
+      } catch {}
+
+      // 3. Sync expired active/trial subscriptions
+      try {
+        const rSub = await db.prepare("UPDATE institutes SET status = 'expired' WHERE status IN ('active','trial') AND subscription_end != '' AND subscription_end < ?").bind(today).run();
+        fixed.expired_subs = Number(rSub?.meta?.changes || 0);
+      } catch {}
+
+      // 4. Sync expired active add-ons
+      try {
+        const rAd = await db.prepare("UPDATE institute_addons SET status = 'expired' WHERE status = 'active' AND expires_at != '' AND expires_at < ?").bind(today).run();
+        fixed.expired_addons = Number(rAd?.meta?.changes || 0);
+      } catch {}
+
+      // 5. Repair broken branch parent links
+      try {
+        const rBr = await db.prepare('UPDATE institutes SET parent_institute_id = NULL WHERE parent_institute_id IS NOT NULL AND parent_institute_id NOT IN (SELECT id FROM institutes)').run();
+        fixed.broken_branches = Number(rBr?.meta?.changes || 0);
+      } catch {}
+
+      // 6. Repair missing API keys & invalid plan_id
+      try {
+        const defaultPlan = await db.prepare("SELECT id FROM plans WHERE code = 'starter' ORDER BY id ASC LIMIT 1").first();
+        const fallbackPlanId = Number(defaultPlan?.id || 1);
+        const badInsts = (await db.prepare("SELECT id, api_key, plan_id FROM institutes WHERE api_key IS NULL OR api_key = '' OR plan_id NOT IN (SELECT id FROM plans)").all()).results || [];
+        for (const bi of badInsts) {
+          const newKey = bi.api_key && String(bi.api_key).trim() ? bi.api_key : genApiKey();
+          const hasPlan = await db.prepare('SELECT id FROM plans WHERE id = ?').bind(bi.plan_id).first();
+          const newPlanId = hasPlan ? bi.plan_id : fallbackPlanId;
+          await db.prepare('UPDATE institutes SET api_key = ?, plan_id = ? WHERE id = ?').bind(newKey, newPlanId, bi.id).run();
+          fixed.missing_api_or_plan++;
+        }
+      } catch {}
+
+      // 7. Purge expired trash bin & stale rate-limit locks
+      try {
+        const rTr = await db.prepare("DELETE FROM trash_bin WHERE expires_at != '' AND expires_at < ?").bind(today).run();
+        const rRl = await db.prepare('DELETE FROM login_attempts WHERE locked_until > 0 AND locked_until < ?').bind(nowSec).run();
+        fixed.stale_locks_trash = Number(rTr?.meta?.changes || 0) + Number(rRl?.meta?.changes || 0);
+      } catch {}
+
+      // 8. Verify / repair schema indexes & triggers
+      try {
+        const idxCount = Number((await db.prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'").first())?.c || 0);
+        const trgCount = Number((await db.prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='trigger'").first())?.c || 0);
+        if (idxCount < 18 || trgCount < 10) {
+          await ensureSchema(db);
+          fixed.schema_repaired = true;
+        }
+      } catch {}
+
+      // 9. Clear resolved error logs if requested
+      if (clearErrors) {
+        try {
+          const rEr = await db.prepare('DELETE FROM error_logs').run();
+          fixed.cleared_errors = Number(rEr?.meta?.changes || 0);
+        } catch {}
+      }
+
+      const totalFixed = fixed.orphan_records + fixed.fee_math_bugs + fixed.expired_subs + fixed.expired_addons + fixed.broken_branches + fixed.missing_api_or_plan + fixed.stale_locks_trash + fixed.cleared_errors + (fixed.schema_repaired ? 1 : 0);
+      await logAudit(db, user.email, user.role, 'AUTO_SOLVE_ALL', `1-Click Auto-Solver fixed ${totalFixed} item(s): ${JSON.stringify(fixed)}`, request);
+      return jsonRes({ ok: true, total_fixed: totalFixed, fixed });
     }
 
     if (path === '/api/superadmin/error-logs/clear' && method === 'POST') {
@@ -2975,6 +3238,8 @@ async function handleApi(request, env, url, path) {
       const b = await request.json();
       const pid = Number(b.id);
       if (b.action === 'delete') {
+        if (saRole !== 'owner') return jsonRes({ error: 'Only Platform Owner can permanently delete an institute.' }, 403);
+        try { await sendOwnerAlert(db, 'Security Alert: Institute Deleted', `${user.email} permanently deleted Institute ID #${b.id}.`); } catch {}
         await db.prepare('DELETE FROM promo_codes WHERE id = ?').bind(pid).run();
       } else if (b.action === 'toggle') {
         await db.prepare('UPDATE promo_codes SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?').bind(pid).run();
@@ -3509,20 +3774,28 @@ Message: ${msg.slice(0, 200)}`); } catch {}
   if (path === '/api/tenant/branches' && method === 'POST') {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
     const b = await request.json();
-    const curPlan = await db.prepare('SELECT code FROM plans WHERE id = ?').bind(inst.plan_id || 1).first();
-    const pCode = String(curPlan?.code || '').toLowerCase();
-    const activeAddons = await getActiveInstituteAddons(db, inst.id);
-    const hasBranchAddon = activeAddons.some(a => a.feature_key === 'multi_branch');
-    if (user.role !== 'superadmin' && pCode !== 'enterprise' && !hasBranchAddon && inst.status !== 'trial') {
-      return jsonRes({ error: 'Multi-Branch Management requires the Unlimited Pro plan or the Multi-Branch add-on from Feature Store.', upgrade_required: true }, 403);
-    }
     const rootInstId = Number(inst.parent_institute_id || inst.id);
     const rootInst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(rootInstId).first();
     if (!rootInst) return jsonRes({ error: 'Main institute not found.' }, 404);
+    const curPlan = await db.prepare('SELECT code FROM plans WHERE id = ?').bind(rootInst.plan_id || 1).first();
+    const pCode = String(curPlan?.code || '').toLowerCase();
+    const activeAddons = await getActiveInstituteAddons(db, rootInstId);
+    const hasBranchAddon = activeAddons.some(a => a.feature_key === 'multi_branch');
+    if (user.role !== 'superadmin' && pCode !== 'enterprise' && !hasBranchAddon && rootInst.status !== 'trial') {
+      return jsonRes({ error: 'Multi-Branch Management requires the Unlimited Pro plan or the Multi-Branch add-on from Feature Store.', upgrade_required: true }, 403);
+    }
     const branchName = String(b.branch_name || '').trim().slice(0, 100);
     if (branchName.length < 2) return jsonRes({ error: 'Branch name is required (e.g. Uttara Branch).' }, 400);
     const existingBranches = (await db.prepare('SELECT COUNT(*) as c FROM institutes WHERE parent_institute_id = ?').bind(rootInstId).first())?.c || 0;
-    const branchCode = `${rootInst.code}B${Number(existingBranches) + 2}`;
+    const rawSlug = String(b.branch_slug || b.branch_name || '').trim();
+    const cleanSlug = rawSlug.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 22);
+    let candidateCode = `${rootInst.code}-${cleanSlug || ('B' + (Number(existingBranches) + 2))}`;
+    let dupIdx = 2;
+    while (await db.prepare('SELECT id FROM institutes WHERE upper(code) = ?').bind(candidateCode.toUpperCase()).first()) {
+      candidateCode = `${rootInst.code}-${cleanSlug || 'B'}-${dupIdx}`;
+      dupIdx++;
+    }
+    const branchCode = candidateCode;
     const nameEn = String(b.name_en || `${rootInst.name_en} — ${branchName}`).trim().slice(0, 140);
     const nameBn = String(b.name_bn || (rootInst.name_bn ? `${rootInst.name_bn} — ${branchName}` : nameEn)).trim().slice(0, 140);
     const brEmail = String(b.branch_admin_email || '').trim().toLowerCase().slice(0, 120);
@@ -3581,9 +3854,8 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     if (b.action === 'approve') {
       if (user.role !== 'superadmin') {
         const lim = await getEffectiveLimits(db, inst);
-        const cnt = (await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id = ?').bind(instId).first())?.c || 0;
-        if (cnt >= lim.max_students) {
-          return jsonRes({ error: `Student limit (${lim.max_students}) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Student Quota add-on in Feature Store.`, upgrade_required: true }, 403);
+        if (lim.org_students >= lim.max_students) {
+          return jsonRes({ error: `Shared organization student limit (${lim.max_students} across all branches) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Student Quota add-on in Feature Store.`, upgrade_required: true }, 403);
         }
       }
       const uid = `STD-${todayISO().slice(0, 4)}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -3672,9 +3944,8 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     }
     if (user.role !== 'superadmin') {
       const lim = await getEffectiveLimits(db, inst);
-      const cnt = (await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id = ?').bind(instId).first())?.c || 0;
-      if (cnt >= lim.max_students) {
-        return jsonRes({ error: `Student limit (${lim.max_students}) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Student Quota add-on in Feature Store.`, upgrade_required: true }, 403);
+      if (lim.org_students >= lim.max_students) {
+        return jsonRes({ error: `Shared organization student limit (${lim.max_students} across all branches) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Student Quota add-on in Feature Store.`, upgrade_required: true }, 403);
       }
     }
     const uid = b.student_uid || `STD-${todayISO().slice(0, 4)}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -3700,9 +3971,8 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     }
     if (user.role !== 'superadmin') {
       const lim = await getEffectiveLimits(db, inst);
-      const cnt = (await db.prepare('SELECT COUNT(*) as c FROM teachers WHERE institute_id = ?').bind(instId).first())?.c || 0;
-      if (cnt >= lim.max_teachers) {
-        return jsonRes({ error: `Teacher limit (${lim.max_teachers}) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Teacher Quota add-on in Feature Store.`, upgrade_required: true }, 403);
+      if (lim.org_teachers >= lim.max_teachers) {
+        return jsonRes({ error: `Shared organization teacher limit (${lim.max_teachers} across all branches) reached for ${lim.plan.name_en} plan. Upgrade your plan or unlock an Extra Teacher Quota add-on in Feature Store.`, upgrade_required: true }, 403);
       }
     }
     const code = b.emp_code || `EMP-${Math.floor(100 + Math.random() * 900)}`;
