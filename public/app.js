@@ -300,10 +300,12 @@
     // =========================================================================
     // 2. APPLICATION STATE & DUAL-MODE API (LIVE D1 OR IN-BROWSER DEMO DB)
     // =========================================================================
+    // Remove pre-v163 bearer tokens from persistent browser storage.
+    try { localStorage.removeItem('i360_token'); } catch {}
     const state = {
       lang: localStorage.getItem('i360_lang') || 'bn',
       mode: 'cloud', // 'cloud' | 'local'
-      token: localStorage.getItem('i360_token') || '',
+      token: localStorage.getItem('i360_user') ? 'cookie_session' : '',
       user: JSON.parse(localStorage.getItem('i360_user') || 'null'),
       billingCycle: 'yearly',
       view: 'landing', // 'landing' | 'superadmin' | 'tenant' | 'portal'
@@ -555,9 +557,7 @@
           const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
           const csrfMatch = document.cookie.match(/(?:^|;\s*)i360_csrf=([^;]+)/);
           const csrfTok = csrfMatch ? decodeURIComponent(csrfMatch[1]) : (state.csrfToken || '');
-          // Prefer the HttpOnly cookie session whenever its paired CSRF cookie exists.
-          // Bearer remains only as a migration fallback for sessions issued by older builds.
-          if (state.token && state.token !== 'cookie_session' && !csrfTok) headers['Authorization'] = 'Bearer ' + state.token;
+          // v163: authentication is HttpOnly-cookie-only; no JWT is read from browser storage.
           if (csrfTok) headers['X-CSRF-Token'] = csrfTok;
           const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
           const contentType = res.headers.get('content-type') || '';
@@ -1608,10 +1608,8 @@
           return;
         }
         state.csrfToken = res.csrf_token || '';
-        state.token = res.csrf_token ? 'cookie_session' : res.token;
+        state.token = 'cookie_session';
         state.user = res.user;
-        if (!res.csrf_token) localStorage.setItem('i360_token', res.token);
-        else localStorage.setItem('i360_token', 'cookie_session');
         localStorage.setItem('i360_user', JSON.stringify(res.user));
         if (res.user.role === 'superadmin') {
           state.view = 'superadmin';
@@ -1725,9 +1723,8 @@
         toast(state.lang === 'bn' ? 'লাইভ ডেমো লোড হচ্ছে...' : 'Loading live demo...');
         const res = await api('/api/public/demo-login', { method: 'POST', body: JSON.stringify({ type }) });
         state.csrfToken = res.csrf_token || '';
-        state.token = res.csrf_token ? 'cookie_session' : res.token;
+        state.token = 'cookie_session';
         state.user = res.user;
-        localStorage.setItem('i360_token', state.token);
         localStorage.setItem('i360_user', JSON.stringify(res.user));
         state.view = 'tenant';
         state.tab = 'overview';
@@ -4711,9 +4708,8 @@
         }
         closeModal();
         state.csrfToken = res.csrf_token || '';
-        state.token = res.csrf_token ? 'cookie_session' : res.token;
+        state.token = 'cookie_session';
         state.user = res.user;
-        localStorage.setItem('i360_token', state.token);
         localStorage.setItem('i360_user', JSON.stringify(res.user));
         state.view = 'tenant';
         state.tab = 'overview';
