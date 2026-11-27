@@ -2536,6 +2536,7 @@
           <div class="panel-header">
             <h2>${ico('shield')} ${t('saSecurity')} &amp; Auto Backups</h2>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="openSaAutoSolverModal()">${ico('shield')} ${state.lang==='bn'?'১-ক্লিকে এরর ডিটেক্ট ও সলভ':'1-Click Error Detect &amp; Solve'}</button>
               <button class="btn btn-outline btn-sm" onclick="runSaIntegrityCheck()">${ico('check')} DB Integrity Check</button>
               <button class="btn btn-outline btn-sm" onclick="openSaSystemHealthModal()">${ico('shield')} System Health &amp; Errors</button>
               <button class="btn btn-navy btn-sm" onclick="runSaBackupNow()">${ico('download')} Run Backup Snapshot Now</button>
@@ -2552,7 +2553,10 @@
                   <h3 style="margin:0;color:var(--navy);">${ico('bell')} ${state.lang==='bn'?'অটো ওয়েবসাইট ইস্যু ডিটেকশন (Live Issue Monitor)':'Auto Website Issue Detection (Live Monitor)'}</h3>
                   <small style="color:${err24 > 0 ? '#B91C1C' : '#15803D'};font-weight:700;">${err24 > 0 ? `${err24} issue(s) detected in last 24h` : (state.lang==='bn'?'গত ২৪ ঘণ্টায় কোনো ইস্যু পাওয়া যায়নি — ওয়েবসাইট সম্পূর্ণ সুস্থ!':'0 issues detected in last 24h — Website Healthy!')}</small>
                 </div>
-                ${errLogs.length ? `<button class="btn btn-outline btn-sm" onclick="clearSaErrorLogs()">${ico('check')} ${state.lang==='bn'?'সব রিজলভ / ক্লিয়ার':'Clear / Mark Resolved'}</button>` : ''}
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="btn btn-primary btn-sm" onclick="openSaAutoSolverModal()">${ico('shield')} ${state.lang==='bn'?'১-ক্লিকে স্ক্যান ও অটো-সলভ':'1-Click Scan &amp; Auto-Solve'}</button>
+                  ${errLogs.length ? `<button class="btn btn-outline btn-sm" onclick="clearSaErrorLogs()">${ico('check')} ${state.lang==='bn'?'সব রিজলভ / ক্লিয়ার':'Clear / Mark Resolved'}</button>` : ''}
+                </div>
               </div>
               ${errLogs.length ? `
               <div class="table-wrap" style="box-shadow:none;max-height:240px;overflow-y:auto;">
@@ -2565,7 +2569,55 @@
               </div>` : ''}
             </div>`;
           })()}
-          <div class="card" style="margin-bottom:18px;">
+          ${(() => {
+            const mySaRole = String(state.sa.mySaRole || 'owner').toLowerCase();
+            const team = state.sa.saTeam || [];
+            const bn = state.lang === 'bn';
+            const roleColors = { owner: 'badge-green', support: 'badge-blue', billing: 'badge-amber', sales: 'badge-teal' };
+            if (mySaRole !== 'owner') {
+              return `<div class="card" style="margin-bottom:18px;border-left:4px solid var(--navy);">
+                <h3 style="margin:0 0 6px;color:var(--navy);">${ico('shield')} ${bn ? 'আপনার টিম এক্সেস লেভেল' : 'Your Super Admin Team Role'}: <span class="badge ${roleColors[mySaRole]||'badge-blue'}">${esc(mySaRole.toUpperCase())}</span></h3>
+                <small style="color:var(--muted);">${bn ? 'টিম ম্যানেজমেন্ট, ফুল ব্যাকআপ রিস্টোর এবং গ্লোবাল সিকিউরিটি সেটিংস শুধুমাত্র প্ল্যাটফর্ম ওনারের (Owner) জন্য সংরক্ষিত।' : 'Team management, full backup restore, and global security settings are restricted to the Platform Owner.'}</small>
+              </div>`;
+            }
+            return `
+            <div class="card" style="margin-bottom:18px;border-left:4px solid var(--navy);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                <div>
+                  <h3 style="margin:0;color:var(--navy);">${ico('users')} ${bn ? 'সুপার অ্যাডমিন টিম ও টাইম-লিমিটেড সাপোর্ট এক্সেস (RBAC)' : 'Super Admin Team &amp; Time-Limited Support Access (RBAC)'}</h3>
+                  <small style="color:var(--muted);">${bn ? 'টিম মেম্বার বা সাপোর্ট ইঞ্জিনিয়ারদের আলাদা লিমিটেড রোল ও সময়সীমা দিন — ১ ক্লিকে এক্সেস বন্ধ (Session Kill) করা যাবে।' : 'Assign limited roles (Support / Billing / Sales) with auto-expiring access passes and 1-click instant session kill.'}</small>
+                </div>
+                <button class="btn btn-navy btn-sm" onclick="openAddSaTeamModal()">+ ${bn ? 'টিম / সাপোর্ট পাস যোগ করুন' : 'Add Team / Temp Support Pass'}</button>
+              </div>
+              <div class="table-wrap" style="box-shadow:none;">
+                <table>
+                  <thead><tr><th>${bn ? 'নাম ও ইমেইল' : 'Member'}</th><th>${bn ? 'রোল' : 'Role'}</th><th>${bn ? 'এক্সেস মেয়াদ' : 'Access Expiry'}</th><th>${bn ? 'অবস্থা' : 'Status'}</th><th>${bn ? 'অ্যাকশন' : 'Actions'}</th></tr></thead>
+                  <tbody>
+                    ${team.map(m => {
+                      const isSelf = Number(m.id) === Number(state.user?.id);
+                      const expMs = m.access_expires_at ? Date.parse(m.access_expires_at) : 0;
+                      const isExp = Boolean(expMs && Date.now() > expMs);
+                      const expTxt = !m.access_expires_at ? (bn ? 'স্থায়ী (Permanent)' : 'Permanent') : (isExp ? (bn ? 'মেয়াদ শেষ' : 'Expired') : new Date(expMs).toLocaleString());
+                      return `<tr>
+                        <td><strong>${esc(m.name)}</strong> ${isSelf ? '<span class="badge badge-green">You</span>' : ''}<br><small style="color:var(--muted);">${esc(m.email)}${m.last_login_ip ? ' • IP: ' + esc(m.last_login_ip) : ''}</small></td>
+                        <td><span class="badge ${roleColors[m.sa_role]||'badge-blue'}">${esc((m.sa_role||'owner').toUpperCase())}</span></td>
+                        <td><small style="color:${isExp?'#DC2626':'var(--muted)'};font-weight:${isExp?'700':'500'};">${esc(expTxt)}</small></td>
+                        <td><span class="badge ${m.status==='active' && !isExp ? 'badge-green' : 'badge-rose'}">${esc(isExp ? 'expired' : m.status)}</span></td>
+                        <td style="white-space:nowrap;">
+                          ${isSelf ? '<small style="color:var(--muted);">Owner Account</small>' : `
+                            ${m.status === 'active' ? `<button class="btn btn-rose btn-sm" onclick="saTeamAction(${m.id},'suspend')">${bn ? 'সাসপেন্ড' : 'Kill Access'}</button>` : `<button class="btn btn-primary btn-sm" onclick="saTeamAction(${m.id},'activate')">${bn ? 'চালু' : 'Activate'}</button>`}
+                            <button class="btn btn-outline btn-sm" onclick="saTeamAction(${m.id},'extend_24h')">+24h</button>
+                            <button class="btn btn-outline btn-sm" onclick="saTeamAction(${m.id},'delete')">${ico('trash')}</button>
+                          `}
+                        </td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>`;
+          })()}
+          <div class="card" style="margin-bottom:18px;${String(state.sa.mySaRole||'owner')!=='owner'?'display:none;':''}">
             <h3 style="margin-bottom:8px;">Automatic Daily Cloud Backups (Cron: Daily 2:00 AM BD Time • Last 14 Days)</h3>
             <div class="table-wrap" style="box-shadow:none;">
               <table><thead><tr><th>Date</th><th>Summary</th><th>Download</th></tr></thead><tbody>
@@ -2875,13 +2927,17 @@
             const curPlan = (d.plans || []).find(p => Number(p.id) === Number(d.institute?.plan_id || 1)) || { name_en: 'Starter', name_bn: 'স্টার্টার', max_students: 250, max_teachers: 25 };
             const maxS = Number(d.effectiveLimits?.max_students || curPlan.max_students || 250);
             const maxT = Number(d.effectiveLimits?.max_teachers || curPlan.max_teachers || 25);
-            const pctS = Math.min(100, Math.round((d.students.length / maxS) * 100));
-            const pctT = Math.min(100, Math.round((d.teachers.length / maxT) * 100));
+            const usedS = Number(d.effectiveLimits?.org_students ?? d.students.length);
+            const usedT = Number(d.effectiveLimits?.org_teachers ?? d.teachers.length);
+            const isMulti = branchesList.length > 1;
+            const pctS = Math.min(100, Math.round((usedS / maxS) * 100));
+            const pctT = Math.min(100, Math.round((usedT / maxT) * 100));
             const colS = pctS >= 95 ? '#DC2626' : (pctS >= 80 ? '#D97706' : '#1B8A2F');
             const colT = pctT >= 95 ? '#DC2626' : (pctT >= 80 ? '#D97706' : '#0EA5E9');
+            const sharedTag = isMulti ? (state.lang==='bn' ? ' (সব শাখা মিলে)' : ' (All Branches)') : '';
             return `<div class="card" style="margin-bottom:14px;padding:12px 16px;border-left:4px solid ${colS};display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
               <div style="flex:1;min-width:220px;">
-                <div style="font-size:0.84rem;font-weight:700;color:var(--navy);margin-bottom:6px;">${state.lang==='bn' ? `অ্যাক্টিভ প্ল্যান: ${esc(curPlan.name_bn || curPlan.name_en)}` : `Active Plan: ${esc(curPlan.name_en)}`} • <span style="color:${colS};">${d.students.length} / ${maxS} ${t('students')}</span> • <span style="color:${colT};">${d.teachers.length} / ${maxT} ${t('teachers')}</span></div>
+                <div style="font-size:0.84rem;font-weight:700;color:var(--navy);margin-bottom:6px;">${state.lang==='bn' ? `অ্যাক্টিভ প্ল্যান: ${esc(curPlan.name_bn || curPlan.name_en)}` : `Active Plan: ${esc(curPlan.name_en)}`} • <span style="color:${colS};">${usedS} / ${maxS} ${t('students')}${sharedTag}</span> • <span style="color:${colT};">${usedT} / ${maxT} ${t('teachers')}${sharedTag}</span></div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                   <div style="background:#E2E8F0;height:7px;border-radius:999px;overflow:hidden;"><div style="width:${pctS}%;height:100%;background:${colS};"></div></div>
                   <div style="background:#E2E8F0;height:7px;border-radius:999px;overflow:hidden;"><div style="width:${pctT}%;height:100%;background:${colT};"></div></div>
@@ -5674,12 +5730,31 @@
     }
 
     // --- v166: MULTI-BRANCH UI HANDLERS ---
+    function updateBranchUrlPreview(rootCode) {
+      const slugEl = document.getElementById('brSlugInput');
+      const nameEl = document.getElementById('brNameInput');
+      const prevEl = document.getElementById('brUrlPreview');
+      if (!prevEl) return;
+      const raw = (slugEl?.value || '').trim() || (nameEl?.value || '').trim();
+      const clean = raw.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 22) || 'DHAKA';
+      prevEl.textContent = `${window.location.origin}/${rootCode}-${clean}`;
+    }
     function openCreateBranchModal() {
       const bn = state.lang === 'bn';
+      const branches = state.tenant?.branches || [];
+      const rootBr = branches.find(x => !x.parent_institute_id) || state.tenant?.institute;
+      const rootCode = String(rootBr?.code || state.tenant?.institute?.code || 'INST').toUpperCase();
       showModal(bn ? 'নতুন শাখা / ক্যাম্পাস যুক্ত করুন' : 'Add New Campus Branch', `
         <form onsubmit="submitCreateBranch(event)" style="display:flex;flex-direction:column;gap:11px;">
           <div class="form-grid">
-            <div class="field"><label>${bn ? 'শাখার নাম * (যেমন: উত্তরা শাখা / বালিকা শাখা)' : 'Branch Name * (e.g. Uttara Branch)'}</label><input class="input" name="branch_name" required placeholder="e.g. Uttara Branch" /></div>
+            <div class="field"><label>${bn ? 'শাখার নাম * (যেমন: ঢাকা শাখা / চট্টগ্রাম শাখা)' : 'Branch Name * (e.g. Dhaka Branch)'}</label><input id="brNameInput" class="input" name="branch_name" required placeholder="e.g. Dhaka Branch" oninput="updateBranchUrlPreview('${esc(rootCode)}')" /></div>
+            <div class="field"><label>${bn ? 'শাখার URL অংশ (Unique ID ঠিক রেখে)' : 'Branch URL Slug (Keeps Main ID)'}</label><input id="brSlugInput" class="input" name="branch_slug" maxlength="22" placeholder="e.g. dhaka, chittagong, uttara" oninput="updateBranchUrlPreview('${esc(rootCode)}')" /></div>
+          </div>
+          <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:8px 12px;font-size:0.8rem;color:#166534;">
+            <strong>${bn ? 'শাখার লাইভ URL প্রিভিউ:' : 'Live Branch URL Preview:'}</strong>
+            <code id="brUrlPreview" style="margin-left:6px;font-weight:700;color:#0A2647;">${esc(window.location.origin)}/${esc(rootCode)}-DHAKA</code>
+          </div>
+          <div class="form-grid">
             <div class="field"><label>${bn ? 'শাখার ধরন (Institute Type)' : 'Branch Institute Type'}</label>
               <select class="select" name="type">
                 <option value="school" ${state.tenant?.institute?.type==='school'?'selected':''}>School (Class 1–10)</option>
@@ -9247,6 +9322,134 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       } catch (e) { toast(e.message || 'Failed to load reconciliation'); }
     }
 
+    // --- v170: SUPER ADMIN TEAM & TEMP SUPPORT PASS HANDLERS ---
+    function openAddSaTeamModal() {
+      const bn = state.lang === 'bn';
+      showModal(bn ? 'নতুন সুপার অ্যাডমিন টিম / সাপোর্ট পাস' : 'Add Super Admin Team / Temp Support Pass', `
+        <form onsubmit="submitAddSaTeam(event)" style="display:flex;flex-direction:column;gap:11px;">
+          <div class="form-grid">
+            <div class="field"><label>${bn ? 'নাম *' : 'Full Name *'}</label><input class="input" name="name" required placeholder="e.g. Support Engineer" /></div>
+            <div class="field"><label>${bn ? 'ইমেইল *' : 'Email *'}</label><input class="input" type="email" name="email" required placeholder="support@institute360.app" /></div>
+            <div class="field"><label>${bn ? 'ফোন' : 'Phone'}</label><input class="input" name="phone" placeholder="01XXXXXXXXX" /></div>
+            <div class="field"><label>${bn ? 'পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর) *' : 'Password (min 8 chars) *'}</label><input class="input" type="password" name="password" required minlength="8" /></div>
+            <div class="field"><label>${bn ? 'টিম রোল (Permission Level)' : 'Team Role (RBAC)'}</label>
+              <select class="select" name="sa_role">
+                <option value="support">Support / Troubleshooter (Tickets + 1-Click Auto-Solver Only)</option>
+                <option value="billing">Billing / Accounts (Payments, Reconciliation &amp; Payouts)</option>
+                <option value="sales">Sales / Onboarding (Leads &amp; Institute Approvals)</option>
+                <option value="owner">Co-Owner (Full Access)</option>
+              </select>
+            </div>
+            <div class="field"><label>${bn ? 'এক্সেস মেয়াদ (Auto-Expire)' : 'Access Expiry (Auto-Expire)'}</label>
+              <select class="select" name="expires_hours">
+                <option value="2">2 Hours — Quick Troubleshoot Pass</option>
+                <option value="24" selected>24 Hours — Temporary Support Pass</option>
+                <option value="168">7 Days — Weekly Access</option>
+                <option value="0">Permanent Staff Account</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-primary">${bn ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create Team Account'}</button>
+        </form>
+      `);
+    }
+    async function submitAddSaTeam(e) {
+      e.preventDefault();
+      try {
+        const fd = Object.fromEntries(new FormData(e.target));
+        await api('/api/superadmin/team', { method: 'POST', body: JSON.stringify(fd) });
+        closeModal();
+        await loadSuperAdmin();
+        toast(state.lang === 'bn' ? 'নতুন টিম অ্যাকাউন্ট তৈরি হয়েছে!' : 'Team account created!');
+      } catch (err) { toast(err.message); }
+    }
+    async function saTeamAction(userId, action) {
+      if (action === 'delete' && !confirm(state.lang==='bn' ? 'এই টিম অ্যাকাউন্টটি স্থায়ীভাবে ডিলিট করবেন?' : 'Permanently delete this team member?')) return;
+      try {
+        await api('/api/superadmin/team/action', { method: 'POST', body: JSON.stringify({ user_id: userId, action }) });
+        await loadSuperAdmin();
+        toast(state.lang === 'bn' ? 'টিম এক্সেস আপডেট হয়েছে!' : 'Team access updated!');
+      } catch (err) { toast(err.message); }
+    }
+
+    // --- v169: 1-CLICK ERROR & BUG DETECTION + AUTO-SOLVER ---
+    async function openSaAutoSolverModal(lastFixReport = null) {
+      const bn = state.lang === 'bn';
+      try {
+        const res = await api('/api/superadmin/auto-diagnose');
+        const checks = res.checks || [];
+        const errs = res.recent_errors || [];
+        const score = Number(res.health_score ?? 100);
+        const totalIssues = Number(res.total_issues || 0);
+        const scoreColor = score >= 95 ? '#15803D' : (score >= 70 ? '#B45309' : '#B91C1C');
+        const scoreBg = score >= 95 ? '#ECFDF5' : (score >= 70 ? '#FFFBEB' : '#FEF2F2');
+        const fixBanner = lastFixReport ? `
+          <div style="padding:10px 12px;border-radius:10px;background:#ECFDF5;border:1px solid #86EFAC;color:#166534;font-size:0.84rem;margin-bottom:12px;">
+            <strong>${bn ? '১-ক্লিক অটো-সলভ সম্পন্ন!' : '1-Click Auto-Solve Completed!'}</strong>
+            ${bn ? `মোট ${lastFixReport.total_fixed || 0}টি সমস্যা স্বয়ংক্রিয়ভাবে সমাধান করা হয়েছে।` : `Automatically repaired ${lastFixReport.total_fixed || 0} issue(s).`}
+          </div>` : '';
+        showModal(bn ? '১-ক্লিক এরর ও বাগ ডিটেকশন এবং অটো-সলভার' : '1-Click Error & Bug Detector + Auto-Solver', `
+          ${fixBanner}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:10px;background:${scoreBg};border:1px solid ${scoreColor}33;margin-bottom:12px;">
+            <div>
+              <div style="font-size:1rem;font-weight:800;color:${scoreColor};">${bn ? `সিস্টেম হেলথ স্কোর: ${score}%` : `System Health Score: ${score}%`}</div>
+              <small style="color:#334155;">${totalIssues === 0 ? (bn ? 'কোনো এরর বা বাগ পাওয়া যায়নি — পুরো সিস্টেম সম্পূর্ণ সুস্থ।' : '0 bugs or errors detected — platform is fully healthy.') : (bn ? `মোট ${totalIssues}টি এরর/বাগ শনাক্ত হয়েছে — নিচে ১ ক্লিকে সমাধান করুন।` : `${totalIssues} issue(s) detected across ${res.failing_checks} check(s) — ready for 1-click repair.`)}</small>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="runSaAutoSolveAll()">${ico('check')} ${bn ? '১-ক্লিকে সব বাগ সলভ করুন' : '1-Click Solve All Bugs'}</button>
+              <button class="btn btn-outline btn-sm" onclick="selfHealClientCache()">${bn ? 'ক্যাশ রিসেট' : 'Reset App Cache'}</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="box-shadow:none;border:1px solid #E2E8F0;margin-bottom:12px;">
+            <table>
+              <thead><tr><th>${bn ? 'ডায়াগনস্টিক চেক' : 'Diagnostic Check'}</th><th>${bn ? 'অবস্থা' : 'Status'}</th><th>${bn ? 'বিস্তারিত' : 'Details'}</th></tr></thead>
+              <tbody>
+                ${checks.map(ch => `
+                  <tr>
+                    <td><strong>${esc(bn ? ch.label_bn : ch.label_en)}</strong></td>
+                    <td><span class="badge ${ch.count > 0 ? 'badge-rose' : 'badge-green'}">${ch.count > 0 ? (ch.count + (bn ? ' টি ইস্যু' : ' Found')) : (bn ? 'ঠিক আছে' : 'Healthy')}</span></td>
+                    <td><small style="color:var(--muted);">${esc(ch.detail || '')}</small></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+          ${errs.length ? `
+            <h4 style="margin:0 0 6px;font-size:0.86rem;color:var(--navy);">${bn ? `সাম্প্রতিক এরর লগ (${errs.length})` : `Recent Error Logs (${errs.length})`}</h4>
+            <div class="table-wrap" style="max-height:150px;overflow:auto;box-shadow:none;border:1px solid #E2E8F0;">
+              <table><thead><tr><th>Time</th><th>Type</th><th>Message</th></tr></thead>
+              <tbody>${errs.map(er => `<tr><td><small>${esc(er.created_at)}</small></td><td><span class="badge ${er.method==='CLIENT_JS'?'badge-amber':'badge-rose'}">${esc(er.method||'ERR')}</span></td><td><small style="color:#991B1B;">${esc(er.message)}</small></td></tr>`).join('')}</tbody></table>
+            </div>` : ''}
+        `);
+      } catch (e) { toast(e.message || 'Auto-diagnose failed'); }
+    }
+
+    async function runSaAutoSolveAll() {
+      const bn = state.lang === 'bn';
+      try {
+        const res = await api('/api/superadmin/auto-solve', { method: 'POST', body: JSON.stringify({ clear_errors: true }) });
+        await loadSuperAdmin();
+        toast(bn ? `১-ক্লিকে ${res.total_fixed || 0}টি ইস্যু সমাধান সম্পন্ন হয়েছে!` : `1-Click Auto-Solver fixed ${res.total_fixed || 0} issue(s)!`);
+        await openSaAutoSolverModal(res);
+      } catch (e) { toast(e.message || 'Auto-solve failed'); }
+    }
+
+    async function selfHealClientCache() {
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(k => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.unregister()));
+        }
+        localStorage.removeItem('i360_pub_cache');
+        toast(state.lang === 'bn' ? 'অ্যাপ ক্যাশ পরিষ্কার হয়েছে — পেজ রিলোড হচ্ছে...' : 'App cache cleared — reloading...');
+        setTimeout(() => window.location.reload(), 600);
+      } catch (e) { toast(e.message || 'Cache reset failed'); }
+    }
+
     async function runSaIntegrityCheck() {
       try {
         const res = await api('/api/superadmin/integrity-check');
@@ -10096,7 +10299,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
         shortRoute = { type: 'form', code: pathSegs[1].toUpperCase() };
       } else if (pathSegs.length === 2 && ['apply', 'admission'].includes(pathSegs[1].toLowerCase())) {
         shortRoute = { type: 'admission', code: pathSegs[0].toUpperCase() };
-      } else if (pathSegs.length === 1 && /^[A-Za-z0-9_-]{3,20}$/.test(pathSegs[0]) && !['index', 'login', 'admin', 'api', 'app'].includes(pathSegs[0].toLowerCase())) {
+      } else if (pathSegs.length === 1 && /^[A-Za-z0-9_-]{3,40}$/.test(pathSegs[0]) && !['index', 'login', 'admin', 'api', 'app'].includes(pathSegs[0].toLowerCase())) {
         shortRoute = { type: 'site', code: pathSegs[0].toUpperCase() };
       }
       const isDirectSubRoute = Boolean(shortRoute || qpInit.get('form') || qpInit.get('admission') || qpInit.get('apply') || qpInit.get('site') || qpInit.get('admin') || qpInit.get('verify') || qpInit.get('verify_result') || qpInit.get('verify_cert') || qpInit.get('demo'));
