@@ -651,7 +651,7 @@ async function notifyIssueAlert(db, title, detail) {
   lastIssueAlertTs = now;
   try { await sendOwnerAlert(db, title, detail); } catch {}
 }
-const CURRENT_SCHEMA_VERSION = 'v183_pricing_sync';
+const CURRENT_SCHEMA_VERSION = 'v184_guard_and_backup_audit';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
@@ -852,15 +852,19 @@ async function ensureDbInitialized(db, env = {}) {
         .bind(...a).run();
     }
     await db.prepare(`UPDATE addon_catalog SET description_en='Embed live notices/results on your own website and connect custom domain (domain registration fee separate).', description_bn='নিজস্ব ওয়েবসাইটে লাইভ নোটিশ/রেজাল্ট এমবেড ও কাস্টম ডোমেইন সংযোগ (ডোমেইন ফি আলাদা)।' WHERE feature_key='integration'`).run();
-    // v157: Sync modern 4-tier plans (Mini/Maktab, Starter, Standard, Unlimited Pro) cleanly without breaking plan_id FKs
+    // v184: One-time pricing sync guard so future schema bumps never overwrite Super Admin edits
     const planCnt = await db.prepare('SELECT COUNT(*) as c FROM plans').first();
     if (planCnt && Number(planCnt.c) > 0) {
       await db.prepare(`INSERT OR IGNORE INTO plans (code, name_en, name_bn, price_monthly, price_yearly, max_students, max_teachers, features_en, features_bn, sort_order) VALUES ('mini', 'Lite / Maktab', 'লাইট / মক্তব (Lite)', 499, 4990, 150, 15, 'Up to 150 Students & 15 Teachers|QR Attendance & Absent WhatsApp Alerts|Fees, Due List & Orphan/Lillah Waiver|30-Para Hifz & 3-Day Sabak Tracker|Donations + Annual PDF & Parent Portal|Basic Marksheets & Homework', 'সর্বোচ্চ ১৫০ শিক্ষার্থী ও ১৫ শিক্ষক|QR হাজিরা ও অনুপস্থিত WhatsApp অ্যালার্ট|ফি, বকেয়া তালিকা ও এতিম/বৃত্তি মওকুফ|৩০-পারা হিফজ ও ৩-দিন সবক অ্যালার্ট|অনুদান + বার্ষিক PDF ও অভিভাবক পোর্টাল|বেসিক মার্কশিট ও হোমওয়ার্ক', 1)`).run();
-      await db.prepare(`UPDATE plans SET name_en='Lite / Maktab', name_bn='লাইট / মক্তব (Lite)', price_monthly=499, price_yearly=4990, max_students=150, max_teachers=15, sort_order=1, features_en='Up to 150 Students & 15 Teachers|QR Attendance & Absent WhatsApp Alerts|Fees, Due List & Orphan/Lillah Waiver|30-Para Hifz & 3-Day Sabak Tracker|Donations + Annual PDF & Parent Portal|Basic Marksheets & Homework', features_bn='সর্বোচ্চ ১৫০ শিক্ষার্থী ও ১৫ শিক্ষক|QR হাজিরা ও অনুপস্থিত WhatsApp অ্যালার্ট|ফি, বকেয়া তালিকা ও এতিম/বৃত্তি মওকুফ|৩০-পারা হিফজ ও ৩-দিন সবক অ্যালার্ট|অনুদান + বার্ষিক PDF ও অভিভাবক পোর্টাল|বেসিক মার্কশিট ও হোমওয়ার্ক' WHERE code='mini'`).run();
-      await db.prepare(`UPDATE plans SET name_en='Starter', name_bn='স্টার্টার (Starter)', price_monthly=1000, price_yearly=10000, max_students=400, max_teachers=40, sort_order=2, features_en='Everything in Lite + 400 Students & 40 Teachers|CR80 ID Cards & A5 Admit Cards|NCTB 4th Subject Bonus GPA Marksheets|Role-Based Separate Digital Signatures|1-Click Bulk Monthly Fee Generator|Exam Result WhatsApp Broadcast & TC/Cert', features_bn='Lite-এর সব + ৪০০ শিক্ষার্থী ও ৪০ শিক্ষক|CR80 আইডি কার্ড ও A5 অ্যাডমিট কার্ড|NCTB ৪র্থ বিষয় বোনাস GPA মার্কশিট|কাগজপত্রভিত্তিক আলাদা ডিজিটাল স্বাক্ষর|১-ক্লিকে মাসিক ফি বিল জেনারেটর|রেজাল্ট WhatsApp ব্রডকাস্ট ও TC/প্রশংসাপত্র' WHERE code='starter'`).run();
-      await db.prepare(`UPDATE plans SET name_en='Standard', name_bn='স্ট্যান্ডার্ড (Standard)', price_monthly=2500, price_yearly=25000, max_students=1000, max_teachers=100, sort_order=3, features_en='Everything in Starter + 1,000 Students & 100 Teachers|Accounting & Bulk Teacher Payroll|Online Admission & Guardian Portal|Board Reg Forms (Excel Auto-Builder + Photo Crop)|Principal Handover & Tenure History|SMS Gateway & Cloud Backup Snapshots', features_bn='Starter-এর সব + ১,০০০ শিক্ষার্থী ও ১০০ শিক্ষক|অ্যাকাউন্টিং ও বাল্ক শিক্ষক বেতন-বোনাস|অনলাইন ভর্তি ও অভিভাবক পোর্টাল|বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)|প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস|SMS গেটওয়ে ও ক্লাউড ব্যাকআপ স্ন্যাপশট' WHERE code='standard'`).run();
-      await db.prepare(`UPDATE plans SET name_en='Unlimited Pro', name_bn='আনলিমিটেড প্রো (Pro)', price_monthly=5000, price_yearly=50000, max_students=10000, max_teachers=500, sort_order=4, features_en='Everything in Standard + 10,000 Students & 500 Teachers|Multi-Branch Management (3 Branches Included)|Biometric / RFID Cloud-Push & QR Gate Kiosk|Custom Domain Support (Domain fee separate) & API Bridge|24/7 Priority WhatsApp & Phone Support', features_bn='Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (৩টি শাখা অন্তর্ভুক্ত)|বায়োমেট্রিক / RFID ক্লাউড-পুশ ও QR কিয়স্ক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট' WHERE code='enterprise'`).run();
-      await db.prepare(`UPDATE addon_catalog SET name_en='Multi-Branch (+3 Extra Branches)', name_bn='মাল্টি-ব্রাঞ্চ (+৩টি অতিরিক্ত শাখা)', description_en='Add +3 extra campus branches with isolated accounts, shared org quota, and 1-click branch switching (available on Standard & Pro).', description_bn='আলাদা +৩টি ক্যাম্পাস/শাখা, শেয়ার্ড কোটা এবং ১ ক্লিকে সব শাখায় সুইচ করার সুবিধা (Standard ও Pro-তে চালু)।' WHERE feature_key='multi_branch'`).run();
+      const plansV183Done = await db.prepare("SELECT value FROM settings WHERE key = 'plans_v183_synced'").first();
+      if (!plansV183Done) {
+        await db.prepare(`UPDATE plans SET name_en='Lite / Maktab', name_bn='লাইট / মক্তব (Lite)', price_monthly=499, price_yearly=4990, max_students=150, max_teachers=15, sort_order=1, features_en='Up to 150 Students & 15 Teachers|QR Attendance & Absent WhatsApp Alerts|Fees, Due List & Orphan/Lillah Waiver|30-Para Hifz & 3-Day Sabak Tracker|Donations + Annual PDF & Parent Portal|Basic Marksheets & Homework', features_bn='সর্বোচ্চ ১৫০ শিক্ষার্থী ও ১৫ শিক্ষক|QR হাজিরা ও অনুপস্থিত WhatsApp অ্যালার্ট|ফি, বকেয়া তালিকা ও এতিম/বৃত্তি মওকুফ|৩০-পারা হিফজ ও ৩-দিন সবক অ্যালার্ট|অনুদান + বার্ষিক PDF ও অভিভাবক পোর্টাল|বেসিক মার্কশিট ও হোমওয়ার্ক' WHERE code='mini'`).run();
+        await db.prepare(`UPDATE plans SET name_en='Starter', name_bn='স্টার্টার (Starter)', price_monthly=1000, price_yearly=10000, max_students=400, max_teachers=40, sort_order=2, features_en='Everything in Lite + 400 Students & 40 Teachers|CR80 ID Cards & A5 Admit Cards|NCTB 4th Subject Bonus GPA Marksheets|Role-Based Separate Digital Signatures|1-Click Bulk Monthly Fee Generator|Exam Result WhatsApp Broadcast & TC/Cert', features_bn='Lite-এর সব + ৪০০ শিক্ষার্থী ও ৪০ শিক্ষক|CR80 আইডি কার্ড ও A5 অ্যাডমিট কার্ড|NCTB ৪র্থ বিষয় বোনাস GPA মার্কশিট|কাগজপত্রভিত্তিক আলাদা ডিজিটাল স্বাক্ষর|১-ক্লিকে মাসিক ফি বিল জেনারেটর|রেজাল্ট WhatsApp ব্রডকাস্ট ও TC/প্রশংসাপত্র' WHERE code='starter'`).run();
+        await db.prepare(`UPDATE plans SET name_en='Standard', name_bn='স্ট্যান্ডার্ড (Standard)', price_monthly=2500, price_yearly=25000, max_students=1000, max_teachers=100, sort_order=3, features_en='Everything in Starter + 1,000 Students & 100 Teachers|Accounting & Bulk Teacher Payroll|Online Admission & Guardian Portal|Board Reg Forms (Excel Auto-Builder + Photo Crop)|Principal Handover & Tenure History|SMS Gateway & Cloud Backup Snapshots', features_bn='Starter-এর সব + ১,০০০ শিক্ষার্থী ও ১০০ শিক্ষক|অ্যাকাউন্টিং ও বাল্ক শিক্ষক বেতন-বোনাস|অনলাইন ভর্তি ও অভিভাবক পোর্টাল|বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)|প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস|SMS গেটওয়ে ও ক্লাউড ব্যাকআপ স্ন্যাপশট' WHERE code='standard'`).run();
+        await db.prepare(`UPDATE plans SET name_en='Unlimited Pro', name_bn='আনলিমিটেড প্রো (Pro)', price_monthly=5000, price_yearly=50000, max_students=10000, max_teachers=500, sort_order=4, features_en='Everything in Standard + 10,000 Students & 500 Teachers|Multi-Branch Management (3 Branches Included)|Biometric / RFID Cloud-Push & QR Gate Kiosk|Custom Domain Support (Domain fee separate) & API Bridge|24/7 Priority WhatsApp & Phone Support', features_bn='Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (৩টি শাখা অন্তর্ভুক্ত)|বায়োমেট্রিক / RFID ক্লাউড-পুশ ও QR কিয়স্ক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট' WHERE code='enterprise'`).run();
+        await db.prepare(`UPDATE addon_catalog SET name_en='Multi-Branch (+3 Extra Branches)', name_bn='মাল্টি-ব্রাঞ্চ (+৩টি অতিরিক্ত শাখা)', description_en='Add +3 extra campus branches with isolated accounts, shared org quota, and 1-click branch switching (available on Standard & Pro).', description_bn='আলাদা +৩টি ক্যাম্পাস/শাখা, শেয়ার্ড কোটা এবং ১ ক্লিকে সব শাখায় সুইচ করার সুবিধা (Standard ও Pro-তে চালু)।' WHERE feature_key='multi_branch'`).run();
+        await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('plans_v183_synced', '1')").run();
+      }
     }
     await db.prepare(`INSERT OR IGNORE INTO addon_catalog (feature_key, name_en, name_bn, description_en, description_bn, category, billing_type, price_bdt, quota_students, quota_teachers, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind('custom_forms', 'Custom Student Data & Board Reg Forms', 'কাস্টম স্টুডেন্ট ফর্ম (SSC/HSC/Alim/Fazil রেজিঃ)', 'Build custom forms to collect SSC, HSC, Alim, Fazil registration data & photos from students with CSV export & A4 PDF.', 'SSC, HSC, Alim, Fazil রেজিস্ট্রেশন বা যেকোনো প্রয়োজনে শিক্ষার্থীদের থেকে কাস্টম তথ্য ও ছবি সংগ্রহ, CSV এক্সপোর্ট ও A4 প্রিন্ট।', 'academic', 'monthly', 400, 0, 0, 9).run();
@@ -870,6 +874,7 @@ async function ensureDbInitialized(db, env = {}) {
   const existingPlans = await db.prepare('SELECT COUNT(*) as c FROM plans').first();
   if (!existingPlans || existingPlans.c === 0) {
     await seedInitialData(db, env);
+    try { await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('plans_v183_synced', '1')").run(); } catch {}
   }
   try {
     // Legacy plans_v86_synced removed in v183 so new 4-tier quotas stay intact.
@@ -1061,6 +1066,7 @@ async function getAuthUser(request, env) {
 async function runAutomaticSnapshot(db, env = {}) {
   await ensureDbInitialized(db, env);
   const tableRows = {};
+  const failedTables = [];
   const tableNames = (await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").all()).results.map(x => x.name);
   let totalRows = 0;
   for (const table of tableNames) {
@@ -1072,28 +1078,31 @@ async function runAutomaticSnapshot(db, env = {}) {
       let offset = 0;
       while (true) {
         const page = (await db.prepare(`SELECT * FROM "${table}" LIMIT 500 OFFSET ?`).bind(offset).all()).results || [];
-      const safePage = page.map(row => {
-        if (table === 'users') return { ...row, totp_secret: '', totp_backup_codes: '' };
-        if (table === 'institutes') return { ...row, sms_api_key: '' };
-        if (table === 'settings' && /token|secret|passwd|password|webhook|api_key|api_url/i.test(String(row.key || ''))) {
-          return { ...row, value: '[REDACTED_IN_BACKUP]' };
-        }
-        return row;
-      });
+        const safePage = page.map(row => {
+          if (table === 'users') return { ...row, totp_secret: '', totp_backup_codes: '' };
+          if (table === 'institutes') return { ...row, sms_api_key: '' };
+          if (table === 'settings' && /token|secret|passwd|password|webhook|api_key|api_url/i.test(String(row.key || ''))) {
+            return { ...row, value: '[REDACTED_IN_BACKUP]' };
+          }
+          return row;
+        });
         rows.push(...safePage);
         totalRows += page.length;
         if (page.length < 500) break;
         offset += 500;
       }
       tableRows[table] = rows;
-    } catch { continue; }
+    } catch (err) {
+      failedTables.push(`${table} (${String(err?.message || err).slice(0, 80)})`);
+    }
   }
   const institutes = tableRows.institutes || [];
   const studentsCount = (tableRows.students || []).length;
   const teachersCount = (tableRows.teachers || []).length;
   const feesTotal = (tableRows.fees || []).reduce((sum, row) => sum + Number(row.paid_amount || 0), 0);
-  const summary = `Institutes: ${institutes.length} | Students: ${studentsCount} | Teachers: ${teachersCount} | Fees Paid: BDT ${feesTotal} | Tables: ${Object.keys(tableRows).length} | Rows: ${totalRows}`;
-  const snapshot = { format: 'Institute360-D1-Snapshot', version: 2, backed_up_at: new Date().toISOString(), summary, tables: tableRows };
+  const incompleteSuffix = failedTables.length > 0 ? ` | INCOMPLETE (Failed Tables: ${failedTables.join(', ')})` : '';
+  const summary = `Institutes: ${institutes.length} | Students: ${studentsCount} | Teachers: ${teachersCount} | Fees Paid: BDT ${feesTotal} | Tables: ${Object.keys(tableRows).length} | Rows: ${totalRows}${incompleteSuffix}`;
+  const snapshot = { format: 'Institute360-D1-Snapshot', version: 2, backed_up_at: new Date().toISOString(), incomplete: failedTables.length > 0, failed_tables: failedTables, summary, tables: tableRows };
   const packed = await gzipJson(snapshot);
   const stored = await persistBackupPayload(env, packed);
   await db.prepare('INSERT INTO auto_backups (backup_date, summary_text, payload_json) VALUES (?, ?, ?)').bind(todayISO(), summary, JSON.stringify(stored)).run();
@@ -1124,7 +1133,12 @@ async function runAutomaticSnapshot(db, env = {}) {
   if (env.DEMO_LOGIN_ENABLED === 'true') {
     try { await seedRichDemoData(db); } catch {}
   }
-  return { backup_date: todayISO(), summary: `${summary} | Auto-Expired: ${expiredCount}`, expired_count: expiredCount, backed_up_tables: Object.keys(tableRows).length, backed_up_rows: totalRows };
+  if (failedTables.length > 0) {
+    const failMsg = `Incomplete backup snapshot — skipped ${failedTables.length} table(s): ${failedTables.join('; ')}`.slice(0, 500);
+    try { await db.prepare("INSERT INTO error_logs (path, method, message) VALUES ('/cron/backup', 'CRON', ?)").bind(failMsg).run(); } catch {}
+    try { await sendOwnerAlert(db, 'WARNING: Incomplete Nightly Backup', `${failMsg}\nBacked up tables: ${Object.keys(tableRows).length} | Rows: ${totalRows}`); } catch {}
+  }
+  return { backup_date: todayISO(), summary: `${summary} | Auto-Expired: ${expiredCount}`, incomplete: failedTables.length > 0, failed_tables: failedTables, expired_count: expiredCount, backed_up_tables: Object.keys(tableRows).length, backed_up_rows: totalRows };
 }
 
 export default {
@@ -3878,7 +3892,7 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     const extraBranchPacks = activeAddons.filter(a => a.feature_key === 'multi_branch').length;
     const maxBranches = pCode === 'enterprise' ? Math.min(20, 3 + extraBranchPacks * 3) : (hasBranchAddon ? extraBranchPacks * 3 : 1);
     if (user.role !== 'superadmin' && existingBranches >= maxBranches) {
-      return jsonRes({ error: `Branch limit (${maxBranches}) reached for your current plan. Upgrade to Unlimited Pro for up to 20 branches.`, upgrade_required: true }, 403);
+      return jsonRes({ error: `Additional branch limit (${maxBranches} extra branches beyond Main Campus) reached for your current plan. Upgrade to Unlimited Pro or add the Multi-Branch add-on to expand.`, upgrade_required: true }, 403);
     }
     const rawSlug = String(b.branch_slug || b.branch_name || '').trim();
     const cleanSlug = rawSlug.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 22);
