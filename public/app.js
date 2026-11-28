@@ -4282,7 +4282,7 @@
                   <div style="display:flex;gap:5px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
                     <button class="btn btn-primary btn-sm" onclick="selectCustomForm(${f.id})">${state.lang==='bn'?'তথ্য দেখুন':'View Data'}</button>
                     <button class="btn btn-outline btn-sm" onclick="copyText('${esc(fUrl)}','Form link copied!')">${ico('copy')} Link</button>
-                    <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="shareCustomFormWa('${esc(f.form_code)}','${esc(f.title)}')">${ico('phone')} WA</button>
+                    <button class="btn btn-sm" style="background:#16A34A;color:#fff;" onclick="shareCustomFormWa('${esc(f.form_code)}')">${ico('phone')} WA</button>
                     <button class="btn btn-outline btn-sm" onclick="printCustomFormQrPoster(${f.id})">${ico('print')} QR Poster</button>
                     <button class="btn btn-outline btn-sm" onclick="openCustomFormModal(${f.id})">Edit</button>
                     <button class="btn btn-outline btn-sm" onclick="toggleCustomForm(${f.id},'toggle')">${Number(f.is_active)===1?'Close':'Reopen'}</button>
@@ -10826,6 +10826,7 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
     }
 
     function shareCustomFormWa(code, title) {
+      if (!title) title = (state.tenant?.customForms || []).find(x => x.form_code === code)?.title || 'Registration Form';
       const link = `${window.location.origin}/form/${encodeURIComponent(code)}`;
       const instName = state.tenant?.institute?.name_bn || state.tenant?.institute?.name_en || '';
       const msg = `${instName}\n${title}\n\nঅনুগ্রহ করে নিচের লিংকে ক্লিক করে আপনার সঠিক তথ্য জমা দিন:\n${link}`;
