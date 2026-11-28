@@ -437,18 +437,25 @@ function isDomainAllowed(allowedDomainsStr, originOrReferer) {
 
 async function checkLicenseActive(db, inst) {
   if (!inst) return { ok: false, reason: 'Institute not found' };
-  if (inst.status === 'suspended' || inst.status === 'expired') {
-    return { ok: false, reason: 'Subscription inactive or suspended by Institute360.' };
-  }
-  if (inst.subscription_end && inst.subscription_end < todayISO() && inst.status !== 'trial') {
-    return { ok: false, reason: 'Subscription expired. Please renew on Institute360.' };
+  if (inst.status === 'suspended') {
+    return { ok: false, reason: 'Institute is suspended by Institute360.' };
   }
   if (Number(inst.integration_enabled) === 0) {
     return { ok: false, reason: 'External server integration disabled by Institute360 Administrator.' };
   }
-  const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(inst.plan_id || 1)).first();
+  const rootId = Number(inst.parent_institute_id || inst.id);
+  const billingInst = (inst.parent_institute_id && rootId)
+    ? ((await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(rootId).first()) || inst)
+    : inst;
+  if (billingInst.status === 'suspended' || billingInst.status === 'expired') {
+    return { ok: false, reason: 'Subscription inactive or suspended by Institute360.' };
+  }
+  if (billingInst.subscription_end && billingInst.subscription_end < todayISO() && billingInst.status !== 'trial') {
+    return { ok: false, reason: 'Subscription expired. Please renew on Institute360.' };
+  }
+  const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(billingInst.plan_id || 1)).first();
   const planCode = String(plan?.code || 'starter').toLowerCase();
-  if (inst.status !== 'trial' && planCode !== 'enterprise') {
+  if (billingInst.status !== 'trial' && planCode !== 'enterprise') {
     return { ok: false, reason: 'API Integration requires Unlimited Pro plan. Please upgrade your subscription.' };
   }
   return { ok: true };
@@ -1044,9 +1051,10 @@ async function getAuthUser(request, env) {
   user.home_institute_id = user.institute_id;
   if (user.role === 'admin' && payload.active_inst_id && Number(payload.active_inst_id) !== Number(user.institute_id)) {
     const homeInst = await env.DB.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(user.institute_id).first();
-    const rootId = Number(homeInst?.parent_institute_id || user.institute_id);
-    const validBranch = await env.DB.prepare('SELECT id FROM institutes WHERE id = ? AND (id = ? OR parent_institute_id = ?)').bind(Number(payload.active_inst_id), rootId, rootId).first();
-    if (validBranch) user.institute_id = validBranch.id;
+    if (homeInst && !homeInst.parent_institute_id) {
+      const validBranch = await env.DB.prepare("SELECT id FROM institutes WHERE id = ? AND (id = ? OR parent_institute_id = ?) AND status != 'suspended'").bind(Number(payload.active_inst_id), homeInst.id, homeInst.id).first();
+      if (validBranch) user.institute_id = validBranch.id;
+    }
   }
   user._viaCookie = viaCookie;
   return user;
@@ -1491,16 +1499,20 @@ async function isDuplicateTrxId(db, trxId) {
 async function applyPaymentSideEffectsOnce(db, paymentRow) {
   if (!paymentRow || Number(paymentRow.subscription_applied || 0) === 1 || paymentRow.status !== 'paid') return false;
   if (paymentRow.payment_category === 'subscription' && paymentRow.institute_id) {
-    const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(paymentRow.institute_id).first();
-    if (!inst) return false;
+    const rawInst = await db.prepare('SELECT id, parent_institute_id, subscription_end FROM institutes WHERE id = ?').bind(paymentRow.institute_id).first();
+    if (!rawInst) return false;
+    const rootId = Number(rawInst.parent_institute_id || rawInst.id);
+    const rootInst = (rawInst.parent_institute_id && rootId)
+      ? ((await db.prepare('SELECT id, subscription_end FROM institutes WHERE id = ?').bind(rootId).first()) || rawInst)
+      : rawInst;
     const days = paymentRow.billing_cycle === 'yearly' ? 365 : 30;
-    const base = inst.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
+    const base = rootInst.subscription_end && rootInst.subscription_end > todayISO() ? rootInst.subscription_end : todayISO();
     const newEnd = addDaysISO(base, days);
-    // D1 batch runs atomically: only the first concurrent caller can claim and extend this payment.
+    // D1 batch runs atomically: extends Root + all non-suspended branches together.
     const results = await db.batch([
-      db.prepare(`UPDATE institutes SET status = 'active', plan_id = ?, billing_cycle = ?, subscription_end = ?
-        WHERE id = ? AND EXISTS (SELECT 1 FROM payments WHERE id = ? AND subscription_applied = 0 AND status = 'paid')`)
-        .bind(paymentRow.plan_id || 1, paymentRow.billing_cycle || 'monthly', newEnd, paymentRow.institute_id, paymentRow.id),
+      db.prepare(`UPDATE institutes SET status = CASE WHEN status = 'suspended' THEN 'suspended' ELSE 'active' END, plan_id = ?, billing_cycle = ?, subscription_end = ?
+        WHERE (id = ? OR parent_institute_id = ?) AND EXISTS (SELECT 1 FROM payments WHERE id = ? AND subscription_applied = 0 AND status = 'paid')`)
+        .bind(paymentRow.plan_id || 1, paymentRow.billing_cycle || 'monthly', newEnd, rootId, rootId, paymentRow.id),
       db.prepare("UPDATE payments SET subscription_applied = 1 WHERE id = ? AND subscription_applied = 0 AND status = 'paid'")
         .bind(paymentRow.id)
     ]);
@@ -2838,15 +2850,19 @@ async function handleApi(request, env, url, path) {
       } else if (b.action === 'status') {
         await db.prepare('UPDATE institutes SET status = ? WHERE id = ?').bind(String(b.status), id).run();
       } else if (b.action === 'extend') {
-        const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(id).first();
-        const base = inst?.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
+        const inst = await db.prepare('SELECT id, parent_institute_id, subscription_end FROM institutes WHERE id = ?').bind(id).first();
+        const rootId = Number(inst?.parent_institute_id || id);
+        const rootRow = (inst?.parent_institute_id) ? ((await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(rootId).first()) || inst) : inst;
+        const base = rootRow?.subscription_end && rootRow.subscription_end > todayISO() ? rootRow.subscription_end : todayISO();
         const nextEnd = addDaysISO(base, Number(b.days) || 30);
-        await db.prepare('UPDATE institutes SET status = "active", subscription_end = ? WHERE id = ?').bind(nextEnd, id).run();
+        await db.prepare("UPDATE institutes SET status = CASE WHEN status = 'suspended' THEN 'suspended' ELSE 'active' END, subscription_end = ? WHERE id = ? OR parent_institute_id = ?").bind(nextEnd, rootId, rootId).run();
         return jsonRes({ ok: true, subscription_end: nextEnd });
       } else if (b.action === 'set_expiry') {
         const dt = String(b.subscription_end || '').trim();
         if (!dt) return jsonRes({ error: 'Valid expiry date required.' }, 400);
-        await db.prepare('UPDATE institutes SET subscription_end = ? WHERE id = ?').bind(dt, id).run();
+        const inst = await db.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(id).first();
+        const rootId = Number(inst?.parent_institute_id || id);
+        await db.prepare('UPDATE institutes SET subscription_end = ? WHERE id = ? OR parent_institute_id = ?').bind(dt, rootId, rootId).run();
         return jsonRes({ ok: true, subscription_end: dt });
       } else if (b.action === 'toggle_integration') {
         await db.prepare('UPDATE institutes SET integration_enabled = CASE WHEN integration_enabled = 1 THEN 0 ELSE 1 END WHERE id = ?').bind(id).run();
@@ -3577,8 +3593,11 @@ async function handleApi(request, env, url, path) {
       ? ((await db.prepare('SELECT * FROM custom_form_submissions WHERE institute_id = ? ORDER BY id DESC LIMIT 500').bind(instId).all()).results || [])
       : [];
     const principalHistory = (await db.prepare('SELECT * FROM principal_history WHERE institute_id = ? ORDER BY id DESC LIMIT 30').bind(instId).all()).results || [];
+    const homeInstId = Number(user.home_institute_id || user.institute_id || instId);
+    const homeInstMeta = await db.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(homeInstId).first();
+    const isRootAdmin = user.role === 'admin' && homeInstMeta && !homeInstMeta.parent_institute_id;
     const rootInstId = Number(institute?.parent_institute_id || instId);
-    const branches = user.role === 'admin'
+    const branches = isRootAdmin
       ? ((await db.prepare(`SELECT i.id, i.code, i.name_en, i.name_bn, i.branch_name, i.address, i.phone, i.status, i.parent_institute_id,
           (SELECT COUNT(*) FROM students s WHERE s.institute_id = i.id AND s.status = 'active') as student_count,
           (SELECT COUNT(*) FROM teachers t WHERE t.institute_id = i.id AND t.status = 'active') as teacher_count,
@@ -3838,6 +3857,11 @@ Message: ${msg.slice(0, 200)}`); } catch {}
   // --- v166: MULTI-BRANCH CREATION & 1-CLICK BRANCH SWITCHER ---
   if (path === '/api/tenant/branches' && method === 'POST') {
     if (!['admin', 'superadmin'].includes(user.role)) return jsonRes({ error: 'Admin access required.' }, 403);
+    const homeCheckId = Number(user.home_institute_id || user.institute_id);
+    const homeCheck = await db.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(homeCheckId).first();
+    if (user.role === 'admin' && homeCheck?.parent_institute_id) {
+      return jsonRes({ error: 'Only the Main Campus Admin can create new branches.' }, 403);
+    }
     const b = await request.json();
     const rootInstId = Number(inst.parent_institute_id || inst.id);
     const rootInst = await db.prepare('SELECT * FROM institutes WHERE id = ?').bind(rootInstId).first();
@@ -3851,7 +3875,11 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     }
     const branchName = String(b.branch_name || '').trim().slice(0, 100);
     if (branchName.length < 2) return jsonRes({ error: 'Branch name is required (e.g. Uttara Branch).' }, 400);
-    const existingBranches = (await db.prepare('SELECT COUNT(*) as c FROM institutes WHERE parent_institute_id = ?').bind(rootInstId).first())?.c || 0;
+    const existingBranches = Number((await db.prepare('SELECT COUNT(*) as c FROM institutes WHERE parent_institute_id = ?').bind(rootInstId).first())?.c || 0);
+    const maxBranches = pCode === 'enterprise' ? 20 : (hasBranchAddon ? 5 : 1);
+    if (user.role !== 'superadmin' && existingBranches >= maxBranches) {
+      return jsonRes({ error: `Branch limit (${maxBranches}) reached for your current plan. Upgrade to Unlimited Pro for up to 20 branches.`, upgrade_required: true }, 403);
+    }
     const rawSlug = String(b.branch_slug || b.branch_name || '').trim();
     const cleanSlug = rawSlug.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 22);
     let candidateCode = `${rootInst.code}-${cleanSlug || ('B' + (Number(existingBranches) + 2))}`;
@@ -3873,8 +3901,8 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     }
     const validBranchTypes = ['school', 'college', 'combined', 'alia', 'qawmi', 'alia_qawmi'];
     const branchType = validBranchTypes.includes(String(b.type || '')) ? String(b.type) : rootInst.type;
-    const brIns = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, branch_name, parent_institute_id, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', ?)`)
-      .bind(branchCode, nameEn, nameBn, branchName, rootInstId, branchType, rootInst.eiin || '', String(b.phone || rootInst.phone || '').trim().slice(0, 30), brEmail || rootInst.email || '', String(b.address || rootInst.address || '').trim().slice(0, 240), rootInst.division || 'Chattogram', String(b.principal_name || rootInst.principal_name || '').trim().slice(0, 100), String(b.principal_title || rootInst.principal_title || 'Branch In-Charge').trim().slice(0, 80), rootInst.plan_id, rootInst.billing_cycle, rootInst.status, rootInst.subscription_start, rootInst.subscription_end, genApiKey(), rootInst.integration_enabled).run();
+    const brIns = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, branch_name, parent_institute_id, type, eiin, phone, email, address, division, logo_data, signature_data, document_signatures, fee_payment_info, fee_payment_methods, fee_payment_mode, fee_charge_percent, sms_provider, sms_sender_id, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', ?)`)
+      .bind(branchCode, nameEn, nameBn, branchName, rootInstId, branchType, rootInst.eiin || '', String(b.phone || rootInst.phone || '').trim().slice(0, 30), brEmail || rootInst.email || '', String(b.address || rootInst.address || '').trim().slice(0, 240), rootInst.division || 'Chattogram', rootInst.logo_data || '', rootInst.signature_data || '', rootInst.document_signatures || '{}', rootInst.fee_payment_info || '', rootInst.fee_payment_methods || 'bKash,Nagad,Rocket,Bank', rootInst.fee_payment_mode || 'manual', Number(rootInst.fee_charge_percent ?? 1.5), rootInst.sms_provider || 'bulksmsbd', rootInst.sms_sender_id || '', String(b.principal_name || rootInst.principal_name || '').trim().slice(0, 100), String(b.principal_title || rootInst.principal_title || 'Branch In-Charge').trim().slice(0, 80), rootInst.plan_id, rootInst.billing_cycle, rootInst.status, rootInst.subscription_start, rootInst.subscription_end, genApiKey(), rootInst.integration_enabled).run();
     const newBranchId = brIns.meta?.last_row_id;
     if (brEmail && newBranchId) {
       const ph = await hashPassword(brPass);
@@ -3892,11 +3920,14 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     if (!targetId) return jsonRes({ error: 'Target branch ID required.' }, 400);
     const homeId = Number(user.home_institute_id || user.institute_id);
     const homeInst = await db.prepare('SELECT id, parent_institute_id FROM institutes WHERE id = ?').bind(homeId).first();
-    const rootId = Number(homeInst?.parent_institute_id || homeId);
-    const targetInst = await db.prepare('SELECT * FROM institutes WHERE id = ? AND (id = ? OR parent_institute_id = ?)').bind(targetId, rootId, rootId).first();
+    if (!homeInst || homeInst.parent_institute_id) {
+      return jsonRes({ error: 'Only the Main Campus Admin can switch between branches.' }, 403);
+    }
+    const targetInst = await db.prepare('SELECT id, code, name_en, name_bn, branch_name, type, status FROM institutes WHERE id = ? AND (id = ? OR parent_institute_id = ?)').bind(targetId, homeInst.id, homeInst.id).first();
     if (!targetInst) return jsonRes({ error: 'You do not have access to switch to this branch.' }, 403);
+    if (targetInst.status === 'suspended') return jsonRes({ error: 'This branch is currently suspended.' }, 403);
     const isHttps = url.protocol === 'https:';
-    const newTok = await signToken({ uid: user.id, role: user.role, email: user.email, institute_id: user.home_institute_id || user.institute_id, active_inst_id: targetInst.id }, env.JWT_SECRET);
+    const newTok = await signToken({ uid: user.id, role: user.role, email: user.email, institute_id: homeInst.id, active_inst_id: targetInst.id }, env.JWT_SECRET);
     const newCsrf = crypto.randomUUID().replace(/-/g, '');
     await logAudit(db, user.email, user.role, 'BRANCH_SWITCHED', `Switched to INST #${targetInst.id} (${targetInst.code})`, request);
     return jsonRes({ ok: true, csrf_token: newCsrf, institute: targetInst }, 200, makeSessionCookies(newTok, newCsrf, isHttps));
