@@ -202,6 +202,17 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
+function timingSafeEqualStr(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  const maxLen = Math.max(sa.length, sb.length);
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (sa.charCodeAt(i) || 0) ^ (sb.charCodeAt(i) || 0);
+  }
+  return diff === 0 && sa.length > 0;
+}
+
 async function sha256Hex(str) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -2441,9 +2452,11 @@ async function handleApi(request, env, url, path) {
     const category = b.payment_category === 'student_fee' ? 'student_fee' : 'subscription';
     let baseAmt = 0;
     let planId = null;
+    let plan = null;
+    let noteStr = String(b.note || '').trim();
     const cycle = b.billing_cycle === 'yearly' ? 'yearly' : 'monthly';
     if (category === 'subscription') {
-      const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id || 1)).first();
+      plan = await db.prepare('SELECT * FROM plans WHERE id = ?').bind(Number(b.plan_id || 1)).first();
       if (!plan) return jsonRes({ error: 'Selected plan not found.' }, 404);
       planId = plan.id;
       baseAmt = cycle === 'yearly' ? Number(plan.price_yearly) : Number(plan.price_monthly);
@@ -2462,7 +2475,7 @@ async function handleApi(request, env, url, path) {
     const calc = calcOnlinePayment(baseAmt, pct);
     const pRef = `PAY-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
     const res = await db.prepare(`INSERT INTO payments (payment_ref, institute_id, user_id, student_id, payment_category, plan_id, billing_cycle, base_amount, charge_percent, charge_amount, total_amount, method, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
-      .bind(pRef, user.institute_id || Number(b.institute_id) || null, user.id, b.student_id ? Number(b.student_id) : null, category, planId, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), String(b.note || '')).run();
+      .bind(pRef, user.institute_id || Number(b.institute_id) || null, user.id, b.student_id ? Number(b.student_id) : null, category, planId, cycle, calc.base_amount, calc.charge_percent, calc.charge_amount, calc.total_amount, String(b.method || 'bKash'), noteStr).run();
     let gateway_url = null;
     if (env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_STORE_PASS) {
       const apiBase = env.SSLCOMMERZ_SANDBOX === '1' ? 'https://sandbox.sslcommerz.com' : 'https://securepay.sslcommerz.com';
@@ -2481,7 +2494,7 @@ async function handleApi(request, env, url, path) {
         product_profile: 'non-physical-goods',
         cus_name: user.name || 'Customer',
         cus_email: user.email || 'billing@institute360.com',
-        cus_phone: user.phone || '01935149079',
+        cus_phone: user.phone || ((await db.prepare("SELECT value FROM settings WHERE key = 'support_whatsapp'").first())?.value || '01700000000'),
         cus_add1: 'Bangladesh',
         cus_city: 'Chattogram',
         cus_country: 'Bangladesh',
@@ -2536,8 +2549,9 @@ async function handleApi(request, env, url, path) {
     if (!pmt) return jsonRes({ error: 'Payment not found.' }, 404);
     if (user.role !== 'superadmin' && Number(pmt.institute_id) !== Number(user.institute_id)) return jsonRes({ error: 'Forbidden' }, 403);
     if (pmt.status === 'paid') return jsonRes({ ok: true, already_paid: true, payment: pmt });
-    const gwSecret = env.PAYMENT_GATEWAY_SECRET || '';
-    if (!gwSecret || String(b.gateway_token || '') !== gwSecret) {
+    const gwSecret = String(env.PAYMENT_GATEWAY_SECRET || '').trim();
+    const providedGwTok = String(request.headers.get('X-Gateway-Token') || b.gateway_token || '').trim();
+    if (!gwSecret || !timingSafeEqualStr(providedGwTok, gwSecret)) {
       return jsonRes({ error: 'Backend gateway verification failed. Use manual submission for Admin review.' }, 403);
     }
     if (trx && (!pmt.trx_id || pmt.trx_id.toLowerCase() !== trx.toLowerCase())) {
@@ -4573,8 +4587,10 @@ Message: ${msg.slice(0, 200)}`); } catch {}
         restored[entry.table] = (restored[entry.table] || 0) + Number(results?.[index]?.meta?.changes || 0);
       });
     }
-    await logAudit(db, user.email, user.role, 'TENANT_BACKUP_RESTORED', `Rows attempted:${attempted}; ${JSON.stringify(restored)}`, request);
-    return jsonRes({ ok: true, restored, attempted });
+    const inserted = Object.values(restored).reduce((sum, n) => sum + Number(n || 0), 0);
+    const skipped = Math.max(0, attempted - inserted);
+    await logAudit(db, user.email, user.role, 'TENANT_BACKUP_RESTORED', `Attempted:${attempted}, Inserted:${inserted}, Skipped:${skipped}; ${JSON.stringify(restored)}`, request);
+    return jsonRes({ ok: true, restored, attempted, inserted, skipped });
   }
 
   if (path === '/api/tenant/export-backup' && method === 'GET') {
@@ -4593,6 +4609,8 @@ Message: ${msg.slice(0, 200)}`); } catch {}
   }
   if (path === '/api/tenant/payroll/bulk-generate' && method === 'POST') {
     if (user.role !== 'admin' && user.role !== 'accountant' && user.role !== 'superadmin') return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
+    const pg = await checkPlanFeature(db, inst, 'payroll', user.role);
+    if (!pg.ok) return jsonRes({ error: pg.error, upgrade_required: true }, 403);
     const b = await request.json();
     const monthLabel = String(b.month_label || '').trim();
     if (!monthLabel) return jsonRes({ error: 'Month / Bonus label is required.' }, 400);
@@ -4654,8 +4672,20 @@ Message: ${msg.slice(0, 200)}`); } catch {}
   }
   if (path === '/api/tenant/students/assign-room' && method === 'POST') {
     const b = await request.json();
+    const roomNo = String(b.room_no || '').trim();
+    const stuId = Number(b.student_id || 0);
+    if (!stuId) return jsonRes({ error: 'Student ID is required.' }, 400);
+    if (roomNo) {
+      const room = await db.prepare('SELECT capacity FROM boarding_rooms WHERE institute_id = ? AND room_no = ?').bind(instId, roomNo).first();
+      if (room && Number(room.capacity || 0) > 0) {
+        const occ = Number((await db.prepare('SELECT COUNT(*) as c FROM students WHERE institute_id = ? AND room_no = ? AND id != ? AND status = "active"').bind(instId, roomNo, stuId).first())?.c || 0);
+        if (occ >= Number(room.capacity)) {
+          return jsonRes({ error: `Room ${roomNo} is already at full capacity (${room.capacity} seats).` }, 409);
+        }
+      }
+    }
     await db.prepare('UPDATE students SET boarding_type = "residential", room_no = ? WHERE id = ? AND institute_id = ?')
-      .bind(String(b.room_no || ''), Number(b.student_id), instId).run();
+      .bind(roomNo, stuId, instId).run();
     return jsonRes({ ok: true });
   }
 
@@ -4680,9 +4710,12 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     if (!sg.ok) return jsonRes({ error: sg.error, upgrade_required: true }, 403);
     const b = await request.json();
     if (!inst?.sms_api_key) return jsonRes({ error: 'Configure SMS API Key in Branding & Subscription settings first.' }, 400);
+    if (!await consumeRateLimit(db, `sms-hr:${instId}`, 100, 3600) || !await consumeRateLimit(db, `sms-day:${instId}`, 300, 86400)) {
+      return jsonRes({ error: 'SMS rate limit reached (max 100/hour, 300/day per institute).' }, 429);
+    }
     const phone = String(b.phone || '').replace(/[^0-9]/g, '');
-    const msg = String(b.message || '').trim();
-    if (!phone || !msg) return jsonRes({ error: 'Phone and message required.' }, 400);
+    const msg = String(b.message || '').trim().slice(0, 640);
+    if (phone.length < 10 || phone.length > 15 || !msg) return jsonRes({ error: 'Valid phone number (10–15 digits) and message are required.' }, 400);
     let smsUrl = '';
     if (inst.sms_provider === 'greenweb') {
       smsUrl = `https://api.greenweb.com.bd/api.php?token=${encodeURIComponent(inst.sms_api_key)}&to=${encodeURIComponent(phone)}&message=${encodeURIComponent(msg)}`;
