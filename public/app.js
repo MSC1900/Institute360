@@ -457,15 +457,15 @@
           trial_days: '14'
         },
         plans: [
-          { id: 4, code: 'mini', name_en: 'Lite / Maktab', name_bn: 'লাইট / মক্তব (Lite)', price_monthly: 499, price_yearly: 4990, max_students: 150, max_teachers: 15, sort_order: 1, features_en: 'Up to 150 Students & 15 Teachers|QR Attendance & Absent WhatsApp Alerts|Fees, Due List & Orphan/Lillah Waiver|30-Para Hifz & 3-Day Sabak Tracker|Donations + Annual PDF & Parent Portal|Basic Marksheets & Homework', features_bn: 'সর্বোচ্চ ১৫০ শিক্ষার্থী ও ১৫ শিক্ষক|QR হাজিরা ও অনুপস্থিত WhatsApp অ্যালার্ট|ফি, বকেয়া তালিকা ও এতিম/বৃত্তি মওকুফ|৩০-পারা হিফজ ও ৩-দিন সবক অ্যালার্ট|অনুদান + বার্ষিক PDF ও অভিভাবক পোর্টাল|বেসিক মার্কশিট ও হোমওয়ার্ক', is_active: 1 },
-          { id: 1, code: 'starter', name_en: 'Starter', name_bn: 'স্টার্টার (Starter)', price_monthly: 1000, price_yearly: 10000, max_students: 400, max_teachers: 40, sort_order: 2, features_en: 'Everything in Lite + 400 Students & 40 Teachers|CR80 ID Cards & A5 Admit Cards|NCTB 4th Subject Bonus GPA Marksheets|Role-Based Separate Digital Signatures|1-Click Bulk Monthly Fee Generator|Exam Result WhatsApp Broadcast & TC/Cert', features_bn: 'Lite-এর সব + ৪০০ শিক্ষার্থী ও ৪০ শিক্ষক|CR80 আইডি কার্ড ও A5 অ্যাডমিট কার্ড|NCTB ৪র্থ বিষয় বোনাস GPA মার্কশিট|কাগজপত্রভিত্তিক আলাদা ডিজিটাল স্বাক্ষর|১-ক্লিকে মাসিক ফি বিল জেনারেটর|রেজাল্ট WhatsApp ব্রডকাস্ট ও TC/প্রশংসাপত্র', is_active: 1 },
-          { id: 2, code: 'standard', name_en: 'Standard', name_bn: 'স্ট্যান্ডার্ড (Standard)', price_monthly: 2500, price_yearly: 25000, max_students: 1000, max_teachers: 100, sort_order: 3, features_en: 'Everything in Starter + 1,000 Students & 100 Teachers|Accounting & Bulk Teacher Payroll|Online Admission & Guardian Portal|Board Reg Forms (Excel Auto-Builder + Photo Crop)|Principal Handover & Tenure History|SMS Gateway & Cloud Backup Snapshots', features_bn: 'Starter-এর সব + ১,০০০ শিক্ষার্থী ও ১০০ শিক্ষক|অ্যাকাউন্টিং ও বাল্ক শিক্ষক বেতন-বোনাস|অনলাইন ভর্তি ও অভিভাবক পোর্টাল|বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)|প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস|SMS গেটওয়ে ও ক্লাউড ব্যাকআপ স্ন্যাপশট', is_active: 1 },
-          { id: 3, code: 'enterprise', name_en: 'Unlimited Pro', name_bn: 'আনলিমিটেড প্রো (Pro)', price_monthly: 5000, price_yearly: 50000, max_students: 10000, max_teachers: 500, sort_order: 4, features_en: 'Everything in Standard + 10,000 Students & 500 Teachers|Multi-Branch Management (3 Branches Included)|Biometric / RFID Cloud-Push & QR Gate Kiosk|Custom Domain Support (Domain fee separate) & API Bridge|24/7 Priority WhatsApp & Phone Support', features_bn: 'Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (৩টি শাখা অন্তর্ভুক্ত)|বায়োমেট্রিক / RFID ক্লাউড-পুশ ও QR কিয়স্ক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট', is_active: 1 }
+          { id: 1, code: 'mini', name_en: 'Lite / Maktab', name_bn: 'লাইট / মক্তব (Lite)', price_monthly: 499, price_yearly: 4990, max_students: 150, max_teachers: 15, sort_order: 1, features_en: 'Up to 150 Students & 15 Teachers|QR Attendance & Absent WhatsApp Alerts|Fees, Due List & Orphan/Lillah Waiver|30-Para Hifz & 3-Day Sabak Tracker|Donations + Annual PDF & Parent Portal|Basic Marksheets & Homework', features_bn: 'সর্বোচ্চ ১৫০ শিক্ষার্থী ও ১৫ শিক্ষক|QR হাজিরা ও অনুপস্থিত WhatsApp অ্যালার্ট|ফি, বকেয়া তালিকা ও এতিম/বৃত্তি মওকুফ|৩০-পারা হিফজ ও ৩-দিন সবক অ্যালার্ট|অনুদান + বার্ষিক PDF ও অভিভাবক পোর্টাল|বেসিক মার্কশিট ও হোমওয়ার্ক', is_active: 1 },
+          { id: 2, code: 'starter', name_en: 'Starter', name_bn: 'স্টার্টার (Starter)', price_monthly: 1000, price_yearly: 10000, max_students: 400, max_teachers: 40, sort_order: 2, features_en: 'Everything in Lite + 400 Students & 40 Teachers|CR80 ID Cards & A5 Admit Cards|NCTB 4th Subject Bonus GPA Marksheets|Role-Based Separate Digital Signatures|1-Click Bulk Monthly Fee Generator|Exam Result WhatsApp Broadcast & TC/Cert', features_bn: 'Lite-এর সব + ৪০০ শিক্ষার্থী ও ৪০ শিক্ষক|CR80 আইডি কার্ড ও A5 অ্যাডমিট কার্ড|NCTB ৪র্থ বিষয় বোনাস GPA মার্কশিট|কাগজপত্রভিত্তিক আলাদা ডিজিটাল স্বাক্ষর|১-ক্লিকে মাসিক ফি বিল জেনারেটর|রেজাল্ট WhatsApp ব্রডকাস্ট ও TC/প্রশংসাপত্র', is_active: 1 },
+          { id: 3, code: 'standard', name_en: 'Standard', name_bn: 'স্ট্যান্ডার্ড (Standard)', price_monthly: 2500, price_yearly: 25000, max_students: 1000, max_teachers: 100, sort_order: 3, features_en: 'Everything in Starter + 1,000 Students & 100 Teachers|Accounting & Bulk Teacher Payroll|Online Admission & Guardian Portal|Board Reg Forms (Excel Auto-Builder + Photo Crop)|Principal Handover & Tenure History|SMS Gateway & Cloud Backup Snapshots', features_bn: 'Starter-এর সব + ১,০০০ শিক্ষার্থী ও ১০০ শিক্ষক|অ্যাকাউন্টিং ও বাল্ক শিক্ষক বেতন-বোনাস|অনলাইন ভর্তি ও অভিভাবক পোর্টাল|বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)|প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও ইতিহাস|SMS গেটওয়ে ও ক্লাউড ব্যাকআপ স্ন্যাপশট', is_active: 1 },
+          { id: 4, code: 'enterprise', name_en: 'Unlimited Pro', name_bn: 'আনলিমিটেড প্রো (Pro)', price_monthly: 5000, price_yearly: 50000, max_students: 10000, max_teachers: 500, sort_order: 4, features_en: 'Everything in Standard + 10,000 Students & 500 Teachers|Multi-Branch Management (3 Branches Included)|Biometric / RFID Cloud-Push & QR Gate Kiosk|Custom Domain Support (Domain fee separate) & API Bridge|24/7 Priority WhatsApp & Phone Support', features_bn: 'Standard-এর সব + ১০,০০০ শিক্ষার্থী ও ৫০০ শিক্ষক|মাল্টি-ব্রাঞ্চ ব্যবস্থাপনা (৩টি শাখা অন্তর্ভুক্ত)|বায়োমেট্রিক / RFID ক্লাউড-পুশ ও QR কিয়স্ক|নিজস্ব ডোমেইন সংযোগ সুবিধা (ডোমেইন ফি আলাদা) ও API ব্রিজ|২৪/৭ প্রায়োরিটি WhatsApp ও ফোন সাপোর্ট', is_active: 1 }
         ],
         institutes: [
-          { id: 1, code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল', type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com', address: 'Agrabad, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Md. Kamrul Hasan', principal_title: 'Headmaster', signature_data: '', plan_id: 2, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_local_demo_sch101', allowed_domains: '*', integration_enabled: 1, custom_domain: 'portal.ctgmodelschool.edu.bd', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.' },
-          { id: 2, code: 'ALI202', name_en: 'Baitul Hikmah Alia Madrasha', name_bn: 'বায়তুল হিকমাহ আলিয়া মাদরাসা', type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com', address: 'Muradpur, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Maulana Abdul Karim', principal_title: 'Principal (অধ্যক্ষ)', signature_data: '', plan_id: 2, billing_cycle: 'monthly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 30), api_key: 'i360_local_demo_ali202', allowed_domains: '*', integration_enabled: 1, custom_domain: '', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।' },
-          { id: 3, code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা', type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com', address: 'Hathazari, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Mufti Abdur Rahman', principal_title: 'Muhtamim (মুহতামিম)', signature_data: '', plan_id: 3, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_local_demo_qwm303', allowed_domains: '*', integration_enabled: 1, custom_domain: 'jamia.darulquran.org', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।' }
+          { id: 1, code: 'SCH101', name_en: 'Chattogram Model High School', name_bn: 'চট্টগ্রাম মডেল হাই স্কুল', type: 'school', eiin: '104521', phone: '01811223344', email: 'school@demo.com', address: 'Agrabad, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Md. Kamrul Hasan', principal_title: 'Headmaster', signature_data: '', plan_id: 3, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_local_demo_sch101', allowed_domains: '*', integration_enabled: 1, custom_domain: 'portal.ctgmodelschool.edu.bd', principal_speech: 'Welcome to Chattogram Model High School. We blend digital education with strong discipline.' },
+          { id: 2, code: 'ALI202', name_en: 'Baitul Hikmah Alia Madrasha', name_bn: 'বায়তুল হিকমাহ আলিয়া মাদরাসা', type: 'alia', eiin: '108834', phone: '01711223344', email: 'alia@demo.com', address: 'Muradpur, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Maulana Abdul Karim', principal_title: 'Principal (অধ্যক্ষ)', signature_data: '', plan_id: 3, billing_cycle: 'monthly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 30), api_key: 'i360_local_demo_ali202', allowed_domains: '*', integration_enabled: 1, custom_domain: '', principal_speech: 'দ্বীনি ও আধুনিক শিক্ষার সমন্বয়ে আদর্শ মানুষ গড়ার প্রত্যয়ে আমাদের পথচলা।' },
+          { id: 3, code: 'QWM303', name_en: 'Jamia Darul Quran Hifz & Qawmi Madrasha', name_bn: 'জামিয়া দারুল কুরআন হিফজ ও কওমি মাদরাসা', type: 'qawmi', eiin: 'QWM-303', phone: '01911223344', email: 'qawmi@demo.com', address: 'Hathazari, Chattogram', division: 'Chattogram', logo_data: '', principal_name: 'Mufti Abdur Rahman', principal_title: 'Muhtamim (মুহতামিম)', signature_data: '', plan_id: 4, billing_cycle: 'yearly', status: 'active', subscription_start: today, subscription_end: addDaysISO(today, 365), api_key: 'i360_local_demo_qwm303', allowed_domains: '*', integration_enabled: 1, custom_domain: 'jamia.darulquran.org', principal_speech: 'পবিত্র কুরআন ও সুন্নাহর আলোকে হাফেজ ও আলেম তৈরির বিশ্বস্ত প্রতিষ্ঠান।' }
         ],
         users: [
           { id: 1, institute_id: null, role: 'superadmin', name: 'Institute360 Super Admin', email: 'superadmin@offline.demo', phone: '', status: 'active' },
@@ -2056,23 +2056,31 @@
             }).join('')}
           </div>
           <div class="card" style="margin-top:22px;padding:18px;">
-            <h3 style="margin:0 0 12px;color:var(--navy);text-align:center;">${state.lang==='bn' ? 'প্ল্যান তুলনা টেবিল (Mini বনাম Starter বনাম Standard বনাম Unlimited Pro)' : 'Compare All 4 Plans Side-by-Side'}</h3>
+            <h3 style="margin:0 0 12px;color:var(--navy);text-align:center;">${state.lang==='bn' ? 'প্ল্যান তুলনা টেবিল (Lite বনাম Starter বনাম Standard বনাম Unlimited Pro)' : 'Compare All 4 Plans Side-by-Side'}</h3>
             <div class="table-wrap" style="box-shadow:none;border:1px solid #E2E8F0;">
               <table>
                 <thead>
                   <tr>
                     <th style="text-align:left;">${state.lang==='bn' ? 'সুবিধা / মডিউল' : 'Feature / Module'}</th>
-                    <th style="text-align:center;">Mini / Maktab</th>
+                    <th style="text-align:center;">Lite / Maktab</th>
                     <th style="text-align:center;">Starter</th>
                     <th style="text-align:center;background:#ECFDF5;color:#0A2647;">Standard (Popular)</th>
                     <th style="text-align:center;">Unlimited Pro</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${[
-                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষার্থী':'Max Students', '100', '300', '1,000', '10,000'],
-                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষক ও স্টাফ':'Max Teachers & Staff', '12', '30', '80', '500'],
-                    [state.lang==='bn'?'বার্ষিক প্যাকেজে সাশ্রয় (২ মাস ফ্রি)':'Yearly Savings (2 Months Free)', '৳1,500/yr', '৳3,000/yr', '৳6,000/yr', '৳11,000/yr'],
+                  ${(() => {
+                    const byCode = code => plans.find(x => String(x.code || '').toLowerCase() === code) || {};
+                    const p0 = byCode('mini'), p1 = byCode('starter'), p2 = byCode('standard'), p3 = byCode('enterprise');
+                    const m = (p, fb) => Number(p.price_monthly || fb);
+                    const y = (p, fb) => Number(p.price_yearly || fb);
+                    const sav = (p, fm, fy) => Math.max(0, m(p, fm) * 12 - y(p, fy));
+                    const fmtN = n => Number(n).toLocaleString('en-US');
+                    return [
+                    [state.lang==='bn'?'মাসিক ফি (BDT)':'Monthly Price (BDT)', `৳${fmtN(m(p0,499))}/mo`, `৳${fmtN(m(p1,1000))}/mo`, `৳${fmtN(m(p2,2500))}/mo`, `৳${fmtN(m(p3,5000))}/mo`],
+                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষার্থী':'Max Students', fmtN(p0.max_students||150), fmtN(p1.max_students||400), fmtN(p2.max_students||1000), fmtN(p3.max_students||10000)],
+                    [state.lang==='bn'?'সর্বোচ্চ শিক্ষক ও স্টাফ':'Max Teachers & Staff', fmtN(p0.max_teachers||15), fmtN(p1.max_teachers||40), fmtN(p2.max_teachers||100), fmtN(p3.max_teachers||500)],
+                    [state.lang==='bn'?'বার্ষিক প্যাকেজে সাশ্রয় (২ মাস ফ্রি)':'Yearly Savings (2 Months Free)', `৳${fmtN(sav(p0,499,4990))}/yr`, `৳${fmtN(sav(p1,1000,10000))}/yr`, `৳${fmtN(sav(p2,2500,25000))}/yr`, `৳${fmtN(sav(p3,5000,50000))}/yr`],
                     [state.lang==='bn'?'ডিজিটাল হাজিরা ও অনুপস্থিত WhatsApp অ্যালার্ট':'Attendance & Absent WhatsApp Alerts', '✓', '✓', '✓', '✓'],
                     [state.lang==='bn'?'হিফজ ট্র্যাকার, ৩-দিন সবক অ্যালার্ট ও প্যারেন্ট WA':'Hifz Tracker, 3-Day Alert & Parent WA', '✓', '✓', '✓', '✓'],
                     [state.lang==='bn'?'এতিম/লিল্লাহ ফি মওকুফ ও পণ্যগত দান (In-Kind)':'Orphan/Lillah Fee Waiver & In-Kind Donations', '✓', '✓', '✓', '✓'],
@@ -2084,9 +2092,9 @@
                     [state.lang==='bn'?'বোর্ড রেজিস্ট্রেশন ফর্ম (Excel + ফটো ক্রপ + ZIP)':'Board Reg Forms (Excel + Photo Crop + ZIP)', 'Add-on', 'Add-on', '✓', '✓'],
                     [state.lang==='bn'?'প্রতিষ্ঠান প্রধান হ্যান্ডওভার ও SMS গেটওয়ে':'Principal Handover & SMS Gateway', 'Add-on', 'Add-on', '✓', '✓'],
                     [state.lang==='bn'?'নিজস্ব শর্ট পোর্টাল লিংক (/CODE) ও আলিয়া+কওমি সমন্বিত':'Dedicated /CODE Portal & Combined Alia+Qawmi', '✓', '✓', '✓', '✓'],
-                    [state.lang==='bn'?'মাল্টি-ব্রাঞ্চ ও ১-ক্লিক শাখা সুইচার':'Multi-Branch & 1-Click Branch Switcher', '—', 'Add-on', 'Add-on', '✓'],
+                    [state.lang==='bn'?'মাল্টি-ব্রাঞ্চ ও ১-ক্লিক শাখা সুইচার':'Multi-Branch & 1-Click Branch Switcher', '—', '—', 'Add-on', state.lang==='bn'?'✓ (৩টি অন্তর্ভুক্ত)':'✓ (3 Included)'],
                     [state.lang==='bn'?'বায়োমেট্রিক/QR কিয়স্ক, API ও ডোমেইন সংযোগ (ডোমেইন ফি আলাদা)':'Biometric Kiosk, API & Domain Connection (Domain fee separate)', '—', 'Add-on', 'Add-on', '✓']
-                  ].map(([lbl, c0, c1, c2, c3]) => `
+                  ]; })().map(([lbl, c0, c1, c2, c3]) => `
                     <tr>
                       <td style="font-weight:600;color:var(--navy);">${lbl}</td>
                       <td style="text-align:center;color:${c0==='—'?'#94A3B8':(c0==='Add-on'?'#D97706':'#15803D')};font-weight:${c0==='—'?'400':'700'};">${c0}</td>
@@ -9481,13 +9489,24 @@ Body: { "device_id": "Main-Gate-01", "uid": "SCH-2026-001", "mode": "face" }</pr
       } catch (e) { toast(e.message || 'Failed to load system health'); }
     }
 
-    async function restoreSaBackupById(backupId) {
-      if (!confirm('Restore the full database snapshot across all included tables? Existing conflicting records will not be overwritten. Take a fresh D1 backup before continuing.')) return;
+    async function restoreSaBackupById(backupId, forceIncomplete = false) {
+      if (!forceIncomplete && !confirm('Restore the full database snapshot across all included tables? Existing conflicting records will not be overwritten. Take a fresh D1 backup before continuing.')) return;
       try {
-        const res = await api('/api/superadmin/restore-backup', { method: 'POST', body: JSON.stringify({ backup_id: backupId }) });
+        const res = await api('/api/superadmin/restore-backup', { method: 'POST', body: JSON.stringify({ backup_id: backupId, force_incomplete: forceIncomplete }) });
         await loadSuperAdmin();
-        toast(`Restore completed. Table rows attempted: ${res.restored?.table_rows_attempted||0}; Plans:${res.restored?.plans||0}; Settings:${res.restored?.settings||0}; Institutes:${res.restored?.institutes||0}`);
-      } catch (e) { toast(e.message || 'Restore failed'); }
+        const r = res.restored || {};
+        toast(`Restore completed — Attempted: ${r.attempted ?? r.table_rows_attempted ?? 0}, Inserted: ${r.inserted ?? 0}, Skipped: ${r.skipped ?? 0}`);
+      } catch (e) {
+        if (!forceIncomplete && String(e.message || '').includes('INCOMPLETE')) {
+          if (confirm(`${e.message}
+
+Proceed with partial restore anyway?`)) {
+            return restoreSaBackupById(backupId, true);
+          }
+          return;
+        }
+        toast(e.message || 'Restore failed');
+      }
     }
 
     function openTenantRestoreModal() {
