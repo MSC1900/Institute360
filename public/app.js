@@ -1632,7 +1632,7 @@
 
     function hasDemoLeadAccess() {
       if (state.user?.role === 'superadmin') return true;
-      try { return Boolean(JSON.parse(localStorage.getItem('i360_demo_visitor') || 'null')?.phone); } catch { return false; }
+      try { return Boolean(JSON.parse(sessionStorage.getItem('i360_demo_visitor') || 'null')?.phone); } catch { return false; }
     }
 
     function openDemoLeadModal(targetType = 'school', onProceed = null) {
@@ -1703,7 +1703,7 @@
             message: `${fd.email ? 'Email: ' + String(fd.email).trim() + ' | ' : ''}Live Demo Visitor (${fd.inst_type || 'School'}) -> Requested: ${pending.targetType}`
           })
         });
-        localStorage.setItem('i360_demo_visitor', JSON.stringify({
+        sessionStorage.setItem('i360_demo_visitor', JSON.stringify({
           name: fd.name,
           phone: fd.phone,
           email: fd.email || '',
