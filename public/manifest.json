@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Institute360 — School, College & Madrasha Management",
+  "name": "Institute360 — School, College & Madrasha Management Software",
   "short_name": "Institute360",
-  "description": "Bilingual School, College, Alia & Qawmi/Hifz Madrasha Management Cloud Software",
+  "description": "All-in-one bilingual cloud ERP for Schools, Colleges, Combined Alia & Qawmi/Hifz Madrashas in Bangladesh — Multi-Branch, /CODE Portal, Attendance, Fees, Marksheets & WhatsApp Alerts.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
