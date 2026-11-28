@@ -1080,7 +1080,7 @@ async function runAutomaticSnapshot(db, env = {}) {
         const page = (await db.prepare(`SELECT * FROM "${table}" LIMIT 500 OFFSET ?`).bind(offset).all()).results || [];
         const safePage = page.map(row => {
           if (table === 'users') return { ...row, totp_secret: '', totp_backup_codes: '' };
-          if (table === 'institutes') return { ...row, sms_api_key: '' };
+          if (table === 'institutes') return { ...row, sms_api_key: '', api_key: '' };
           if (table === 'settings' && /token|secret|passwd|password|webhook|api_key|api_url/i.test(String(row.key || ''))) {
             return { ...row, value: '[REDACTED_IN_BACKUP]' };
           }
@@ -2971,6 +2971,15 @@ async function handleApi(request, env, url, path) {
       if (!payload || typeof payload !== 'object' || payload.format !== 'Institute360-D1-Snapshot' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) {
         return jsonRes({ error: 'Unsupported or invalid Institute360 snapshot. Create a fresh snapshot and try again.' }, 400);
       }
+      if (payload.incomplete && !b.force_incomplete) {
+        const ft = Array.isArray(payload.failed_tables) ? payload.failed_tables : [];
+        return jsonRes({
+          error: `WARNING: This backup snapshot is INCOMPLETE (${ft.length || 'some'} table(s) failed during backup${ft.length ? ': ' + ft.join(', ') : ''}). Confirm to force a partial restore.`,
+          incomplete: true,
+          failed_tables: ft,
+          confirm_required: true
+        }, 409);
+      }
       const tableNames = (await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()).results.map(x => x.name);
       const existingTables = new Set(tableNames);
       const restoreEntries = [];
@@ -3000,8 +3009,18 @@ async function handleApi(request, env, url, path) {
       }
       let restoredRows = 0;
       for (let i = 0; i < restoreEntries.length; i += 50) {
-        const batchResults = await db.batch(restoreEntries.slice(i, i + 50));
-        for (const result of batchResults || []) restoredRows += Number(result?.meta?.changes || 0);
+        const chunk = restoreEntries.slice(i, i + 50);
+        try {
+          const batchResults = await db.batch(chunk);
+          for (const result of batchResults || []) restoredRows += Number(result?.meta?.changes || 0);
+        } catch {
+          for (const stmt of chunk) {
+            try {
+              const res = await stmt.run();
+              restoredRows += Number(res?.meta?.changes || 0);
+            } catch {}
+          }
+        }
       }
       let restoredPlans = 0, restoredSettings = 0, restoredInsts = 0;
       if (Array.isArray(payload.plans)) {
@@ -3029,7 +3048,9 @@ async function handleApi(request, env, url, path) {
       }
       await logAudit(db, user.email, user.role, 'SA_RESTORE_BACKUP', `Plans:${restoredPlans} Settings:${restoredSettings} Insts:${restoredInsts}`, request);
       try { await sendOwnerAlert(db, 'Security Alert: Database Restored', `${user.email} restored D1 snapshot (Insts: ${restoredInsts}, Rows: ${restoredRows}).`); } catch {}
-      return jsonRes({ ok: true, restored: { plans: restoredPlans, settings: restoredSettings, institutes: restoredInsts, table_rows_attempted: restoredRows } });
+      const attemptedRows = restoreEntries.length;
+      const skippedRows = Math.max(0, attemptedRows - restoredRows);
+      return jsonRes({ ok: true, incomplete: Boolean(payload.incomplete), failed_tables: Array.isArray(payload.failed_tables) ? payload.failed_tables : [], restored: { plans: restoredPlans, settings: restoredSettings, institutes: restoredInsts, attempted: attemptedRows, inserted: restoredRows, skipped: skippedRows, table_rows_attempted: attemptedRows } });
     }
 
     if (path === '/api/superadmin/integrity-check' && method === 'GET') {
@@ -4542,6 +4563,9 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     return jsonRes({ ok: true, imported });
   }
   if (path === '/api/tenant/payroll/bulk-import' && method === 'POST') {
+    if (user.role !== 'admin' && user.role !== 'accountant' && user.role !== 'superadmin') return jsonRes({ error: 'Accounts or Admin access required.' }, 403);
+    const pg = await checkPlanFeature(db, inst, 'payroll', user.role);
+    if (!pg.ok) return jsonRes({ error: pg.error, upgrade_required: true }, 403);
     const b = await request.json();
     const rows = Array.isArray(b.rows) ? b.rows : [];
     const tcList = (await db.prepare('SELECT id, emp_code, name, basic_salary FROM teachers WHERE institute_id = ?').bind(instId).all()).results;
