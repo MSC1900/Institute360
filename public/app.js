@@ -2164,7 +2164,7 @@
               <div><div style="color:var(--teal);margin-bottom:6px;">${ico('globe')}</div><strong>${state.lang === 'bn' ? '২৪/৭ ক্লাউড অ্যাক্সেস' : '24/7 Cloud Access'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'মোবাইল ও কম্পিউটারে যেকোনো স্থান থেকে' : 'Use from mobile or PC anywhere'}</p></div>
               <div><div style="color:var(--teal);margin-bottom:6px;">${ico('chart')}</div><strong>${state.lang === 'bn' ? 'অটো ডে-ক্লোজিং রিপোর্ট' : 'Auto Day-Closing Report'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'প্রতিদিনের আয়-ব্যয় এক ক্লিকে' : 'Daily cash summary in 1 click'}</p></div>
               <div><div style="color:var(--teal);margin-bottom:6px;">${ico('building')}</div><strong>${state.lang === 'bn' ? 'বাংলাদেশের ৮ বিভাগেই' : 'All 8 Divisions of BD'}</strong><p style="font-size:0.83rem;">Dhaka, Chattogram, Rajshahi, Khulna, Sylhet, Barishal, Rangpur, Mymensingh</p></div>
-              <div><div style="color:var(--teal);margin-bottom:6px;">${ico('shield')}</div><strong>${state.lang === 'bn' ? 'নিরাপদ ক্লাউড ব্যাকআপ' : 'Enterprise Cloud Security'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'প্রতিটি প্রতিষ্ঠানের ডেটা সম্পূর্ণ আলাদা' : 'Strict multi-tenant data isolation'}</p></div>
+              <div><div style="color:var(--teal);margin-bottom:6px;">${ico('shield')}</div><strong>${state.lang === 'bn' ? '2FA ও নিরাপদ ক্লাউড ব্যাকআপ' : '2FA & Enterprise Cloud Security'}</strong><p style="font-size:0.83rem;">${state.lang === 'bn' ? 'Authenticator 2FA, রিকভারি কোড ও প্রতি রাতে অটো ব্যাকআপ' : 'TOTP 2FA, recovery codes, tenant isolation & nightly backups'}</p></div>
             </div>
           </div>
         </section>
