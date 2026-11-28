@@ -110,7 +110,6 @@ function securityHeaders(isPublicWidget = false) {
   const h = {
     'Content-Security-Policy': csp,
     'X-Content-Type-Options': 'nosniff',
-    'X-XSS-Protection': '1; mode=block',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
     'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=()',
@@ -1056,7 +1055,15 @@ async function runAutomaticSnapshot(db, env = {}) {
     let offset = 0;
     while (true) {
       const page = (await db.prepare(`SELECT * FROM ${table} LIMIT 500 OFFSET ?`).bind(offset).all()).results || [];
-      rows.push(...page);
+      const safePage = page.map(row => {
+        if (table === 'users') return { ...row, totp_secret: '', totp_backup_codes: '' };
+        if (table === 'institutes') return { ...row, sms_api_key: '' };
+        if (table === 'settings' && /token|secret|passwd|password|webhook|api_key|api_url/i.test(String(row.key || ''))) {
+          return { ...row, value: '[REDACTED_IN_BACKUP]' };
+        }
+        return row;
+      });
+      rows.push(...safePage);
       totalRows += page.length;
       if (page.length < 500) break;
       offset += 500;
@@ -1082,6 +1089,7 @@ async function runAutomaticSnapshot(db, env = {}) {
   }
   await db.prepare('DELETE FROM auto_backups WHERE id NOT IN (SELECT id FROM auto_backups ORDER BY id DESC LIMIT 14)').run();
   try { await db.prepare('DELETE FROM trash_bin WHERE expires_at < ?').bind(todayISO()).run(); } catch {}
+  try { await db.prepare('DELETE FROM login_attempts WHERE locked_until > 0 AND locked_until < ?').bind(Math.floor(Date.now() / 1000)).run(); } catch {}
   let expiredCount = 0;
   try {
     const expRes = await db.prepare("UPDATE institutes SET status = 'expired' WHERE status IN ('active', 'trial') AND subscription_end != '' AND subscription_end < ?").bind(todayISO()).run();
@@ -1103,7 +1111,17 @@ async function runAutomaticSnapshot(db, env = {}) {
 
 export default {
   async scheduled(event, env, ctx) {
-    if (env.DB) ctx.waitUntil(runAutomaticSnapshot(env.DB, env));
+    if (env.DB) {
+      ctx.waitUntil((async () => {
+        try {
+          await runAutomaticSnapshot(env.DB, env);
+        } catch (err) {
+          const msg = String(err?.message || err).slice(0, 400);
+          try { await env.DB.prepare("INSERT INTO error_logs (path, method, message) VALUES ('/cron/backup', 'CRON', ?)").bind(msg).run(); } catch {}
+          try { await sendOwnerAlert(env.DB, 'CRITICAL: Nightly Backup Failed', `Backup snapshot error: ${msg}`); } catch {}
+        }
+      })());
+    }
   },
 
   async fetch(request, env) {
@@ -1165,7 +1183,7 @@ export default {
           await env.DB.prepare("INSERT INTO error_logs (path, method, message) VALUES (?, ?, ?)").bind(path, request.method, errMsg).run();
           await notifyIssueAlert(env.DB, 'Server 500 Error Detected', `${request.method} ${path}\nError: ${errMsg.slice(0, 220)}`);
         } catch {}
-        return jsonRes({ error: err.message || 'Internal Server Error' }, 500);
+        return jsonRes({ error: 'Internal server error. Please try again.' }, 500);
       }
     }
 
@@ -1591,10 +1609,13 @@ async function handleApi(request, env, url, path) {
   // STANDALONE BIOMETRIC / FACE / RFID TERMINAL PUSH WEBHOOK (ZERO MOBILE)
   // =========================================================================
   if (path === '/api/integration/biometric-push' && method === 'POST') {
-    const apiKey = String(request.headers.get('X-API-Key') || url.searchParams.get('api_key') || '').trim();
+    const bioIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'bio-ip:' + await sha256Hex(bioIp), 120, 60)) {
+      return jsonRes({ error: 'Rate limit exceeded for biometric push.' }, 429);
+    }
+    const key = String(request.headers.get('X-API-Key') || request.headers.get('X-Institute-Key') || '').trim();
+    if (!key) return jsonRes({ error: 'Missing X-API-Key header (query string keys are not allowed).' }, 401);
     const body = await request.json().catch(() => ({}));
-    const key = apiKey || String(body.api_key || '').trim();
-    if (!key) return jsonRes({ error: 'Missing X-API-Key.' }, 401);
     const inst = await db.prepare('SELECT * FROM institutes WHERE api_key = ?').bind(key).first();
     const chk = await checkLicenseActive(db, inst);
     if (!chk.ok) return jsonRes({ error: chk.reason }, 403);
@@ -1639,12 +1660,13 @@ async function handleApi(request, env, url, path) {
 
     // Require valid API key for external API/server bridge calls (micro-site public view can pass key or same-origin)
     const origin = request.headers.get('Origin') || request.headers.get('Referer') || '';
-    let sameOrigin = false;
-    try { sameOrigin = Boolean(origin) && new URL(origin).origin === url.origin; } catch { sameOrigin = false; }
-    if (!sameOrigin && keyParam !== inst.api_key) {
-      return jsonRes({ error: 'Invalid or revoked Institute360 API Key.', license_valid: false }, 403);
+    const fetchSite = String(request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+    let sameOriginBrowser = false;
+    try { sameOriginBrowser = fetchSite === 'same-origin' && Boolean(origin) && new URL(origin).origin === url.origin; } catch { sameOriginBrowser = false; }
+    if (!sameOriginBrowser && (!keyParam || keyParam !== inst.api_key)) {
+      return jsonRes({ error: 'Invalid or missing Institute360 API Key.', license_valid: false }, 403);
     }
-    if (!sameOrigin && !isDomainAllowed(inst.allowed_domains, origin)) {
+    if (!sameOriginBrowser && origin && !isDomainAllowed(inst.allowed_domains, origin)) {
       return jsonRes({ error: 'Domain not whitelisted in Institute360 Integration Settings.', license_valid: false }, 403);
     }
 
@@ -1877,6 +1899,8 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/public/form-submit' && method === 'POST') {
+    const fIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'fsub-ip:' + await sha256Hex(fIp), 15, 900)) return jsonRes({ error: 'Too many form submissions. Please wait 15 minutes.' }, 429);
     const mState = await getMaintenanceState(db);
     if (mState.active && !(await hasMaintenanceBypass(request, env))) return jsonRes({ error: mState.message, maintenance: true }, 503);
     const b = await request.json();
@@ -1952,7 +1976,7 @@ async function handleApi(request, env, url, path) {
     }
     if (user && user.role === 'superadmin' && (expectedGate.length < 16 || providedGate !== expectedGate)) {
       await logAudit(db, email || 'unknown', 'guest', 'UNAUTHORIZED_ADMIN_LOGIN_ATTEMPT', 'Missing or invalid secret gate', request);
-      return jsonRes({ error: expectedGate.length < 16 ? 'ADMIN_GATE secret must be at least 16 characters in Cloudflare Secrets.' : 'Invalid Super Admin URL gate (?admin=...) — check ADMIN_GATE secret.' }, 401);
+      return jsonRes({ error: 'Invalid email or password.' }, 401);
     }
     if (!user || !valid) {
       const nextCount = (rl?.fail_count || 0) + 1;
@@ -2036,9 +2060,16 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/auth/signup-institute' && method === 'POST') {
+    const suIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'signup-ip:' + await sha256Hex(suIp), 5, 900)) {
+      return jsonRes({ error: 'Too many signup attempts. Please try again in 15 minutes.' }, 429);
+    }
     const b = await request.json();
-    const email = String(b.email || '').trim().toLowerCase();
-    if (!email || !b.password || !b.name_en) return jsonRes({ error: 'Institution name, email, and password are required.' }, 400);
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
+    const rawPass = String(b.password || '').trim();
+    if (!email || !rawPass || !b.name_en) return jsonRes({ error: 'Institution name, email, and password are required.' }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonRes({ error: 'Please enter a valid email address.' }, 400);
+    if (rawPass.length < 8) return jsonRes({ error: 'Password must be at least 8 characters.' }, 400);
     const exists = await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
     if (exists) return jsonRes({ error: 'This email is already registered.' }, 409);
 
@@ -2047,7 +2078,12 @@ async function handleApi(request, env, url, path) {
     const instType = validTypes.includes(b.type) ? b.type : 'school';
     const prefixMap = { school: 'SCH', college: 'CLG', combined: 'CMB', alia: 'ALI', qawmi: 'QWM', alia_qawmi: 'MAD' };
     const prefix = prefixMap[instType] || 'SCH';
-    const code = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
+    let code = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
+    for (let tries = 0; tries < 10; tries++) {
+      const dupC = await db.prepare('SELECT id FROM institutes WHERE upper(code) = ?').bind(code).first();
+      if (!dupC) break;
+      code = `${prefix}${Math.floor(10000 + Math.random() * 90000)}`;
+    }
     const today = todayISO();
     const hasPayment = Boolean(b.trx_id && String(b.trx_id).trim());
     if (hasPayment && await isDuplicateTrxId(db, b.trx_id)) return jsonRes({ error: 'This Transaction ID has already been used.' }, 409);
@@ -2091,6 +2127,8 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/public/promo-check' && method === 'GET') {
+    const pIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'promo-ip:' + await sha256Hex(pIp), 15, 900)) return jsonRes({ error: 'Too many promo checks. Try again later.' }, 429);
     const code = url.searchParams.get('code') || '';
     const amount = Number(url.searchParams.get('amount') || 0);
     const planCode = url.searchParams.get('plan_code') || '';
@@ -2102,6 +2140,8 @@ async function handleApi(request, env, url, path) {
   }
 
   if (path === '/api/public/inquiry' && method === 'POST') {
+    const iIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'inq-ip:' + await sha256Hex(iIp), 6, 900)) return jsonRes({ error: 'Too many inquiry submissions. Please wait 15 minutes.' }, 429);
     const b = await request.json();
     if (!b.name || !b.phone) return jsonRes({ error: 'Name and phone are required.' }, 400);
     await db.prepare(`INSERT INTO lead_inquiries (inquiry_type, name, institute_name, phone, division, message, status) VALUES (?, ?, ?, ?, ?, ?, 'new')`)
@@ -2235,16 +2275,22 @@ async function handleApi(request, env, url, path) {
     const inst = await db.prepare('SELECT * FROM institutes WHERE upper(code) = ?').bind(instCode).first();
     if (!inst) return jsonRes({ error: 'Institute code not found' }, 404);
     if (inst.status === 'suspended' || inst.status === 'expired') return jsonRes({ error: 'This institution portal is currently inactive.' }, 403);
-    const student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND (upper(student_uid) = upper(?) OR roll_no = ?) AND (guardian_phone = ? OR phone = ?)')
-      .bind(inst.id, studentKey, studentKey, phone, phone).first();
+    const classFilter = String(b.class_name || '').trim();
+    let student = await db.prepare('SELECT * FROM students WHERE institute_id = ? AND upper(student_uid) = upper(?) AND (guardian_phone = ? OR phone = ?) LIMIT 1')
+      .bind(inst.id, studentKey, phone, phone).first();
+    if (!student) {
+      student = classFilter
+        ? await db.prepare('SELECT * FROM students WHERE institute_id = ? AND roll_no = ? AND class_name = ? AND (guardian_phone = ? OR phone = ?) LIMIT 1').bind(inst.id, studentKey, classFilter, phone, phone).first()
+        : await db.prepare('SELECT * FROM students WHERE institute_id = ? AND roll_no = ? AND (guardian_phone = ? OR phone = ?) ORDER BY id DESC LIMIT 1').bind(inst.id, studentKey, phone, phone).first();
+    }
     if (!student) return jsonRes({ error: 'Student record not found.' }, 404);
     const attendance = safePublicAttendance((await db.prepare('SELECT id, class_name, att_date, status FROM attendance WHERE institute_id = ? AND target_type = "student" AND target_id = ? ORDER BY att_date DESC LIMIT 30').bind(inst.id, student.id).all()).results);
-    const fees = (await db.prepare('SELECT * FROM fees WHERE institute_id = ? AND student_id = ? ORDER BY id DESC LIMIT 20').bind(inst.id, student.id).all()).results;
-    const marks = (await db.prepare('SELECT m.*, e.title_en, e.title_bn, e.term FROM marks m LEFT JOIN exams e ON m.exam_id = e.id WHERE m.institute_id = ? AND m.student_id = ? ORDER BY m.id DESC').bind(inst.id, student.id).all()).results;
-    const hifz = (await db.prepare('SELECT * FROM hifz_progress WHERE institute_id = ? AND student_id = ? ORDER BY record_date DESC LIMIT 20').bind(inst.id, student.id).all()).results;
-    const notices = (await db.prepare('SELECT * FROM notices WHERE institute_id = ? AND audience IN ("all","parents","students") ORDER BY is_pinned DESC, id DESC LIMIT 10').bind(inst.id).all()).results;
-    const routines = (await db.prepare('SELECT * FROM routines WHERE institute_id = ? AND class_name = ? ORDER BY day_name, period_no').bind(inst.id, student.class_name).all()).results;
-    const homework = (await db.prepare('SELECT * FROM homework WHERE institute_id = ? AND class_name = ? ORDER BY id DESC LIMIT 15').bind(inst.id, student.class_name).all()).results;
+    const fees = (await db.prepare('SELECT id, receipt_no, fee_type, month_label, amount, paid_amount, due_amount, method, status, paid_date FROM fees WHERE institute_id = ? AND student_id = ? ORDER BY id DESC LIMIT 20').bind(inst.id, student.id).all()).results;
+    const marks = (await db.prepare('SELECT m.id, m.exam_id, m.subject, m.full_marks, m.obtained_marks, m.grade, m.gpa, m.is_optional, e.title_en, e.title_bn, e.term FROM marks m LEFT JOIN exams e ON m.exam_id = e.id WHERE m.institute_id = ? AND m.student_id = ? ORDER BY m.id DESC').bind(inst.id, student.id).all()).results;
+    const hifz = (await db.prepare('SELECT id, record_date, current_para, sabak, sabki, amokhta, quality FROM hifz_progress WHERE institute_id = ? AND student_id = ? ORDER BY record_date DESC LIMIT 20').bind(inst.id, student.id).all()).results;
+    const notices = (await db.prepare('SELECT id, title, body, audience, notice_date, is_pinned FROM notices WHERE institute_id = ? AND audience IN ("all","parents","students") ORDER BY is_pinned DESC, id DESC LIMIT 10').bind(inst.id).all()).results;
+    const routines = (await db.prepare('SELECT id, class_name, section, shift_name, day_name, period_no, time_slot, subject, teacher_name, room_no FROM routines WHERE institute_id = ? AND class_name = ? ORDER BY day_name, period_no').bind(inst.id, student.class_name).all()).results;
+    const homework = (await db.prepare('SELECT id, class_name, section, subject, title, details, due_date, teacher_name FROM homework WHERE institute_id = ? AND class_name = ? ORDER BY id DESC LIMIT 15').bind(inst.id, student.class_name).all()).results;
     return jsonRes({ institute: { id: inst.id, code: inst.code, name_en: inst.name_en, name_bn: inst.name_bn, type: inst.type, phone: inst.phone, address: inst.address, fee_payment_info: inst.fee_payment_info || ('bKash / Nagad: ' + (inst.phone || 'Contact Office')), online_charge_percent: (inst.fee_charge_percent !== null && inst.fee_charge_percent !== undefined) ? Number(inst.fee_charge_percent) : await getOnlineChargePct(db), fee_payment_mode: inst.fee_payment_mode || 'manual', fee_payment_methods: inst.fee_payment_methods || 'bKash,Nagad,Rocket,Bank' }, student: safePublicStudent(student), attendance, fees, marks, hifz, notices, routines, homework });
   }
 
@@ -4639,9 +4685,9 @@ Message: ${msg.slice(0, 200)}`); } catch {}
     if (!phone || !msg) return jsonRes({ error: 'Phone and message required.' }, 400);
     let smsUrl = '';
     if (inst.sms_provider === 'greenweb') {
-      smsUrl = `http://api.greenweb.com.bd/api.php?token=${encodeURIComponent(inst.sms_api_key)}&to=${encodeURIComponent(phone)}&message=${encodeURIComponent(msg)}`;
+      smsUrl = `https://api.greenweb.com.bd/api.php?token=${encodeURIComponent(inst.sms_api_key)}&to=${encodeURIComponent(phone)}&message=${encodeURIComponent(msg)}`;
     } else {
-      smsUrl = `http://bulksmsbd.net/api/smsapi?api_key=${encodeURIComponent(inst.sms_api_key)}&type=text&number=${encodeURIComponent(phone)}&senderid=${encodeURIComponent(inst.sms_sender_id || '8809617611000')}&message=${encodeURIComponent(msg)}`;
+      smsUrl = `https://bulksmsbd.net/api/smsapi?api_key=${encodeURIComponent(inst.sms_api_key)}&type=text&number=${encodeURIComponent(phone)}&senderid=${encodeURIComponent(inst.sms_sender_id || '8809617611000')}&message=${encodeURIComponent(msg)}`;
     }
     const resp = await fetch(smsUrl);
     const txt = await resp.text();
