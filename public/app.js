@@ -2178,7 +2178,7 @@
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               <button class="btn btn-amber" onclick="openInquiryModal('demo')">${ico('phone')} ${state.lang === 'bn' ? 'ডেমো রিকোয়েস্ট করুন' : 'Request Demo'}</button>
-              <button class="btn btn-ghost" onclick="openInquiryModal('partner')">${state.lang === 'bn' ? 'পার্টনার আবেদন' : 'Apply as Partner'}</button>
+              <button class="btn btn-ghost" onclick="openPartnerApplyModal()">${state.lang === 'bn' ? 'পার্টনার আবেদন (KYC ও চুক্তি)' : 'Apply as Partner (KYC & Sign)'}</button>
             </div>
           </div>
         </section>
@@ -2648,6 +2648,96 @@
             </table>
           </div>
         `;
+      } else if (state.tab === 'saPartners') {
+        const bn = state.lang === 'bn';
+        const partners = state.sa.partners || [];
+        const comms = state.sa.partnerCommissions || [];
+        const activePtr = partners.filter(p => p.status === 'active').length;
+        const pendingPtr = partners.filter(p => p.status === 'pending').length;
+        const totalUnpaid = partners.reduce((s, p) => s + Number(p.unpaid_amount || 0), 0);
+        const totalPaid = partners.reduce((s, p) => s + Number(p.paid_amount || 0), 0);
+        body = `
+          <div class="panel-header">
+            <h2>${bn ? 'পার্টনার, KYC ও অটো-কমিশন ট্র্যাকিং' : 'Partners, KYC & Auto-Commission Tracking'} (${partners.length})</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="openAddPartnerModal()">+ ${bn ? 'নতুন পার্টনার যোগ করুন' : 'Add Partner'}</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:18px;">
+            <div class="kpi-card"><div class="kpi-label">${bn ? 'মোট পার্টনার' : 'Total Partners'}</div><div class="kpi-val">${partners.length}</div><small style="color:var(--muted);">${activePtr} ${bn ? 'সক্রিয়' : 'Active'} • ${pendingPtr} ${bn ? 'পেন্ডিং' : 'Pending'}</small></div>
+            <div class="kpi-card"><div class="kpi-label">${bn ? 'রেফার করা প্রতিষ্ঠান' : 'Referred Institutes'}</div><div class="kpi-val" style="color:var(--teal);">${partners.reduce((s, p) => s + Number(p.institutes_count || 0), 0)}</div><small style="color:var(--muted);">${bn ? '?ref= লিংক থেকে' : 'Via ?ref= links'}</small></div>
+            <div class="kpi-card"><div class="kpi-label">${bn ? 'বকেয়া কমিশন' : 'Unpaid Commission'}</div><div class="kpi-val" style="color:var(--amber);">৳${totalUnpaid.toLocaleString()}</div><small style="color:var(--muted);">${bn ? 'পরিশোধযোগ্য' : 'Due to partners'}</small></div>
+            <div class="kpi-card"><div class="kpi-label">${bn ? 'পরিশোধিত কমিশন' : 'Paid Commission'}</div><div class="kpi-val" style="color:var(--emerald);">৳${totalPaid.toLocaleString()}</div><small style="color:var(--muted);">${bn ? 'মোট পেআউট' : 'Total paid out'}</small></div>
+          </div>
+          <div class="table-wrap" style="margin-bottom:20px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>${bn ? 'পার্টনার ও কোড' : 'Partner & Code'}</th>
+                  <th>${bn ? 'যোগাযোগ ও পেআউট' : 'Contact & Payout'}</th>
+                  <th>${bn ? 'টিয়ার ও হার' : 'Tier & Rate'}</th>
+                  <th>${bn ? 'প্রতিষ্ঠান' : 'Institutes'}</th>
+                  <th>${bn ? 'কমিশন (বকেয়া / পরিশোধিত)' : 'Commission (Due / Paid)'}</th>
+                  <th>${bn ? 'স্ট্যাটাস' : 'Status'}</th>
+                  <th>${bn ? 'অ্যাকশন' : 'Actions'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${partners.map(p => `
+                  <tr>
+                    <td>
+                      <strong>${esc(p.name)}</strong><br>
+                      <span class="badge badge-blue">${esc(p.code)}</span>
+                      <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;font-size:0.72rem;margin-left:4px;" onclick="copyPartnerRefLink('${esc(p.code)}')">${bn ? 'লিংক কপি' : 'Copy Link'}</button>
+                      ${p.organization ? `<br><small style="color:var(--muted);">${esc(p.organization)}</small>` : ''}
+                    </td>
+                    <td>
+                      <div>${esc(p.phone)}</div>
+                      <small style="color:var(--muted);">${esc(p.district || '')}${p.email ? ' • ' + esc(p.email) : ''}</small><br>
+                      <small style="color:#0F766E;font-weight:600;">${esc(p.payout_method || 'bKash')}: ${esc(p.payout_account || '-')}</small>
+                    </td>
+                    <td>
+                      <span class="badge ${p.tier === 'reseller' ? 'badge-purple' : 'badge-slate'}">${p.tier === 'reseller' ? 'Reseller' : 'Referral'}</span>
+                      <div style="font-weight:700;margin-top:3px;">${Number(p.commission_rate || 30)}%</div>
+                    </td>
+                    <td><strong>${Number(p.institutes_count || 0)}</strong> <small style="color:var(--muted);">(${Number(p.active_institutes || 0)} active)</small></td>
+                    <td>
+                      <div style="color:#D97706;font-weight:700;">Due: ৳${Number(p.unpaid_amount || 0).toLocaleString()}</div>
+                      <small style="color:#15803D;">Paid: ৳${Number(p.paid_amount || 0).toLocaleString()}</small>
+                    </td>
+                    <td><span class="badge ${p.status === 'active' ? 'badge-green' : (p.status === 'pending' ? 'badge-amber' : 'badge-rose')}">${esc(p.status.toUpperCase())}</span></td>
+                    <td style="white-space:nowrap;">
+                      <button type="button" class="btn btn-outline btn-sm" onclick="viewPartnerKycModal(${p.id})">${bn ? 'KYC ও চুক্তি' : 'KYC & Sign'}</button>
+                      ${p.status !== 'active' ? `<button type="button" class="btn btn-primary btn-sm" onclick="saPartnerAction(${p.id},'approve')">${bn ? 'অনুমোদন' : 'Approve'}</button>` : `<button type="button" class="btn btn-rose btn-sm" onclick="saPartnerAction(${p.id},'suspend')">${bn ? 'সাসপেন্ড' : 'Suspend'}</button>`}
+                      ${Number(p.unpaid_amount || 0) > 0 ? `<button type="button" class="btn btn-amber btn-sm" onclick="saPayPartnerCommission(${p.id},${Number(p.unpaid_amount || 0)})">${bn ? 'পেআউট' : 'Mark Paid'}</button>` : ''}
+                    </td>
+                  </tr>
+                `).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">${bn ? 'এখনও কোনো পার্টনার আবেদন নেই। ল্যান্ডিং পেজের পার্টনার ফর্ম থেকে আবেদন বা উপরে "+ নতুন পার্টনার যোগ করুন" ব্যবহার করুন।' : 'No partners yet. Partners can apply with KYC & digital signature from the landing page, or add one manually above.'}</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+          <div class="card">
+            <h3 style="margin-bottom:10px;">${bn ? 'সাম্প্রতিক অটো-কমিশন লেজার' : 'Recent Auto-Commission Ledger'} (${comms.length})</h3>
+            <div class="table-wrap" style="box-shadow:none;">
+              <table>
+                <thead><tr><th>Date</th><th>Partner</th><th>Institute</th><th>Payment</th><th>Rate</th><th>Commission</th><th>Status / Payout Ref</th></tr></thead>
+                <tbody>
+                  ${comms.map(c => `
+                    <tr>
+                      <td><small>${esc(String(c.created_at || '').slice(0, 10))}</small></td>
+                      <td><strong>${esc(c.partner_name || '')}</strong> <span class="badge badge-blue">${esc(c.partner_code || '')}</span></td>
+                      <td>${esc(c.institute_name || '')} <small style="color:var(--muted);">(${esc(c.institute_code || '')})</small></td>
+                      <td>৳${Number(c.payment_amount || 0).toLocaleString()}</td>
+                      <td>${Number(c.commission_rate || 0)}%</td>
+                      <td style="font-weight:700;color:#15803D;">৳${Number(c.commission_amount || 0).toLocaleString()}</td>
+                      <td><span class="badge ${c.status === 'paid' ? 'badge-green' : 'badge-amber'}">${esc(String(c.status || 'unpaid').toUpperCase())}</span>${c.payout_ref ? `<br><small>${esc(c.payout_ref)} (${esc(c.paid_at || '')})</small>` : ''}</td>
+                    </tr>
+                  `).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted);">${bn ? 'কোনো কমিশন রেকর্ড নেই — কোনো পার্টনার-রেফার করা প্রতিষ্ঠানের পেমেন্ট অ্যাপ্রুভ হলেই এখানে অটোমেটিক যুক্ত হবে।' : 'No commission entries yet — commissions auto-populate whenever a partner-referred institute payment is approved.'}</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
       } else if (state.tab === 'saLeads') {
         const leads = state.sa.leads || [];
         body = `
@@ -2837,6 +2927,7 @@
             <button class="nav-item ${state.tab === 'saPlans' ? 'active' : ''}" onclick="setTab('saPlans')">${ico('grid')} ${t('saPlans')}</button>
             <button class="nav-item ${state.tab === 'saStore' ? 'active' : ''}" onclick="setTab('saStore')">${ico('plug')} ${state.lang==='bn'?'ফিচার স্টোর':'Feature Store'} ${(state.sa.instituteAddons||[]).filter(x=>x.status==='pending').length ? `<span class="badge badge-amber">${(state.sa.instituteAddons||[]).filter(x=>x.status==='pending').length}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saTickets' ? 'active' : ''}" onclick="setTab('saTickets')">${ico('bell')} ${state.lang==='bn'?'সাপোর্ট টিকিট':'Support Tickets'} ${(state.sa.supportTickets||[]).filter(x=>x.status==='open').length ? `<span class="badge badge-amber">${(state.sa.supportTickets||[]).filter(x=>x.status==='open').length}</span>` : ''}</button>
+            <button class="nav-item ${state.tab === 'saPartners' ? 'active' : ''}" onclick="setTab('saPartners')">${ico('users')} ${state.lang==='bn'?'পার্টনার ও KYC':'Partners & KYC'} ${(state.sa.partners||[]).filter(p=>p.status==='pending').length ? `<span class="badge badge-amber">${(state.sa.partners||[]).filter(p=>p.status==='pending').length}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saLeads' ? 'active' : ''}" onclick="setTab('saLeads')">${ico('inbox')} ${t('saLeads')} ${(state.sa.leads||[]).filter(l=>l.status==='new').length ? `<span class="badge badge-amber">${(state.sa.leads||[]).filter(l=>l.status==='new').length}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saSecurity' ? 'active' : ''}" onclick="setTab('saSecurity')">${ico('shield')} ${t('saSecurity')} ${Number(state.sa.errors24h || 0) > 0 ? `<span class="badge badge-rose">${Number(state.sa.errors24h)}</span>` : ''}</button>
             <button class="nav-item ${state.tab === 'saSettings' ? 'active' : ''}" onclick="setTab('saSettings')">${ico('settings')} ${t('saSettings')}</button>
@@ -4789,6 +4880,7 @@
             <div class="field" style="flex:1;"><label>${state.lang==='bn'?'প্রোমো কোড (যদি থাকে)':'Promo Code (Optional)'}</label><input class="input" id="signupPromoInp" name="promo_code" value="${esc(localStorage.getItem('i360_promo_code') || '')}" placeholder="e.g. WELCOME20" style="text-transform:uppercase;" /></div>
             <button type="button" class="btn btn-navy" style="height:40px;" onclick="applyPromoFor('signup')">${state.lang==='bn'?'প্রয়োগ করুন':'Apply'}</button>
           </div>
+          <div class="field"><label>${state.lang==='bn'?'পার্টনার / রেফারেল কোড (যদি থাকে)':'Partner / Referral Code (Optional)'}</label><input class="input" name="referred_by" value="${esc(sessionStorage.getItem('i360_ref_code') || '')}" placeholder="e.g. PTR-RAHIM42" style="text-transform:uppercase;" /></div>
           <div id="signupOnlineCalcBox" style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:9px 12px;font-size:0.85rem;color:#0A2647;"></div>
           <div style="background:#F0FDFA;border:1px solid #99F6E4;padding:12px;border-radius:10px;font-size:0.85rem;">
             <strong>Payment Info (Optional — leave TrxID blank for 14-Day Free Trial):</strong><br>
@@ -4798,6 +4890,26 @@
             <div class="field"><label>${t('method')}</label><select class="select" name="payment_method"><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
             <div class="field"><label>${t('trxId')}</label><input class="input" name="trx_id" placeholder="e.g. 9HG76K2L" /></div>
           </div>
+          <details style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:8px 11px;font-size:0.8rem;color:#334155;">
+            <summary style="cursor:pointer;font-weight:700;color:#0A2647;">${state.lang==='bn'?'Institute360 সেবা শর্তাবলী (Terms of Service) ও ডেটা প্রাইভেসি পড়ুন':'Read Institute360 Terms of Service & Data Privacy (v1.0)'}</summary>
+            <div style="margin-top:6px;line-height:1.55;">
+              ${state.lang==='bn' ? `
+                1. <b>ডেটার মালিকানা:</b> সব শিক্ষার্থী, ফি, হাজিরা ও রেজাল্ট ডেটার একচ্ছত্র মালিক আপনার শিক্ষাপ্রতিষ্ঠান; যেকোনো সময় ১-ক্লিকে সম্পূর্ণ ব্যাকআপ ডাউনলোড করা যাবে।<br>
+                2. <b>অফিসিয়াল পেমেন্ট:</b> সব সাবস্ক্রিপশন ফি শুধুমাত্র Institute360-এর অফিসিয়াল bKash/Nagad/Rocket/ব্যাংক নম্বরে পরিশোধ করতে হবে।<br>
+                3. <b>আলাদা খরচ:</b> SMS ব্যালেন্স, নিজস্ব কাস্টম ডোমেইন ও বায়োমেট্রিক হার্ডওয়্যার সাবস্ক্রিপশন ফির অন্তর্ভুক্ত নয়।<br>
+                4. <b>মেয়াদ ও বাতিল:</b> মেয়াদ শেষ হলে ডেটা তাৎক্ষণিক মুছে যাবে না; রিনিউ করলেই পুনরায় চালু হবে।
+              ` : `
+                1. <b>Data Ownership:</b> Your institution owns 100% of its student, fee, attendance, and result data and may export a full backup anytime.<br>
+                2. <b>Official Payments Only:</b> All subscription fees must be paid strictly to official Institute360 bKash/Nagad/Rocket/Bank accounts.<br>
+                3. <b>Separate Costs:</b> Third-party SMS credits, custom domain registration, and biometric hardware are billed separately.<br>
+                4. <b>Expiry & Continuity:</b> Expired accounts do not lose data immediately; renewing restores full access.
+              `}
+            </div>
+          </details>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:0.84rem;cursor:pointer;color:#1E293B;">
+            <input type="checkbox" name="terms_accepted" value="true" required style="margin-top:3px;" />
+            <span>${state.lang==='bn'?'আমি Institute360-এর সেবা শর্তাবলী (Terms of Service) ও ডেটা প্রাইভেসি নীতি পড়ে সম্পূর্ণ সম্মত হয়েছি। *':'I have read and agree to the Institute360 Terms of Service & Data Privacy Policy. *'}</span>
+          </label>
           <button class="btn btn-primary">${t('getStarted')}</button>
         </form>
       `);
@@ -10295,9 +10407,244 @@ Proceed with partial restore anyway?`)) {
       sections.forEach(sec => window._i360Spy.observe(sec));
     }
 
+
+    // =========================================================================
+    // v188: PARTNER KYC, DIGITAL AGREEMENT, SIGNATURE PAD & COMMISSION HELPERS
+    // =========================================================================
+    window._partnerNidData = '';
+    window._partnerSigHasInk = false;
+
+    function initPartnerSignaturePad() {
+      const canvas = document.getElementById('partnerSigCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = '#0A2647';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      window._partnerSigHasInk = false;
+      let drawing = false;
+      const getPos = (ev) => {
+        const rect = canvas.getBoundingClientRect();
+        const pt = ev.touches ? ev.touches[0] : ev;
+        return {
+          x: (pt.clientX - rect.left) * (canvas.width / rect.width),
+          y: (pt.clientY - rect.top) * (canvas.height / rect.height)
+        };
+      };
+      const start = (ev) => { ev.preventDefault(); drawing = true; const p = getPos(ev); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+      const move = (ev) => { if (!drawing) return; ev.preventDefault(); const p = getPos(ev); ctx.lineTo(p.x, p.y); ctx.stroke(); window._partnerSigHasInk = true; };
+      const end = () => { drawing = false; };
+      canvas.onmousedown = start; canvas.onmousemove = move; canvas.onmouseup = end; canvas.onmouseleave = end;
+      canvas.ontouchstart = start; canvas.ontouchmove = move; canvas.ontouchend = end;
+    }
+
+    function clearPartnerSignature() {
+      initPartnerSignaturePad();
+    }
+
+    function handlePartnerNidUpload(input) {
+      const file = input?.files?.[0];
+      if (!file) { window._partnerNidData = ''; return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 900;
+          const scale = img.width > maxW ? (maxW / img.width) : 1;
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          window._partnerNidData = c.toDataURL('image/jpeg', 0.72);
+          const prev = document.getElementById('partnerNidPreview');
+          if (prev) prev.innerHTML = `<img src="${window._partnerNidData}" style="max-height:110px;border-radius:8px;border:1px solid #CBD5E1;" />`;
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function openPartnerApplyModal() {
+      const bn = state.lang === 'bn';
+      window._partnerNidData = '';
+      window._partnerSigHasInk = false;
+      showModal(bn ? 'Institute360 পার্টনার আবেদন (KYC, চুক্তি ও ডিজিটাল স্বাক্ষর)' : 'Institute360 Partner Application (KYC, Agreement & Digital Signature)', `
+        <form onsubmit="submitPartnerApplication(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="form-grid">
+            <div class="field"><label>${bn ? 'পূর্ণ নাম (NID অনুযায়ী) *' : 'Full Name (as per NID) *'}</label><input class="input" name="name" required placeholder="e.g. Md. Rahim Uddin" /></div>
+            <div class="field"><label>${bn ? 'মোবাইল / WhatsApp নম্বর *' : 'Mobile / WhatsApp *'}</label><input class="input" name="phone" required placeholder="017XXXXXXXX" /></div>
+            <div class="field"><label>${bn ? 'ইমেইল' : 'Email'}</label><input class="input" type="email" name="email" placeholder="partner@email.com" /></div>
+            <div class="field"><label>${bn ? 'জেলা / এলাকা *' : 'District / Territory *'}</label><input class="input" name="district" required placeholder="e.g. Chattogram" /></div>
+            <div class="field"><label>${bn ? 'প্রতিষ্ঠান / আইটি ফার্ম (ঐচ্ছিক)' : 'Organization / IT Firm (Optional)'}</label><input class="input" name="organization" placeholder="e.g. TechBD Solutions" /></div>
+            <div class="field"><label>${bn ? 'পার্টনার ধরন *' : 'Partner Tier *'}</label>
+              <select class="select" name="tier">
+                <option value="reseller">${bn ? 'অনুমোদিত রিসেলার (৩০% রিকারিং কমিশন)' : 'Authorized Reseller (30% Recurring Commission)'}</option>
+                <option value="referral">${bn ? 'রেফারেল পার্টনার (প্রথম পেমেন্টে ২০%)' : 'Referral Partner (20% on First Payment)'}</option>
+              </select>
+            </div>
+            <div class="field"><label>${bn ? 'জাতীয় পরিচয়পত্র (NID) নম্বর *' : 'National ID (NID) Number *'}</label><input class="input" name="nid_number" required minlength="10" placeholder="10-17 digit NID" /></div>
+            <div class="field"><label>${bn ? 'কমিশন গ্রহণের মাধ্যম *' : 'Payout Method *'}</label>
+              <select class="select" name="payout_method"><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select>
+            </div>
+          </div>
+          <div class="field"><label>${bn ? 'পেআউট অ্যাকাউন্ট / নম্বর *' : 'Payout Account / Number *'}</label><input class="input" name="payout_account" required placeholder="bKash/Nagad number or Bank A/C details" /></div>
+          <div class="field">
+            <label>${bn ? 'NID কার্ডের ছবি আপলোড (KYC যাচাইয়ের জন্য)' : 'Upload NID Photo (for KYC verification)'}</label>
+            <input type="file" accept="image/*" class="input" onchange="handlePartnerNidUpload(this)" />
+            <div id="partnerNidPreview" style="margin-top:6px;"></div>
+          </div>
+          <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:12px;max-height:175px;overflow-y:auto;font-size:0.82rem;line-height:1.55;color:#1E293B;">
+            <strong style="color:#0A2647;display:block;margin-bottom:6px;">${bn ? 'Institute360 পার্টনারশিপ চুক্তিপত্র (v1.0)' : 'Institute360 Partner Agreement (v1.0)'}</strong>
+            ${bn ? `
+              1. <b>কমিশন ও আয়:</b> অনুমোদিত রিসেলার পার্টনার তার ইউনিক রেফারেল লিংক (?ref=CODE) থেকে নিবন্ধিত প্রতিটি প্রতিষ্ঠানের প্রতিটি অনুমোদিত সাবস্ক্রিপশন পেমেন্টে ৩০% রিকারিং কমিশন পাবেন (রেফারেল পার্টনার প্রথম পেমেন্টে ২০%)। অনবোর্ডিং/ট্রেনিং সার্ভিস ফি ১০০% পার্টনারের।<br>
+              2. <b>অফিসিয়াল পেমেন্ট বাধ্যতামূলক:</b> সব প্রতিষ্ঠানের সাবস্ক্রিপশন ফি সরাসরি Institute360-এর অফিসিয়াল পেমেন্ট মাধ্যমে জমা হতে হবে। পার্টনারের ব্যক্তিগত নম্বরে নগদ সাবস্ক্রিপশন নেওয়া যাবে না এবং এর কোনো দায় কোম্পানি নেবে না। প্রতি মাসের ১–৫ তারিখে বকেয়া কমিশন পরিশোধ করা হবে।<br>
+              3. <b>দামের স্বচ্ছতা ও এলাকা:</b> অফিসিয়াল প্যাকেজ মূল্যের চেয়ে বেশি দামে বিক্রি করা যাবে না। এটি অ-একচেটিয়া (Non-Exclusive) পার্টনারশিপ।<br>
+              4. <b>দায়বদ্ধতার সীমা:</b> সফটওয়্যার আপটাইম, ক্লাউড ব্যাকআপ ও অফিসিয়াল ফিচারের দায় Institute360-এর। পার্টনার কর্তৃক প্রতিশ্রুত কোনো অননুমোদিত কাস্টম ফিচার বা হার্ডওয়্যারের দায় সম্পূর্ণ পার্টনারের।<br>
+              5. <b>চুক্তি বাতিল:</b> প্রতারণা, মিথ্যা তথ্য বা শর্ত ভঙ্গের ক্ষেত্রে কোম্পানি পার্টনারশিপ বাতিল করার অধিকার সংরক্ষণ করে।
+            ` : `
+              1. <b>Commission & Payouts:</b> Authorized Resellers earn 30% recurring commission on every approved subscription payment from institutions registered via their unique referral link (?ref=CODE). Referral Partners earn 20% on the first approved subscription payment. Local onboarding/training fees are 100% kept by the Partner.<br>
+              2. <b>Official Payment Only:</b> All subscription payments must go directly to official Institute360 payment accounts. Partners may not collect subscription fees into personal accounts; Institute360 bears no liability for unauthorized cash payments. Commissions are paid monthly (1st–5th).<br>
+              3. <b>Price Integrity & Territory:</b> Partners must follow official BDT pricing and represent themselves strictly as an Authorized Partner (non-exclusive territory).<br>
+              4. <b>Liability Scope:</b> Institute360 is responsible for software uptime, security, backups, and official features. Any unauthorized custom feature promises or third-party hardware sold by the Partner are solely the Partner's responsibility.<br>
+              5. <b>Termination:</b> Institute360 reserves the right to suspend or terminate partnership in case of fraud, misrepresentation, or policy breach.
+            `}
+          </div>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:0.86rem;cursor:pointer;">
+            <input type="checkbox" name="agreement_accepted" required style="margin-top:3px;" />
+            <span>${bn ? 'আমি উপরের Institute360 পার্টনারশিপ চুক্তিপত্র (v1.0) পড়ে বুঝেছি এবং সব শর্তাবলীতে সম্পূর্ণ সম্মত আছি।' : 'I have read, understood, and agree to all terms of the Institute360 Partner Agreement (v1.0).'}</span>
+          </label>
+          <div class="field">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <label>${bn ? 'ডিজিটাল স্বাক্ষর (নিচে মাউস বা আঙুল দিয়ে স্বাক্ষর করুন) *' : 'Digital Signature (Draw below with mouse or finger) *'}</label>
+              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.75rem;" onclick="clearPartnerSignature()">${bn ? 'মুছে ফেলুন' : 'Clear'}</button>
+            </div>
+            <canvas id="partnerSigCanvas" width="460" height="120" style="width:100%;height:120px;border:1.5px dashed #94A3B8;border-radius:10px;background:#fff;touch-action:none;cursor:crosshair;"></canvas>
+          </div>
+          <button class="btn btn-primary">${bn ? 'KYC ও স্বাক্ষরসহ আবেদন জমা দিন' : 'Submit Signed Partner Application'}</button>
+        </form>
+      `);
+      setTimeout(initPartnerSignaturePad, 40);
+    }
+
+    async function submitPartnerApplication(e) {
+      e.preventDefault();
+      if (!window._partnerSigHasInk) {
+        return toast(state.lang === 'bn' ? 'অনুগ্রহ করে ডিজিটাল স্বাক্ষর বক্সে স্বাক্ষর করুন।' : 'Please draw your digital signature before submitting.');
+      }
+      const canvas = document.getElementById('partnerSigCanvas');
+      const sigData = canvas ? canvas.toDataURL('image/png') : '';
+      const fd = Object.fromEntries(new FormData(e.target));
+      fd.agreement_accepted = true;
+      fd.signature_data = sigData;
+      fd.nid_doc_data = window._partnerNidData || '';
+      try {
+        const res = await api('/api/public/partner-apply', { method: 'POST', body: JSON.stringify(fd) });
+        closeModal();
+        toast(state.lang === 'bn'
+          ? `আবেদন সফল! আপনার পার্টনার কোড: ${res.code}। KYC যাচাই ও অনুমোদনের পর রেফারেল লিংক চালু হবে।`
+          : `Application submitted! Your Partner Code: ${res.code}. Your referral link activates upon KYC approval.`);
+      } catch (err) { toast(err.message || 'Application failed'); }
+    }
+
+    function copyPartnerRefLink(code) {
+      const link = `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(link).then(() => toast(`Copied: ${link}`)).catch(() => prompt('Copy Partner Link:', link));
+      } else {
+        prompt('Copy Partner Link:', link);
+      }
+    }
+
+    function viewPartnerKycModal(partnerId) {
+      const p = (state.sa.partners || []).find(x => Number(x.id) === Number(partnerId));
+      if (!p) return;
+      const bn = state.lang === 'bn';
+      const refUrl = `${window.location.origin}/?ref=${encodeURIComponent(p.code)}`;
+      showModal(`${bn ? 'পার্টনার KYC ও স্বাক্ষরিত চুক্তি' : 'Partner KYC & Signed Agreement'} — ${esc(p.code)}`, `
+        <div id="partnerKycPrintArea" style="display:flex;flex-direction:column;gap:12px;font-size:0.88rem;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#F8FAFC;padding:12px;border-radius:10px;border:1px solid #E2E8F0;">
+            <div><strong>Name:</strong> ${esc(p.name)}</div>
+            <div><strong>Code:</strong> <span class="badge badge-blue">${esc(p.code)}</span></div>
+            <div><strong>Phone:</strong> ${esc(p.phone)}</div>
+            <div><strong>District:</strong> ${esc(p.district || '-')}</div>
+            <div><strong>NID Number:</strong> ${esc(p.nid_number || '-')}</div>
+            <div><strong>Tier & Rate:</strong> ${esc(p.tier)} (${Number(p.commission_rate || 30)}%)</div>
+            <div><strong>Payout:</strong> ${esc(p.payout_method || 'bKash')} — ${esc(p.payout_account || '-')}</div>
+            <div><strong>Signed At:</strong> ${esc(p.agreement_accepted_at || p.created_at || '-')}</div>
+          </div>
+          <div><strong>Referral Link:</strong> <code>${esc(refUrl)}</code></div>
+          ${p.nid_doc_data ? `<div><strong>KYC NID Photo:</strong><br><img src="${esc(p.nid_doc_data)}" style="max-width:100%;max-height:220px;border-radius:8px;border:1px solid #CBD5E1;margin-top:6px;" /></div>` : `<div style="color:var(--muted);">No NID photo uploaded.</div>`}
+          <div style="border-top:1px solid #E2E8F0;padding-top:10px;">
+            <strong>Agreement Version:</strong> ${esc(p.agreement_version || 'v1.0')} (${p.agreement_accepted ? 'Accepted & Digitally Signed' : 'Pending'})<br>
+            ${p.signature_data ? `<div style="margin-top:6px;"><strong>Digital Signature:</strong><br><img src="${esc(p.signature_data)}" style="max-height:95px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;padding:4px;" /></div>` : '<small style="color:var(--muted);">Manually created by Super Admin (no drawn signature)</small>'}
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyPartnerRefLink('${esc(p.code)}')">Copy Referral Link</button>
+            <button type="button" class="btn btn-navy btn-sm" onclick="window.print()">Print / Save PDF</button>
+          </div>
+        </div>
+      `);
+    }
+
+    function openAddPartnerModal() {
+      const bn = state.lang === 'bn';
+      showModal(bn ? 'নতুন পার্টনার যোগ করুন' : 'Add Partner Manually', `
+        <form onsubmit="submitAddPartner(event)" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="form-grid">
+            <div class="field"><label>Name *</label><input class="input" name="name" required /></div>
+            <div class="field"><label>Phone *</label><input class="input" name="phone" required /></div>
+            <div class="field"><label>Custom Code (Optional)</label><input class="input" name="code" placeholder="e.g. PTR-RAHIM" style="text-transform:uppercase;" /></div>
+            <div class="field"><label>District</label><input class="input" name="district" placeholder="Chattogram" /></div>
+            <div class="field"><label>NID Number</label><input class="input" name="nid_number" /></div>
+            <div class="field"><label>Tier</label><select class="select" name="tier"><option value="reseller">Reseller (Recurring)</option><option value="referral">Referral (First Payment)</option></select></div>
+            <div class="field"><label>Commission %</label><input class="input" type="number" name="commission_rate" value="30" min="1" max="50" /></div>
+            <div class="field"><label>Payout Method</label><select class="select" name="payout_method"><option>bKash</option><option>Nagad</option><option>Rocket</option><option>Bank</option></select></div>
+          </div>
+          <div class="field"><label>Payout Account</label><input class="input" name="payout_account" placeholder="017XXXXXXXX or Bank A/C" /></div>
+          <button class="btn btn-primary">${bn ? 'পার্টনার সংরক্ষণ করুন' : 'Create Active Partner'}</button>
+        </form>
+      `);
+    }
+
+    async function submitAddPartner(e) {
+      e.preventDefault();
+      try {
+        const fd = Object.fromEntries(new FormData(e.target));
+        fd.action = 'create';
+        const res = await api('/api/superadmin/partners', { method: 'POST', body: JSON.stringify(fd) });
+        closeModal();
+        await loadSuperAdmin();
+        toast(`Partner created: ${res.code}`);
+      } catch (err) { toast(err.message || 'Failed to add partner'); }
+    }
+
+    async function saPartnerAction(partnerId, action) {
+      try {
+        await api('/api/superadmin/partners', { method: 'POST', body: JSON.stringify({ partner_id: partnerId, action }) });
+        await loadSuperAdmin();
+        toast(`Partner ${action}d successfully.`);
+      } catch (err) { toast(err.message || 'Action failed'); }
+    }
+
+    async function saPayPartnerCommission(partnerId, dueAmount) {
+      const ref = prompt(`Mark BDT ${dueAmount} unpaid commission as PAID.
+Enter bKash / Nagad / Bank TrxID or Reference:`);
+      if (!ref || !ref.trim()) return;
+      try {
+        const res = await api('/api/superadmin/partners/payout', { method: 'POST', body: JSON.stringify({ partner_id: partnerId, payout_ref: ref.trim() }) });
+        await loadSuperAdmin();
+        toast(`Paid BDT ${res.paid_amount} (${res.paid_count} commission entries).`);
+      } catch (err) { toast(err.message || 'Payout failed'); }
+    }
+
     (async function init() {
       document.documentElement.lang = state.lang;
       const qpInit = new URLSearchParams(window.location.search);
+      const refParam = (qpInit.get('ref') || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
+      if (refParam) { try { sessionStorage.setItem('i360_ref_code', refParam); } catch {} }
       const pathSegs = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
       let shortRoute = null;
       if (pathSegs.length === 2 && pathSegs[0].toLowerCase() === 'form') {
