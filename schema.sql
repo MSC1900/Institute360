@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS institutes (
   api_key TEXT DEFAULT '',
   allowed_domains TEXT DEFAULT '*',
   integration_enabled INTEGER NOT NULL DEFAULT 1,
+  referred_by TEXT DEFAULT '',
   custom_domain TEXT DEFAULT '',
   fee_payment_info TEXT DEFAULT '',
   fee_charge_percent REAL DEFAULT 1.5,
@@ -554,3 +555,43 @@ CREATE TABLE IF NOT EXISTS principal_history (
 CREATE INDEX IF NOT EXISTS idx_principal_history_inst ON principal_history (institute_id, id DESC);
 
 CREATE INDEX IF NOT EXISTS idx_institutes_parent ON institutes (parent_institute_id);
+
+-- v188: Partner KYC, Digital Agreement & Recurring Commission Tracking
+CREATE TABLE IF NOT EXISTS partners (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email TEXT DEFAULT '',
+  district TEXT DEFAULT '',
+  organization TEXT DEFAULT '',
+  nid_number TEXT DEFAULT '',
+  nid_doc_data TEXT DEFAULT '',
+  payout_method TEXT DEFAULT 'bKash',
+  payout_account TEXT DEFAULT '',
+  commission_rate REAL NOT NULL DEFAULT 30,
+  tier TEXT NOT NULL DEFAULT 'reseller',
+  agreement_version TEXT DEFAULT 'v1.0',
+  agreement_accepted INTEGER NOT NULL DEFAULT 0,
+  agreement_accepted_at TEXT DEFAULT '',
+  signature_data TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  notes TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS partner_commissions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  partner_id INTEGER NOT NULL REFERENCES partners(id),
+  institute_id INTEGER NOT NULL REFERENCES institutes(id),
+  payment_id INTEGER UNIQUE,
+  payment_amount REAL NOT NULL DEFAULT 0,
+  commission_rate REAL NOT NULL DEFAULT 30,
+  commission_amount REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'unpaid',
+  paid_at TEXT DEFAULT '',
+  payout_ref TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_partners_code ON partners(code);
+CREATE INDEX IF NOT EXISTS idx_partner_comm_partner ON partner_commissions(partner_id, status);
+CREATE INDEX IF NOT EXISTS idx_institutes_referred_by ON institutes(referred_by);

@@ -77,6 +77,43 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor_email TEXT NOT NULL, actor_role TEXT DEFAULT '', action TEXT NOT NULL, target TEXT DEFAULT '', ip_address TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, fail_count INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS error_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT DEFAULT '', method TEXT DEFAULT '', message TEXT DEFAULT '', actor_email TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS partners (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    email TEXT DEFAULT '',
+    district TEXT DEFAULT '',
+    organization TEXT DEFAULT '',
+    nid_number TEXT DEFAULT '',
+    nid_doc_data TEXT DEFAULT '',
+    payout_method TEXT DEFAULT 'bKash',
+    payout_account TEXT DEFAULT '',
+    commission_rate REAL NOT NULL DEFAULT 30,
+    tier TEXT NOT NULL DEFAULT 'reseller',
+    agreement_version TEXT DEFAULT 'v1.0',
+    agreement_accepted INTEGER NOT NULL DEFAULT 0,
+    agreement_accepted_at TEXT DEFAULT '',
+    signature_data TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    notes TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS partner_commissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    partner_id INTEGER NOT NULL REFERENCES partners(id),
+    institute_id INTEGER NOT NULL REFERENCES institutes(id),
+    payment_id INTEGER UNIQUE,
+    payment_amount REAL NOT NULL DEFAULT 0,
+    commission_rate REAL NOT NULL DEFAULT 30,
+    commission_amount REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'unpaid',
+    paid_at TEXT DEFAULT '',
+    payout_ref TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_partners_code ON partners(code)`,
+  `CREATE INDEX IF NOT EXISTS idx_partner_comm_partner ON partner_commissions(partner_id, status)`,
   `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS principal_history (id INTEGER PRIMARY KEY AUTOINCREMENT, institute_id INTEGER NOT NULL, principal_name TEXT NOT NULL, principal_title TEXT DEFAULT 'Principal', phone TEXT DEFAULT '', email TEXT DEFAULT '', from_date TEXT DEFAULT '', to_date TEXT DEFAULT '', note TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')), FOREIGN KEY (institute_id) REFERENCES institutes(id) ON DELETE CASCADE)`,
   `CREATE INDEX IF NOT EXISTS idx_principal_history_inst ON principal_history (institute_id, id DESC)`,
@@ -651,7 +688,7 @@ async function notifyIssueAlert(db, title, detail) {
   lastIssueAlertTs = now;
   try { await sendOwnerAlert(db, title, detail); } catch {}
 }
-const CURRENT_SCHEMA_VERSION = 'v184_guard_and_backup_audit';
+const CURRENT_SCHEMA_VERSION = 'v189_partner_hardening';
 async function ensureDbInitialized(db, env = {}) {
   if (dbReady) return;
   // 1-query Cold-Start Fast-Path: skip 90+ DDL statements if DB is already migrated to current schema
@@ -678,6 +715,7 @@ async function ensureDbInitialized(db, env = {}) {
     `ALTER TABLE institutes ADD COLUMN api_key TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN allowed_domains TEXT DEFAULT '*'`,
     `ALTER TABLE institutes ADD COLUMN integration_enabled INTEGER NOT NULL DEFAULT 1`,
+    `ALTER TABLE institutes ADD COLUMN referred_by TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN custom_domain TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN fee_payment_info TEXT DEFAULT ''`,
     `ALTER TABLE institutes ADD COLUMN fee_charge_percent REAL DEFAULT 1.5`,
@@ -914,7 +952,8 @@ async function ensureDbInitialized(db, env = {}) {
   const uniqIndexes = [
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_fees_inst_receipt_uniq ON fees(institute_id, receipt_no) WHERE receipt_no IS NOT NULL AND trim(receipt_no) != ''`,
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_students_inst_uid_uniq ON students(institute_id, student_uid) WHERE student_uid IS NOT NULL AND trim(student_uid) != ''`,
-    `CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_inst_emp_uniq ON teachers(institute_id, emp_code) WHERE emp_code IS NOT NULL AND trim(emp_code) != ''`
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_teachers_inst_emp_uniq ON teachers(institute_id, emp_code) WHERE emp_code IS NOT NULL AND trim(emp_code) != ''`,
+    `CREATE INDEX IF NOT EXISTS idx_institutes_referred_by ON institutes(referred_by)`
   ];
   for (const idxSql of uniqIndexes) {
     try { await db.prepare(idxSql).run(); } catch {}
@@ -1081,6 +1120,7 @@ async function runAutomaticSnapshot(db, env = {}) {
         const safePage = page.map(row => {
           if (table === 'users') return { ...row, totp_secret: '', totp_backup_codes: '' };
           if (table === 'institutes') return { ...row, sms_api_key: '', api_key: '' };
+          if (table === 'partners') return { ...row, nid_doc_data: '' };
           if (table === 'settings' && /token|secret|passwd|password|webhook|api_key|api_url/i.test(String(row.key || ''))) {
             return { ...row, value: '[REDACTED_IN_BACKUP]' };
           }
@@ -1512,11 +1552,11 @@ async function isDuplicateTrxId(db, trxId) {
 async function applyPaymentSideEffectsOnce(db, paymentRow) {
   if (!paymentRow || Number(paymentRow.subscription_applied || 0) === 1 || paymentRow.status !== 'paid') return false;
   if (paymentRow.payment_category === 'subscription' && paymentRow.institute_id) {
-    const rawInst = await db.prepare('SELECT id, parent_institute_id, subscription_end FROM institutes WHERE id = ?').bind(paymentRow.institute_id).first();
+    const rawInst = await db.prepare('SELECT id, parent_institute_id, subscription_end, referred_by FROM institutes WHERE id = ?').bind(paymentRow.institute_id).first();
     if (!rawInst) return false;
     const rootId = Number(rawInst.parent_institute_id || rawInst.id);
     const rootInst = (rawInst.parent_institute_id && rootId)
-      ? ((await db.prepare('SELECT id, subscription_end FROM institutes WHERE id = ?').bind(rootId).first()) || rawInst)
+      ? ((await db.prepare('SELECT id, subscription_end, referred_by FROM institutes WHERE id = ?').bind(rootId).first()) || rawInst)
       : rawInst;
     const days = paymentRow.billing_cycle === 'yearly' ? 365 : 30;
     const base = rootInst.subscription_end && rootInst.subscription_end > todayISO() ? rootInst.subscription_end : todayISO();
@@ -1529,7 +1569,32 @@ async function applyPaymentSideEffectsOnce(db, paymentRow) {
       db.prepare("UPDATE payments SET subscription_applied = 1 WHERE id = ? AND subscription_applied = 0 AND status = 'paid'")
         .bind(paymentRow.id)
     ]);
-    return Number(results?.[1]?.meta?.changes || 0) > 0;
+    const appliedNow = Number(results?.[1]?.meta?.changes || 0) > 0;
+    if (appliedNow) {
+      try {
+        const refCode = String(rootInst.referred_by || rawInst.referred_by || '').trim().toUpperCase();
+        const payAmt = Number(paymentRow.base_amount || paymentRow.total_amount || paymentRow.amount || 0);
+        if (refCode && payAmt > 0) {
+          const partner = await db.prepare("SELECT id, code, tier, commission_rate FROM partners WHERE upper(code) = ? AND status = 'active'").bind(refCode).first();
+          if (partner) {
+            let eligible = true;
+            if (String(partner.tier || 'reseller') === 'referral') {
+              const prev = await db.prepare('SELECT COUNT(*) as c FROM partner_commissions WHERE partner_id = ? AND institute_id = ?').bind(partner.id, rootId).first();
+              if (Number(prev?.c || 0) > 0) eligible = false;
+            }
+            if (eligible) {
+              const rate = Math.min(50, Math.max(0, Number(partner.commission_rate ?? 30)));
+              const commAmt = Math.round((payAmt * rate) / 100);
+              if (commAmt > 0) {
+                await db.prepare(`INSERT OR IGNORE INTO partner_commissions (partner_id, institute_id, payment_id, payment_amount, commission_rate, commission_amount, status) VALUES (?, ?, ?, ?, ?, ?, 'unpaid')`)
+                  .bind(partner.id, rootId, paymentRow.id, payAmt, rate, commAmt).run();
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+    return appliedNow;
   }
   if (paymentRow.payment_category === 'student_fee' && paymentRow.institute_id && paymentRow.student_id) {
     const result = await db.prepare("UPDATE payments SET subscription_applied = 1 WHERE id = ? AND subscription_applied = 0 AND status = 'paid'")
@@ -2095,6 +2160,56 @@ async function handleApi(request, env, url, path) {
     return jsonRes({ csrf_token: csrfTok, user: { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, staff_uid: user.staff_uid || '', designation: user.designation || '', assigned_class: user.assigned_class || 'ALL', institute_id: user.institute_id, totp_enabled: Number(user.totp_enabled || 0) }, institute }, 200, extraHeaders);
   }
 
+  if (path === '/api/public/partner-apply' && method === 'POST') {
+    const pIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (!await consumeRateLimit(db, 'partner-apply-ip:' + await sha256Hex(pIp), 6, 900)) {
+      return jsonRes({ error: 'Too many applications. Please try again in 15 minutes.' }, 429);
+    }
+    const b = await request.json();
+    const name = String(b.name || '').trim().slice(0, 120);
+    const phone = String(b.phone || '').trim().slice(0, 30);
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
+    const district = String(b.district || '').trim().slice(0, 80);
+    const organization = String(b.organization || '').trim().slice(0, 140);
+    const nidNumber = String(b.nid_number || '').trim().slice(0, 40);
+    const nidDocData = String(b.nid_doc_data || '').trim();
+    const payoutMethod = ['bKash', 'Nagad', 'Rocket', 'Bank'].includes(String(b.payout_method || '')) ? String(b.payout_method) : 'bKash';
+    const payoutAccount = String(b.payout_account || '').trim().slice(0, 140);
+    const tier = String(b.tier || 'reseller') === 'referral' ? 'referral' : 'reseller';
+    const rate = tier === 'referral' ? 20 : 30;
+    const agreed = b.agreement_accepted === true || b.agreement_accepted === 'true' || b.agreement_accepted === 1;
+    const signatureData = String(b.signature_data || '').trim();
+
+    if (name.length < 2) return jsonRes({ error: 'Full name is required.' }, 400);
+    if (phone.length < 10) return jsonRes({ error: 'Valid mobile / WhatsApp number is required.' }, 400);
+    if (nidNumber.length < 10) return jsonRes({ error: 'Valid NID number (10-17 digits) is required for KYC.' }, 400);
+    if (!payoutAccount) return jsonRes({ error: 'Payout account (bKash/Nagad/Bank) is required.' }, 400);
+    if (!agreed) return jsonRes({ error: 'You must read and accept the Institute360 Partner Agreement.' }, 400);
+    const safeImgRe = /^data:image\/(png|jpeg|jpg|webp);base64,/i;
+    if (!safeImgRe.test(signatureData)) return jsonRes({ error: 'Valid PNG/JPEG digital signature is required to sign the agreement.' }, 400);
+    if (signatureData.length > 250000) return jsonRes({ error: 'Signature image is too large.' }, 400);
+    if (nidDocData && (!safeImgRe.test(nidDocData) || nidDocData.length > 500000)) {
+      return jsonRes({ error: 'NID photo must be a valid PNG/JPEG/WebP image under 450KB.' }, 400);
+    }
+    const existingPhone = await db.prepare('SELECT id, code, status FROM partners WHERE phone = ?').bind(phone).first();
+    if (existingPhone) return jsonRes({ error: `A partner application with this phone already exists (Code: ${existingPhone.code}, Status: ${existingPhone.status}).` }, 409);
+
+    const slug = name.toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 5) || 'PTR';
+    let code = `PTR-${slug}${Math.floor(10 + Math.random() * 90)}`;
+    for (let i = 0; i < 10; i++) {
+      const dup = await db.prepare('SELECT id FROM partners WHERE upper(code) = ?').bind(code).first();
+      if (!dup) break;
+      code = `PTR-${slug}${Math.floor(100 + Math.random() * 900)}`;
+    }
+    const acceptedAt = new Date().toISOString();
+    const ins = await db.prepare(`INSERT INTO partners (code, name, phone, email, district, organization, nid_number, nid_doc_data, payout_method, payout_account, commission_rate, tier, agreement_version, agreement_accepted, agreement_accepted_at, signature_data, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0', 1, ?, ?, 'pending')`)
+      .bind(code, name, phone, email, district, organization, nidNumber, nidDocData, payoutMethod, payoutAccount, rate, tier, acceptedAt, signatureData).run();
+    try {
+      await sendOwnerAlert(db, 'New Partner KYC & Agreement Signed', `Name: ${name}\nCode: ${code}\nPhone: ${phone}\nDistrict: ${district}\nTier: ${tier} (${rate}%)\nNID: ${nidNumber}\nStatus: Pending Approval`);
+    } catch {}
+    return jsonRes({ ok: true, partner_id: ins.meta?.last_row_id, code, status: 'pending', commission_rate: rate });
+  }
+
   if (path === '/api/auth/signup-institute' && method === 'POST') {
     const suIp = request.headers.get('CF-Connecting-IP') || 'unknown';
     if (!await consumeRateLimit(db, 'signup-ip:' + await sha256Hex(suIp), 5, 900)) {
@@ -2106,6 +2221,8 @@ async function handleApi(request, env, url, path) {
     if (!email || !rawPass || !b.name_en) return jsonRes({ error: 'Institution name, email, and password are required.' }, 400);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonRes({ error: 'Please enter a valid email address.' }, 400);
     if (rawPass.length < 8) return jsonRes({ error: 'Password must be at least 8 characters.' }, 400);
+    const termsAccepted = b.terms_accepted === true || b.terms_accepted === 'true' || b.terms_accepted === 'on' || b.terms_accepted === 1;
+    if (!termsAccepted) return jsonRes({ error: 'Please accept the Institute360 Terms of Service & Data Privacy Policy.' }, 400);
     const exists = await db.prepare('SELECT id FROM users WHERE lower(email) = ?').bind(email).first();
     if (exists) return jsonRes({ error: 'This email is already registered.' }, 409);
 
@@ -2127,12 +2244,19 @@ async function handleApi(request, env, url, path) {
     const subEnd = hasPayment ? addDaysISO(today, 3) : addDaysISO(today, 14);
     const apiKey = genApiKey();
 
+    let validRefCode = '';
+    const rawRef = String(b.referred_by || '').trim().toUpperCase().slice(0, 40);
+    if (rawRef) {
+      const refPartner = await db.prepare("SELECT code FROM partners WHERE upper(code) = ? AND status = 'active'").bind(rawRef).first();
+      if (refPartner) validRefCode = refPartner.code;
+    }
     const intEnabled = (String(plan?.code || '').toLowerCase() === 'enterprise' || status === 'trial') ? 1 : 0;
-    const instRes = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', ${intEnabled})`)
-      .bind(code, String(b.name_en).trim(), String(b.name_bn || b.name_en).trim(), instType, String(b.eiin || '').trim(), String(b.phone || '').trim(), email, String(b.address || '').trim(), String(b.division || 'Chattogram').trim(), String(b.principal_name || 'Admin').trim(), instType === 'alia_qawmi' ? 'Principal / Muhtamim (অধ্যক্ষ / মুহতামিম)' : instType === 'qawmi' ? 'Muhtamim (মুহতামিম)' : (instType === 'alia' || instType === 'college' || instType === 'combined') ? 'Principal (অধ্যক্ষ)' : 'Headmaster / Principal', plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', status, today, subEnd, apiKey).run();
+    const instRes = await db.prepare(`INSERT INTO institutes (code, name_en, name_bn, type, eiin, phone, email, address, division, principal_name, principal_title, plan_id, billing_cycle, status, subscription_start, subscription_end, api_key, allowed_domains, integration_enabled, referred_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '*', ${intEnabled}, ?)`)
+      .bind(code, String(b.name_en).trim(), String(b.name_bn || b.name_en).trim(), instType, String(b.eiin || '').trim(), String(b.phone || '').trim(), email, String(b.address || '').trim(), String(b.division || 'Chattogram').trim(), String(b.principal_name || 'Admin').trim(), instType === 'alia_qawmi' ? 'Principal / Muhtamim (অধ্যক্ষ / মুহতামিম)' : instType === 'qawmi' ? 'Muhtamim (মুহতামিম)' : (instType === 'alia' || instType === 'college' || instType === 'combined') ? 'Principal (অধ্যক্ষ)' : 'Headmaster / Principal', plan ? plan.id : 1, b.billing_cycle === 'yearly' ? 'yearly' : 'monthly', status, today, subEnd, apiKey, validRefCode).run();
     const instId = instRes.meta.last_row_id;
 
     const passHash = await hashPassword(b.password);
+    await logAudit(db, email, 'admin', 'INSTITUTE_SIGNUP_TERMS_ACCEPTED', `${code} | Terms v1.0 accepted`, request);
     const userRes = await db.prepare(`INSERT INTO users (institute_id, role, name, email, phone, password_hash, login_approved) VALUES (?, 'admin', ?, ?, ?, ?, 0)`)
       .bind(instId, String(b.principal_name || b.name_en).trim(), email, String(b.phone || '').trim(), passHash).run();
 
@@ -2738,8 +2862,8 @@ async function handleApi(request, env, url, path) {
     const saRole = String(user.sa_role || 'owner').toLowerCase();
     const SA_ROLE_ALLOW = {
       support: ['/api/superadmin/dashboard', '/api/superadmin/tickets/reply', '/api/superadmin/auto-diagnose', '/api/superadmin/auto-solve', '/api/superadmin/integrity-check', '/api/superadmin/integrity-clean', '/api/superadmin/system-health', '/api/superadmin/error-logs/clear'],
-      billing: ['/api/superadmin/dashboard', '/api/superadmin/payment-action', '/api/superadmin/payments/clear-legacy', '/api/superadmin/reconciliation', '/api/superadmin/partner-payouts', '/api/superadmin/promo-codes', '/api/superadmin/promo-codes/action', '/api/superadmin/institute-addons/grant', '/api/superadmin/institute-addons/action'],
-      sales: ['/api/superadmin/dashboard', '/api/superadmin/lead-action', '/api/superadmin/institute-action', '/api/superadmin/promo-codes']
+      billing: ['/api/superadmin/dashboard', '/api/superadmin/payment-action', '/api/superadmin/payments/clear-legacy', '/api/superadmin/reconciliation', '/api/superadmin/partner-payouts', '/api/superadmin/partners', '/api/superadmin/partners/payout', '/api/superadmin/promo-codes', '/api/superadmin/promo-codes/action', '/api/superadmin/institute-addons/grant', '/api/superadmin/institute-addons/action'],
+      sales: ['/api/superadmin/dashboard', '/api/superadmin/lead-action', '/api/superadmin/institute-action', '/api/superadmin/promo-codes', '/api/superadmin/partners']
     };
     if (saRole !== 'owner') {
       const allowedPaths = SA_ROLE_ALLOW[saRole] || ['/api/superadmin/dashboard'];
@@ -2848,7 +2972,93 @@ async function handleApi(request, env, url, path) {
         : [];
       const safeSettings = saRole === 'owner' ? settings : { brand_name: settings.brand_name || 'Institute360', support_whatsapp: settings.support_whatsapp || '' };
       const safeBackups = saRole === 'owner' ? autoBackups : [];
-      return jsonRes({ institutes, payments, unifiedPayments, plans, settings: safeSettings, leads, auditLogs, autoBackups: safeBackups, promoCodes, partnerPayouts, addonCatalog, instituteAddons, supportTickets, errorLogs, errors24h, saTeam, mySaRole: saRole });
+      let partners = [];
+      let partnerCommissions = [];
+      try {
+        partners = (await db.prepare(`SELECT p.*,
+          (SELECT COUNT(*) FROM institutes i WHERE upper(COALESCE(i.referred_by,'')) = upper(p.code)) as institutes_count,
+          (SELECT COUNT(*) FROM institutes i WHERE upper(COALESCE(i.referred_by,'')) = upper(p.code) AND i.status IN ('active','trial')) as active_institutes,
+          (SELECT COALESCE(SUM(pc.commission_amount), 0) FROM partner_commissions pc WHERE pc.partner_id = p.id) as total_earned,
+          (SELECT COALESCE(SUM(pc.commission_amount), 0) FROM partner_commissions pc WHERE pc.partner_id = p.id AND pc.status = 'unpaid') as unpaid_amount,
+          (SELECT COALESCE(SUM(pc.commission_amount), 0) FROM partner_commissions pc WHERE pc.partner_id = p.id AND pc.status = 'paid') as paid_amount
+          FROM partners p ORDER BY CASE p.status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, p.id DESC`).all()).results || [];
+        partnerCommissions = (await db.prepare(`SELECT pc.*, p.name as partner_name, p.code as partner_code, i.name_en as institute_name, i.code as institute_code
+          FROM partner_commissions pc
+          LEFT JOIN partners p ON pc.partner_id = p.id
+          LEFT JOIN institutes i ON pc.institute_id = i.id
+          ORDER BY pc.id DESC LIMIT 120`).all()).results || [];
+      } catch {}
+      return jsonRes({ institutes, payments, unifiedPayments, plans, settings: safeSettings, leads, auditLogs, autoBackups: safeBackups, promoCodes, partnerPayouts, partners, partnerCommissions, addonCatalog, instituteAddons, supportTickets, errorLogs, errors24h, saTeam, mySaRole: saRole });
+    }
+
+    if (path === '/api/superadmin/partners' && method === 'POST') {
+      const b = await request.json();
+      const action = String(b.action || 'create');
+      if (action === 'create') {
+        const name = String(b.name || '').trim().slice(0, 120);
+        const phone = String(b.phone || '').trim().slice(0, 30);
+        const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
+        const district = String(b.district || '').trim().slice(0, 80);
+        const organization = String(b.organization || '').trim().slice(0, 140);
+        const nidNumber = String(b.nid_number || '').trim().slice(0, 40);
+        const payoutMethod = ['bKash', 'Nagad', 'Rocket', 'Bank'].includes(String(b.payout_method || '')) ? String(b.payout_method) : 'bKash';
+        const payoutAccount = String(b.payout_account || phone).trim().slice(0, 140);
+        const tier = String(b.tier || 'reseller') === 'referral' ? 'referral' : 'reseller';
+        const rate = Math.min(50, Math.max(1, Number(b.commission_rate || (tier === 'referral' ? 20 : 30))));
+        if (name.length < 2 || phone.length < 10) return jsonRes({ error: 'Partner name and valid phone are required.' }, 400);
+        const rawCode = String(b.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 20);
+        const slug = name.toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 5) || 'PTR';
+        let code = rawCode || `PTR-${slug}${Math.floor(10 + Math.random() * 90)}`;
+        const dup = await db.prepare('SELECT id FROM partners WHERE upper(code) = ?').bind(code).first();
+        if (dup) return jsonRes({ error: `Partner code ${code} already exists.` }, 409);
+        const ins = await db.prepare(`INSERT INTO partners (code, name, phone, email, district, organization, nid_number, payout_method, payout_account, commission_rate, tier, agreement_version, agreement_accepted, agreement_accepted_at, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0', 1, ?, 'active', ?)`)
+          .bind(code, name, phone, email, district, organization, nidNumber, payoutMethod, payoutAccount, rate, tier, new Date().toISOString(), String(b.notes || 'Added by Super Admin').slice(0, 300)).run();
+        await logAudit(db, user.email, user.role, 'PARTNER_CREATED', `${code} (${name}, ${rate}%)`, request);
+        return jsonRes({ ok: true, id: ins.meta?.last_row_id, code });
+      }
+      const pid = Number(b.partner_id || 0);
+      if (!pid) return jsonRes({ error: 'Partner ID required.' }, 400);
+      if (action === 'approve' && !['owner', 'billing'].includes(saRole)) {
+        await logAudit(db, user.email, `superadmin:${saRole}`, 'SA_RBAC_BLOCKED', `Partner approve #${pid}`, request);
+        return jsonRes({ error: 'Only Owner or Billing can approve partners.' }, 403);
+      }
+      if ((action === 'suspend' || action === 'update_rate') && saRole !== 'owner') {
+        await logAudit(db, user.email, `superadmin:${saRole}`, 'SA_RBAC_BLOCKED', `Partner ${action} #${pid}`, request);
+        return jsonRes({ error: 'Only Platform Owner can suspend partners or modify commission rates.' }, 403);
+      }
+      if (action === 'approve') {
+        await db.prepare("UPDATE partners SET status = 'active' WHERE id = ?").bind(pid).run();
+        await logAudit(db, user.email, user.role, 'PARTNER_APPROVED', `Partner #${pid}`, request);
+        return jsonRes({ ok: true });
+      }
+      if (action === 'suspend') {
+        await db.prepare("UPDATE partners SET status = 'suspended' WHERE id = ?").bind(pid).run();
+        await logAudit(db, user.email, user.role, 'PARTNER_SUSPENDED', `Partner #${pid}`, request);
+        return jsonRes({ ok: true });
+      }
+      if (action === 'update_rate') {
+        const rate = Math.min(50, Math.max(0, Number(b.commission_rate || 30)));
+        const tier = String(b.tier || 'reseller') === 'referral' ? 'referral' : 'reseller';
+        await db.prepare('UPDATE partners SET commission_rate = ?, tier = ? WHERE id = ?').bind(rate, tier, pid).run();
+        await logAudit(db, user.email, user.role, 'PARTNER_RATE_UPDATED', `Partner #${pid} -> ${tier} ${rate}%`, request);
+        return jsonRes({ ok: true });
+      }
+      return jsonRes({ error: 'Invalid partner action.' }, 400);
+    }
+
+    if (path === '/api/superadmin/partners/payout' && method === 'POST') {
+      const b = await request.json();
+      const pid = Number(b.partner_id || 0);
+      const payoutRef = String(b.payout_ref || '').trim().slice(0, 120);
+      if (!pid) return jsonRes({ error: 'Partner ID required.' }, 400);
+      if (!payoutRef) return jsonRes({ error: 'Payout reference / TrxID is required.' }, 400);
+      const unpaid = await db.prepare("SELECT COUNT(*) as c, COALESCE(SUM(commission_amount), 0) as total FROM partner_commissions WHERE partner_id = ? AND status = 'unpaid'").bind(pid).first();
+      if (!unpaid || Number(unpaid.c) === 0) return jsonRes({ error: 'No unpaid commissions found for this partner.' }, 400);
+      await db.prepare("UPDATE partner_commissions SET status = 'paid', paid_at = ?, payout_ref = ? WHERE partner_id = ? AND status = 'unpaid'")
+        .bind(todayISO(), payoutRef, pid).run();
+      await logAudit(db, user.email, user.role, 'PARTNER_COMMISSION_PAID', `Partner #${pid} | BDT ${unpaid.total} | Ref: ${payoutRef}`, request);
+      try { await sendOwnerAlert(db, 'Partner Commission Paid', `Partner #${pid} paid BDT ${unpaid.total} (${unpaid.c} invoices). Ref: ${payoutRef}`); } catch {}
+      return jsonRes({ ok: true, paid_count: Number(unpaid.c), paid_amount: Number(unpaid.total) });
     }
 
     if (path === '/api/superadmin/institute-action' && method === 'POST') {
@@ -2911,13 +3121,41 @@ async function handleApi(request, env, url, path) {
       if (newStatus === 'approved') {
         const isProrated = String(pay.note || '').includes('[PRORATED');
         const days = pay.billing_cycle === 'yearly' ? 365 : 30;
-        const inst = await db.prepare('SELECT subscription_end FROM institutes WHERE id = ?').bind(pay.institute_id).first();
-        const base = inst?.subscription_end && inst.subscription_end > todayISO() ? inst.subscription_end : todayISO();
-        const nextEnd = (isProrated && inst?.subscription_end && inst.subscription_end > todayISO()) ? inst.subscription_end : addDaysISO(base, days);
+        const rawInst = await db.prepare('SELECT id, parent_institute_id, subscription_end, referred_by FROM institutes WHERE id = ?').bind(pay.institute_id).first();
+        const rootId = Number(rawInst?.parent_institute_id || pay.institute_id);
+        const rootInst = (rawInst?.parent_institute_id && rootId)
+          ? ((await db.prepare('SELECT id, subscription_end, referred_by FROM institutes WHERE id = ?').bind(rootId).first()) || rawInst)
+          : rawInst;
+        const base = rootInst?.subscription_end && rootInst.subscription_end > todayISO() ? rootInst.subscription_end : todayISO();
+        const nextEnd = (isProrated && rootInst?.subscription_end && rootInst.subscription_end > todayISO()) ? rootInst.subscription_end : addDaysISO(base, days);
         const apPlan = await db.prepare('SELECT code FROM plans WHERE id = ?').bind(pay.plan_id).first();
         const apInt = String(apPlan?.code || '').toLowerCase() === 'enterprise' ? 1 : 0;
-        await db.prepare('UPDATE institutes SET status = "active", plan_id = ?, billing_cycle = ?, subscription_end = ?, integration_enabled = ? WHERE id = ?')
-          .bind(pay.plan_id, pay.billing_cycle, nextEnd, apInt, pay.institute_id).run();
+        await db.prepare(`UPDATE institutes SET status = CASE WHEN status = 'suspended' THEN 'suspended' ELSE 'active' END, plan_id = ?, billing_cycle = ?, subscription_end = ?, integration_enabled = ? WHERE id = ? OR parent_institute_id = ?`)
+          .bind(pay.plan_id, pay.billing_cycle, nextEnd, apInt, rootId, rootId).run();
+        try {
+          const refCode = String(rootInst?.referred_by || rawInst?.referred_by || '').trim().toUpperCase();
+          const payAmt = Number(pay.amount || 0);
+          if (refCode && payAmt > 0) {
+            const partner = await db.prepare("SELECT id, tier, commission_rate FROM partners WHERE upper(code) = ? AND status = 'active'").bind(refCode).first();
+            if (partner) {
+              let eligible = true;
+              if (String(partner.tier || 'reseller') === 'referral') {
+                const prev = await db.prepare('SELECT COUNT(*) as c FROM partner_commissions WHERE partner_id = ? AND institute_id = ?').bind(partner.id, rootId).first();
+                if (Number(prev?.c || 0) > 0) eligible = false;
+              }
+              if (eligible) {
+                const rate = Math.min(50, Math.max(0, Number(partner.commission_rate ?? 30)));
+                const commAmt = Math.round((payAmt * rate) / 100);
+                const unifiedMatch = pay.trx_id ? await db.prepare('SELECT id FROM payments WHERE lower(trx_id) = lower(?) LIMIT 1').bind(pay.trx_id).first() : null;
+                const commPayId = unifiedMatch?.id ? Number(unifiedMatch.id) : (-1 * payId);
+                if (commAmt > 0) {
+                  await db.prepare(`INSERT OR IGNORE INTO partner_commissions (partner_id, institute_id, payment_id, payment_amount, commission_rate, commission_amount, status) VALUES (?, ?, ?, ?, ?, ?, 'unpaid')`)
+                    .bind(partner.id, rootId, commPayId, payAmt, rate, commAmt).run();
+                }
+              }
+            }
+          }
+        } catch {}
       }
       return jsonRes({ ok: true });
     }
